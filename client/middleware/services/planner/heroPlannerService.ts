@@ -64,6 +64,26 @@ export interface HeroAllocationData {
   logs: HeroAllocationLog[];
 }
 
+export interface ComponentTargetBreakdown {
+  bundle_sku: string;
+  bundle_name: string;
+  bom_qty: number;
+  bundle_target: number;
+  component_total: number;
+  by_month?: Record<string, number>;
+  bundle_by_month?: Record<string, number>;
+}
+
+export interface ComponentCoverBreakdown {
+  bundle_sku: string;
+  bundle_name: string;
+  bom_qty: number;
+  bundle_qty: number;
+  component_total: number;
+  by_month?: Record<string, number>;
+  bundle_by_month?: Record<string, number>;
+}
+
 export interface HeroPlanningItem {
   product_id: number;
   sku: string;
@@ -101,6 +121,11 @@ export interface HeroPlanningItem {
   has_target_changes?: boolean;
   target_change_count?: number;
   planned_qty?: number;
+  target_breakdown?: ComponentTargetBreakdown[];
+  allocated_breakdown?: ComponentCoverBreakdown[];
+  unallocated_breakdown?: ComponentCoverBreakdown[];
+  parent_bundle_skus?: string[];
+  breakdown?: ComponentTargetBreakdown[];
   rm_multipliers?: Record<string, number>;
   priority?: string;
   earliest_ready_by_date?: string | null;
@@ -114,6 +139,7 @@ export interface HeroPlanningItem {
   recommended_start_date?: string | null;
   status_code?: "HOLD" | "PROCURE_NOW" | "PRODUCE_NOW" | "DELAYED";
   status_text?: string;
+  delayed_days?: number;
 }
 
 export interface MonthRevisionItem {
@@ -469,6 +495,11 @@ export interface HeroTargetChangeLogItem {
   month: string;
   revision: number;
   sku: string;
+  target_sku?: string;
+  is_parent_bundle?: boolean;
+  parent_bundle_sku?: string | null;
+  bom_qty?: number;
+  effective_delta?: number | null;
   channel_name: string | null;
   action: string;
   field_name: string | null;

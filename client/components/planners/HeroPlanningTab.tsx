@@ -7,6 +7,8 @@ import {
   HeroPlanningItem,
   HeroBOMNode,
   HeroTargetChangeLogItem,
+  ComponentTargetBreakdown,
+  ComponentCoverBreakdown,
 } from "@/middleware/services/planner/heroPlannerService";
 import { toast } from "sonner";
 import useAuthStore from "@/stores/authStore";
@@ -339,62 +341,609 @@ const InTransitHover = ({
   );
 };
 
-// ── Target Cell with Delta Change and Sidebar Trigger ───────────────────────
+// ── Shared Chrome for Derivation Tooltips (like bundle-sku page) ────────────
 
-const TargetCell = ({
+const TipShell = ({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) => (
+  <div className={cn("min-w-[240px] max-w-[340px] p-0 text-xs", className)}>
+    {children}
+  </div>
+);
+
+const TipHeader = ({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value?: React.ReactNode;
+  sub?: string;
+}) => (
+  <div className="px-3 py-2 bg-muted/60 border-b border-border/60">
+    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+      {label}
+    </p>
+    {value !== undefined && (
+      <p className="text-sm font-bold text-foreground leading-tight mt-0.5">
+        {value}
+        {sub && (
+          <span className="text-[10px] font-normal text-muted-foreground ml-1.5">
+            {sub}
+          </span>
+        )}
+      </p>
+    )}
+  </div>
+);
+
+const TipSection = ({
+  title,
+  children,
+  scroll,
+}: {
+  title?: string;
+  children: React.ReactNode;
+  scroll?: boolean;
+}) => (
+  <div className="px-3 py-2 border-b border-border/60 last:border-b-0">
+    {title && (
+      <p className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground mb-1">
+        {title}
+      </p>
+    )}
+    <div className={cn("space-y-1", scroll && "max-h-[160px] overflow-y-auto")}>
+      {children}
+    </div>
+  </div>
+);
+
+const TipRow = ({
+  left,
+  right,
+  active,
+}: {
+  left: React.ReactNode;
+  right: React.ReactNode;
+  active?: boolean;
+}) => (
+  <div
+    className={cn(
+      "flex items-baseline justify-between gap-3 text-[11px] leading-snug",
+      active ? "font-bold text-primary" : "text-foreground",
+    )}
+  >
+    <span className="truncate">{left}</span>
+    <span className="font-mono whitespace-nowrap shrink-0">{right}</span>
+  </div>
+);
+
+const TipFooter = ({ children }: { children: React.ReactNode }) => (
+  <div className="px-3 py-1.5 bg-muted/30 border-t border-border/60">
+    <p className="text-[9px] text-muted-foreground leading-snug">{children}</p>
+  </div>
+);
+
+// ── Target Derivation Hover & Sidebar Trigger ───────────────────────────────
+
+const TargetDerivationHover = ({
   item,
   onOpenChanges,
 }: {
   item: HeroPlanningItem | any;
-  onOpenChanges: (sku: string, name?: string) => void;
+  onOpenChanges: (sku: string | null, name?: string | null) => void;
 }) => {
   const target = item.total_target ?? item.total_required ?? 0;
   const delta = item.target_delta;
   const hasChanges =
     item.has_target_changes || (delta !== undefined && delta !== 0);
+  const isRm =
+    !item.month_targets &&
+    (item.total_required !== undefined || item.available_stock !== undefined);
+
+  const monthEntries = Object.entries(item.month_targets || {}).filter(
+    ([_, q]) => (q as number) > 0,
+  );
+  const breakdowns = (item.target_breakdown || item.breakdown || []) as any[];
 
   return (
-    <div
-      className="flex flex-col items-end gap-0.5 group/target cursor-pointer select-none"
-      onClick={(e) => {
-        e.stopPropagation();
-        onOpenChanges(item.sku, item.name);
-      }}
-      title="Click to view target changes history"
-    >
-      <span className="font-semibold text-xs font-mono group-hover/target:text-primary transition-colors">
-        {Number(target.toFixed(2)).toLocaleString("en-IN")}
-      </span>
-      {hasChanges ? (
-        <span
-          className={cn(
-            "inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[10px] font-mono font-medium transition-all group-hover/target:scale-105 border",
-            delta !== undefined && delta > 0
-              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-              : delta !== undefined && delta < 0
-                ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
-                : "bg-muted text-muted-foreground border-border",
-          )}
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <div
+          className="flex flex-col items-end gap-0.5 cursor-pointer select-none group/target"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenChanges(item.sku, item.name);
+          }}
+          title="Click to view target changes history"
         >
-          <History className="h-2.5 w-2.5 inline" />
-          <span>
-            {delta !== undefined
-              ? `${delta > 0 ? "+" : ""}${Number(delta.toFixed(2)).toLocaleString(
-                  "en-IN",
-                )}`
-              : "Δ Changes"}
+          <span className="font-semibold text-xs font-mono group-hover/target:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
+            {Number(target.toFixed(2)).toLocaleString("en-IN")}
           </span>
-        </span>
-      ) : (
-        <span className="text-[9px] text-muted-foreground/30 opacity-0 group-hover/target:opacity-100 flex items-center gap-0.5 transition-opacity">
-          <History className="h-2 w-2" /> history
-        </span>
-      )}
-    </div>
+          {hasChanges ? (
+            <span
+              className={cn(
+                "inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[10px] font-mono font-medium transition-all group-hover/target:scale-105 border",
+                delta !== undefined && delta > 0
+                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                  : delta !== undefined && delta < 0
+                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                    : "bg-muted text-muted-foreground border-border",
+              )}
+            >
+              <History className="h-2.5 w-2.5 inline" />
+              <span>
+                {delta !== undefined
+                  ? `${delta > 0 ? "+" : ""}${Number(
+                      delta.toFixed(2),
+                    ).toLocaleString("en-IN")}`
+                  : "Δ Changes"}
+              </span>
+            </span>
+          ) : (
+            <span className="text-[9px] text-muted-foreground/30 opacity-0 group-hover/target:opacity-100 flex items-center gap-0.5 transition-opacity">
+              <History className="h-2 w-2" /> history
+            </span>
+          )}
+        </div>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+        <TipShell className="w-[300px]">
+          <TipHeader
+            label={isRm ? "Total Required Qty" : "Total Target Qty"}
+            value={Number(target.toFixed(2)).toLocaleString("en-IN")}
+            sub={item.uom || "pcs"}
+          />
+
+          {monthEntries.length > 0 && (
+            <TipSection title="Month-wise split" scroll={monthEntries.length > 6}>
+              {monthEntries.map(([m, q]) => (
+                <TipRow
+                  key={m}
+                  left={formatMonthLabel(m)}
+                  right={`${Number(Number(q).toFixed(2)).toLocaleString(
+                    "en-IN",
+                  )} pcs`}
+                />
+              ))}
+            </TipSection>
+          )}
+
+          {breakdowns.length > 0 && (
+            <TipSection title="Required by" scroll={breakdowns.length > 6}>
+              {breakdowns.map((b, idx) => (
+                <TipRow
+                  key={idx}
+                  left={<span className="font-mono">{b.bundle_sku}</span>}
+                  right={
+                    b.bundle_sku === item.sku ? (
+                      <span className="font-semibold">
+                        {Number(
+                          Number(b.component_total).toFixed(2),
+                        ).toLocaleString("en-IN")}{" "}
+                        pcs
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-muted-foreground">
+                          {b.bom_qty} ×{" "}
+                          {Number(
+                            Number(b.bundle_target || b.target_qty || 0).toFixed(2),
+                          ).toLocaleString("en-IN")}
+                        </span>
+                        <span className="font-semibold ml-1">
+                          ={" "}
+                          {Number(
+                            Number(b.component_total).toFixed(2),
+                          ).toLocaleString("en-IN")}
+                        </span>
+                      </>
+                    )
+                  }
+                />
+              ))}
+            </TipSection>
+          )}
+
+          {hasChanges && (
+            <div className="px-3 py-1.5 bg-primary/5 border-t border-primary/20 flex items-center justify-between text-[10px]">
+              <span className="text-muted-foreground flex items-center gap-1">
+                <History className="h-3 w-3 text-primary inline" /> Target
+                adjustment:
+              </span>
+              <span
+                className={cn(
+                  "font-bold font-mono",
+                  delta && delta > 0 ? "text-emerald-600" : "text-rose-600",
+                )}
+              >
+                {delta && delta > 0
+                  ? `+${delta.toLocaleString("en-IN")}`
+                  : delta?.toLocaleString("en-IN")}{" "}
+                pcs
+              </span>
+            </div>
+          )}
+
+          <TipFooter>
+            {isRm
+              ? "Aggregated In-House Production Requirements (BOM leaf)"
+              : "Hero SKU Targets (inventory qty) × BOM qty per unit"}
+          </TipFooter>
+        </TipShell>
+      </HoverCardContent>
+    </HoverCard>
   );
 };
 
-// ── Target Changes History Sidebar (Sheet) ──────────────────────────────────
+// ── Month-Specific Target Derivation Hover (Required By Split per Month) ────
+
+const MonthTargetDerivationHover = ({
+  item,
+  month,
+  targetVal,
+}: {
+  item: HeroPlanningItem | any;
+  month: string;
+  targetVal: number;
+}) => {
+  if (targetVal <= 0) {
+    return <span className="font-mono text-xs text-muted-foreground/40">0</span>;
+  }
+
+  const breakdowns = (item.target_breakdown ||
+    item.breakdown ||
+    []) as ComponentTargetBreakdown[];
+  const monthBreakdowns = breakdowns
+    .map((b) => {
+      const compQty = b.by_month?.[month] ?? 0;
+      const bundleQty =
+        b.bundle_by_month?.[month] ??
+        (b.bom_qty > 0 ? compQty / b.bom_qty : compQty);
+      return {
+        ...b,
+        monthCompQty: compQty,
+        monthBundleQty: bundleQty,
+      };
+    })
+    .filter((b) => b.monthCompQty > 0);
+
+  const monthLabel = formatMonthLabel(month);
+
+  return (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <span className="cursor-help font-mono text-xs font-semibold hover:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
+          {Number(targetVal.toFixed(2)).toLocaleString("en-IN")}
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+        <TipShell className="w-[300px]">
+          <TipHeader
+            label={`Target · ${monthLabel}`}
+            value={Number(targetVal.toFixed(2)).toLocaleString("en-IN")}
+            sub={item.uom || "pcs"}
+          />
+
+          <TipSection
+            title={`Required by — ${monthLabel}`}
+            scroll={monthBreakdowns.length > 6}
+          >
+            {monthBreakdowns.length > 0 ? (
+              monthBreakdowns.map((b, idx) => (
+                <TipRow
+                  key={idx}
+                  left={
+                    <span className="font-mono font-medium text-foreground">
+                      {b.bundle_sku}
+                    </span>
+                  }
+                  right={
+                    b.bundle_sku === item.sku ? (
+                      <span className="font-semibold">
+                        {Number(b.monthCompQty.toFixed(2)).toLocaleString("en-IN")}{" "}
+                        pcs
+                      </span>
+                    ) : (
+                      <>
+                        <span className="text-muted-foreground">
+                          {b.bom_qty} ×{" "}
+                          {Number(b.monthBundleQty.toFixed(2)).toLocaleString(
+                            "en-IN",
+                          )}
+                        </span>
+                        <span className="font-semibold ml-1">
+                          ={" "}
+                          {Number(b.monthCompQty.toFixed(2)).toLocaleString(
+                            "en-IN",
+                          )}
+                        </span>
+                      </>
+                    )
+                  }
+                />
+              ))
+            ) : (
+              <TipRow
+                left="Direct Target"
+                right={
+                  <span className="font-semibold">
+                    {Number(targetVal.toFixed(2)).toLocaleString("en-IN")} pcs
+                  </span>
+                }
+              />
+            )}
+          </TipSection>
+
+          <TipFooter>Hero SKU Targets (inventory qty) × BOM qty per unit</TipFooter>
+        </TipShell>
+      </HoverCardContent>
+    </HoverCard>
+  );
+};
+
+// ── Allocated Quantity Derivation Hover ─────────────────────────────────────
+
+const AllocatedDerivationHover = ({ item }: { item: HeroPlanningItem | any }) => {
+  const total = item.allocated_qty || 0;
+  const monthEntries = Object.entries(item.allocated_months || {}).filter(
+    ([_, q]) => (q as number) > 0,
+  );
+  const breakdowns = (item.allocated_breakdown || []) as any[];
+
+  if (total <= 0 && monthEntries.length === 0 && breakdowns.length === 0) {
+    return <span className="font-mono text-xs text-muted-foreground/60">0</span>;
+  }
+
+  return (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <span
+          className={cn(
+            "cursor-help font-mono text-xs font-semibold",
+            total > 0
+              ? "text-emerald-600 dark:text-emerald-400 underline decoration-dotted decoration-muted-foreground/30 underline-offset-4"
+              : "text-muted-foreground/60",
+          )}
+        >
+          {total.toLocaleString("en-IN")}
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+        <TipShell className="w-[300px]">
+          <TipHeader
+            label="Allocated Qty"
+            value={total.toLocaleString("en-IN")}
+            sub="pcs"
+          />
+
+          {monthEntries.length > 0 && (
+            <TipSection title="Month-wise split" scroll={monthEntries.length > 6}>
+              {monthEntries.map(([m, q]) => (
+                <TipRow
+                  key={m}
+                  left={formatMonthLabel(m)}
+                  right={`${Number(Number(q).toFixed(2)).toLocaleString(
+                    "en-IN",
+                  )} pcs`}
+                />
+              ))}
+            </TipSection>
+          )}
+
+          {breakdowns.length > 0 && (
+            <TipSection title="Contributed by" scroll={breakdowns.length > 6}>
+              {breakdowns.map((b, idx) => (
+                <TipRow
+                  key={idx}
+                  left={<span className="font-mono">{b.bundle_sku}</span>}
+                  right={
+                    <>
+                      <span className="text-muted-foreground">
+                        {b.bom_qty} ×{" "}
+                        {Number(Number(b.bundle_qty).toFixed(2)).toLocaleString(
+                          "en-IN",
+                        )}
+                      </span>
+                      <span className="font-semibold ml-1">
+                        ={" "}
+                        {Number(
+                          Number(b.component_total).toFixed(2),
+                        ).toLocaleString("en-IN")}
+                      </span>
+                    </>
+                  }
+                />
+              ))}
+            </TipSection>
+          )}
+
+          <TipFooter>Allocated stock × BOM qty per unit</TipFooter>
+        </TipShell>
+      </HoverCardContent>
+    </HoverCard>
+  );
+};
+
+// ── Unallocated Quantity Derivation Hover ───────────────────────────────────
+
+const UnallocatedDerivationHover = ({ item }: { item: HeroPlanningItem | any }) => {
+  const total = item.unallocated_qty || 0;
+  const breakdowns = (item.unallocated_breakdown || []) as any[];
+
+  if (total <= 0 && breakdowns.length === 0) {
+    return <span className="font-mono text-xs text-muted-foreground/60">0</span>;
+  }
+
+  return (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <span
+          className={cn(
+            "cursor-help font-mono text-xs",
+            total > 0
+              ? "font-semibold text-blue-600 dark:text-blue-400 underline decoration-dotted decoration-muted-foreground/30 underline-offset-4"
+              : "text-muted-foreground/60",
+          )}
+        >
+          {total.toLocaleString("en-IN")}
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+        <TipShell className="w-[300px]">
+          <TipHeader
+            label="Unallocated Qty"
+            value={total.toLocaleString("en-IN")}
+            sub="pcs · live bucket"
+          />
+
+          {breakdowns.length > 0 && (
+            <TipSection title="Contributed by" scroll={breakdowns.length > 6}>
+              {breakdowns.map((b, idx) => (
+                <TipRow
+                  key={idx}
+                  left={<span className="font-mono">{b.bundle_sku}</span>}
+                  right={
+                    <>
+                      <span className="text-muted-foreground">
+                        {b.bom_qty} ×{" "}
+                        {Number(Number(b.bundle_qty).toFixed(2)).toLocaleString(
+                          "en-IN",
+                        )}
+                      </span>
+                      <span className="font-semibold ml-1">
+                        ={" "}
+                        {Number(
+                          Number(b.component_total).toFixed(2),
+                        ).toLocaleString("en-IN")}
+                      </span>
+                    </>
+                  }
+                />
+              ))}
+            </TipSection>
+          )}
+
+          <TipFooter>
+            Unallocated bucket balance × BOM qty per unit — one pool, not
+            month-scoped
+          </TipFooter>
+        </TipShell>
+      </HoverCardContent>
+    </HoverCard>
+  );
+};
+
+// ── Shortage Quantity Derivation Hover ──────────────────────────────────────
+
+const ShortageDerivationHover = ({ item }: { item: HeroPlanningItem | any }) => {
+  const shortage = item.shortage_qty ?? item.net_required ?? 0;
+  const target = item.total_target ?? item.total_required ?? 0;
+  const alloc = item.allocated_qty || 0;
+  const unalloc = item.unallocated_qty || 0;
+  const committed = item.committed_qty || 0;
+  const availStock = item.available_stock || 0;
+  const isRm = !alloc && !unalloc && item.available_stock !== undefined;
+
+  return (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <span
+          className={cn(
+            "cursor-help font-mono font-bold text-xs underline decoration-dotted decoration-muted-foreground/30 underline-offset-4",
+            shortage > 0
+              ? "text-rose-600 dark:text-rose-400"
+              : "text-muted-foreground/60",
+          )}
+        >
+          {shortage.toLocaleString("en-IN")}
+        </span>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+        <TipShell className="w-[280px]">
+          <TipHeader
+            label="Shortage Qty"
+            value={shortage.toLocaleString("en-IN")}
+            sub={item.uom || "pcs"}
+          />
+
+          <TipSection title="Calculation Breakdown">
+            <TipRow
+              left={isRm ? "Total Required" : "Total Target"}
+              right={
+                <span className="font-semibold">
+                  +{Number(target.toFixed(2)).toLocaleString("en-IN")}
+                </span>
+              }
+            />
+            {isRm ? (
+              <TipRow
+                left="Available Stock"
+                right={
+                  <span className="text-muted-foreground">
+                    −{Number(availStock.toFixed(2)).toLocaleString("en-IN")}
+                  </span>
+                }
+              />
+            ) : (
+              <>
+                <TipRow
+                  left="Allocated Cover"
+                  right={
+                    <span className="text-muted-foreground">
+                      −{Number(alloc.toFixed(2)).toLocaleString("en-IN")}
+                    </span>
+                  }
+                />
+                <TipRow
+                  left="Unallocated Pool"
+                  right={
+                    <span className="text-muted-foreground">
+                      −{Number(unalloc.toFixed(2)).toLocaleString("en-IN")}
+                    </span>
+                  }
+                />
+              </>
+            )}
+            <TipRow
+              left={isRm ? "In-Transit (Purchase Lists)" : "In-Transit (Committed)"}
+              right={
+                <span className="text-muted-foreground">
+                  −{Number(committed.toFixed(2)).toLocaleString("en-IN")}
+                </span>
+              }
+            />
+            <div className="pt-1 mt-1 border-t flex justify-between font-bold text-xs">
+              <span className="text-foreground">Net Shortage:</span>
+              <span
+                className={cn(
+                  shortage > 0
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-emerald-600",
+                )}
+              >
+                = {Number(shortage.toFixed(2)).toLocaleString("en-IN")}{" "}
+                {item.uom || "pcs"}
+              </span>
+            </div>
+          </TipSection>
+
+          <TipFooter>
+            {isRm
+              ? "max(0, Total Required − Available Stock − In-Transit)"
+              : "max(0, Target − Allocated − Unallocated − Committed)"}
+          </TipFooter>
+        </TipShell>
+      </HoverCardContent>
+    </HoverCard>
+  );
+};
+
+// ── Target Changes History Sidebar (Sheet) — Single SKU + Global Feed ───────
 
 function TargetChangesSidebar({
   open,
@@ -402,12 +951,14 @@ function TargetChangesSidebar({
   sku,
   name,
   months,
+  onSelectSku,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sku: string | null;
   name: string | null;
   months: string[];
+  onSelectSku?: (sku: string | null, name?: string | null) => void;
 }) {
   const [selectedMonth, setSelectedMonth] = useState<string>("ALL");
   const [logs, setLogs] = useState<HeroTargetChangeLogItem[]>([]);
@@ -415,10 +966,18 @@ function TargetChangesSidebar({
   const [offset, setOffset] = useState<number>(0);
   const [hasMore, setHasMore] = useState<boolean>(false);
   const [total, setTotal] = useState<number>(0);
+  const [searchFilter, setSearchFilter] = useState<string>("");
   const reqIdRef = useRef<number>(0);
 
+  const isGlobal = !sku || sku === "ALL";
+
   const fetchLogs = useCallback(
-    async (targetSku: string, monthVal: string, off = 0, isAppend = false) => {
+    async (
+      targetSku: string | null | undefined,
+      monthVal: string,
+      off = 0,
+      isAppend = false,
+    ) => {
       const reqId = ++reqIdRef.current;
       setLoading(true);
       if (!isAppend) {
@@ -428,12 +987,12 @@ function TargetChangesSidebar({
       }
       try {
         const res = await HeroPlannerService.getTargetChangeLogs({
-          sku: targetSku,
+          sku: targetSku && targetSku !== "ALL" ? targetSku : undefined,
           month: monthVal !== "ALL" ? monthVal : undefined,
           months:
             monthVal === "ALL" && months.length > 0 ? months.join(",") : undefined,
           field_name: "inventory_qty",
-          limit: 10,
+          limit: 15,
           offset: off,
         });
         if (reqId !== reqIdRef.current) return;
@@ -459,8 +1018,9 @@ function TargetChangesSidebar({
   );
 
   useEffect(() => {
-    if (open && sku) {
+    if (open) {
       setSelectedMonth("ALL");
+      setSearchFilter("");
       fetchLogs(sku, "ALL", 0, false);
     } else {
       setLogs([]);
@@ -472,16 +1032,26 @@ function TargetChangesSidebar({
 
   const handleMonthChange = (m: string) => {
     setSelectedMonth(m);
-    if (sku) {
-      fetchLogs(sku, m, 0, false);
-    }
+    fetchLogs(sku, m, 0, false);
   };
 
   const handleLoadMore = () => {
-    if (sku && !loading && hasMore) {
+    if (!loading && hasMore) {
       fetchLogs(sku, selectedMonth, offset, true);
     }
   };
+
+  const filteredLogs = useMemo(() => {
+    if (!searchFilter.trim()) return logs;
+    const q = searchFilter.toLowerCase().trim();
+    return logs.filter(
+      (l) =>
+        (l.sku || "").toLowerCase().includes(q) ||
+        (l.parent_bundle_sku || "").toLowerCase().includes(q) ||
+        (l.channel_name || "").toLowerCase().includes(q) ||
+        (l.changed_by_name || "").toLowerCase().includes(q),
+    );
+  }, [logs, searchFilter]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -489,7 +1059,7 @@ function TargetChangesSidebar({
         side="right"
         className="sm:max-w-md w-full p-0 flex flex-col h-full bg-background border-l z-[100]"
       >
-        <SheetHeader className="p-4 border-b bg-muted/20 space-y-1">
+        <SheetHeader className="p-4 border-b bg-muted/20 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
@@ -497,26 +1067,58 @@ function TargetChangesSidebar({
               </div>
               <div>
                 <SheetTitle className="text-sm font-bold flex items-center gap-1.5">
-                  Target Changes
-                  <Badge variant="outline" className="font-mono text-[10px]">
-                    {sku}
-                  </Badge>
+                  {isGlobal ? (
+                    <span>All Target Changes Feed</span>
+                  ) : (
+                    <>
+                      <span>Target Changes</span>
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {sku}
+                      </Badge>
+                    </>
+                  )}
                 </SheetTitle>
-                <SheetDescription className="text-xs text-muted-foreground truncate max-w-[280px]">
-                  {name || sku}
+                <SheetDescription className="text-xs text-muted-foreground truncate max-w-[260px]">
+                  {isGlobal
+                    ? "Live feed of inventory target edits across all SKUs"
+                    : name || sku}
                 </SheetDescription>
               </div>
             </div>
-            {total > 0 && (
-              <Badge variant="secondary" className="text-[11px] font-bold">
-                {total} {total === 1 ? "change" : "changes"}
-              </Badge>
-            )}
+
+            <div className="flex items-center gap-1.5">
+              {!isGlobal && onSelectSku && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 text-[10px] px-2 py-0"
+                  onClick={() => onSelectSku(null, null)}
+                  title="View changes across all SKUs"
+                >
+                  All SKUs
+                </Button>
+              )}
+              {total > 0 && (
+                <Badge variant="secondary" className="text-[11px] font-bold">
+                  {total} {total === 1 ? "change" : "changes"}
+                </Badge>
+              )}
+            </div>
+          </div>
+
+          {/* Search bar inside sidebar (especially helpful in global feed) */}
+          <div className="relative">
+            <Input
+              placeholder="Search by SKU, bundle, channel, user..."
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              className="h-7 text-xs bg-background"
+            />
           </div>
 
           {/* Month Filter Selector */}
           {months.length > 1 && (
-            <div className="flex items-center gap-1 pt-2 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1 pt-1 overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => handleMonthChange("ALL")}
@@ -555,19 +1157,21 @@ function TargetChangesSidebar({
               <Loader2 className="h-6 w-6 animate-spin text-primary" />
               <span className="text-xs">Loading target changes...</span>
             </div>
-          ) : logs.length === 0 ? (
+          ) : filteredLogs.length === 0 ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-muted-foreground text-center">
               <History className="h-10 w-10 text-muted-foreground/30" />
               <p className="text-sm font-medium">No target changes found</p>
               <p className="text-xs text-muted-foreground/70 max-w-xs">
-                Only inventory quantity changes, additions, and removals for this
-                SKU will appear here.
+                {searchFilter
+                  ? "No target changes match your search filter."
+                  : "Only inventory quantity changes, additions, and removals appear here."}
               </p>
             </div>
           ) : (
             <div className="space-y-2.5">
-              {logs.map((log) => {
+              {filteredLogs.map((log) => {
                 const delta = log.delta;
+                const isParent = log.is_parent_bundle;
                 return (
                   <div
                     key={log.id}
@@ -575,6 +1179,26 @@ function TargetChangesSidebar({
                   >
                     <div className="flex items-center justify-between gap-1.5 flex-wrap">
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        {/* SKU pill (clicking switches to that SKU) */}
+                        <button
+                          type="button"
+                          onClick={() => onSelectSku && onSelectSku(log.sku, null)}
+                          className="font-mono font-bold text-xs text-primary hover:underline"
+                          title={`Filter to SKU ${log.sku}`}
+                        >
+                          {log.sku}
+                        </button>
+
+                        {isParent && (
+                          <Badge
+                            variant="outline"
+                            className="text-[9px] bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30 px-1 py-0 h-4"
+                            title={`Component inherited change from parent bundle ${log.parent_bundle_sku}`}
+                          >
+                            Bundle: {log.parent_bundle_sku} ({log.bom_qty}x)
+                          </Badge>
+                        )}
+
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary border border-primary/20">
                           Rev {log.revision}
                         </span>
@@ -644,6 +1268,11 @@ function TargetChangesSidebar({
                             <span className="font-bold text-emerald-600">
                               {log.new_value}
                             </span>
+                            {delta !== null && delta !== undefined && (
+                              <span className="font-bold text-[10px] px-1 py-0.2 rounded text-emerald-600 bg-emerald-500/10">
+                                (+{delta})
+                              </span>
+                            )}
                           </div>
                         ) : (
                           <div className="flex items-center gap-1.5 font-mono text-[11px]">
@@ -662,6 +1291,21 @@ function TargetChangesSidebar({
                           (log.changed_by ? `User #${log.changed_by}` : "System")}
                       </span>
                     </div>
+
+                    {/* If component inherited from parent bundle, show component effective impact */}
+                    {isParent &&
+                      log.effective_delta !== undefined &&
+                      log.effective_delta !== null && (
+                        <div className="pt-1 text-[10px] text-amber-700 dark:text-amber-400 bg-amber-500/5 px-2 py-0.5 rounded flex items-center justify-between font-mono">
+                          <span>Component impact ({log.bom_qty}x):</span>
+                          <span className="font-bold">
+                            {log.effective_delta > 0
+                              ? `+${log.effective_delta}`
+                              : log.effective_delta}{" "}
+                            pcs
+                          </span>
+                        </div>
+                      )}
                   </div>
                 );
               })}
@@ -689,60 +1333,6 @@ function TargetChangesSidebar({
   );
 }
 
-// ── Allocated Quantity Hover Breakdown ──────────────────────────────────────
-
-const AllocatedHover = ({
-  allocatedQty,
-  allocatedMonths,
-}: {
-  allocatedQty?: number;
-  allocatedMonths?: Record<string, number>;
-}) => {
-  const total = allocatedQty || 0;
-  const entries = Object.entries(allocatedMonths || {}).filter(
-    ([_, qty]) => qty > 0,
-  );
-
-  if (entries.length === 0) {
-    return (
-      <span
-        className={cn(
-          "font-mono text-xs",
-          total > 0 ? "font-medium" : "text-muted-foreground/60",
-        )}
-      >
-        {total.toLocaleString("en-IN")}
-      </span>
-    );
-  }
-
-  return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
-        <span className="cursor-help font-medium font-mono text-xs underline decoration-dotted underline-offset-4 text-emerald-600 dark:text-emerald-400">
-          {total.toLocaleString("en-IN")}
-        </span>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-52 p-2.5 z-50 text-xs space-y-1.5">
-        <div className="font-semibold border-b pb-1 flex justify-between">
-          <span>Month Allocations</span>
-          <span className="text-emerald-600 font-bold">
-            {total.toLocaleString("en-IN")}
-          </span>
-        </div>
-        <div className="space-y-1 text-[11px]">
-          {entries.map(([m, q]) => (
-            <div key={m} className="flex justify-between">
-              <span className="text-muted-foreground">{formatMonthLabel(m)}:</span>
-              <span className="font-medium">{q.toLocaleString("en-IN")}</span>
-            </div>
-          ))}
-        </div>
-      </HoverCardContent>
-    </HoverCard>
-  );
-};
-
 // ── Status Badge Component ──────────────────────────────────────────────────
 
 const StatusBadge = ({ item }: { item: HeroPlanningItem | any }) => {
@@ -756,6 +1346,25 @@ const StatusBadge = ({ item }: { item: HeroPlanningItem | any }) => {
   const text = item.status_text || code;
   const readyDate = item.earliest_ready_by_date || item.ready_by_date;
   const leadTime = item.total_lead_time || item.lead_time || 0;
+
+  const delayedDays =
+    item.delayed_days !== undefined
+      ? item.delayed_days
+      : (() => {
+          if (code !== "DELAYED") return 0;
+          const startStr = item.recommended_start_date;
+          if (!startStr) return 0;
+          try {
+            const sDate = new Date(startStr);
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            sDate.setHours(0, 0, 0, 0);
+            const diffMs = today.getTime() - sDate.getTime();
+            return Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
+          } catch {
+            return 0;
+          }
+        })();
 
   let badgeVariant: "default" | "secondary" | "destructive" | "outline" = "default";
   let badgeClass = "";
@@ -776,16 +1385,25 @@ const StatusBadge = ({ item }: { item: HeroPlanningItem | any }) => {
   return (
     <HoverCard openDelay={150}>
       <HoverCardTrigger asChild>
-        <div className="cursor-help inline-flex items-center">
+        <div className="cursor-help inline-flex flex-col items-center justify-center gap-0.5 select-none">
           <Badge
             variant={badgeVariant}
-            className={cn("text-[10px] px-2 py-0.5 whitespace-nowrap", badgeClass)}
+            className={cn(
+              "text-[10px] px-2 py-0.5 whitespace-nowrap shadow-xs",
+              badgeClass,
+            )}
           >
             {code === "HOLD" && "HOLD"}
             {code === "PROCURE_NOW" && "PROCURE NOW"}
             {code === "PRODUCE_NOW" && "PRODUCE NOW"}
             {code === "DELAYED" && "DELAYED"}
           </Badge>
+          {code === "DELAYED" && (
+            <span className="text-[10px] font-semibold font-mono text-rose-600 dark:text-rose-400 whitespace-nowrap leading-tight">
+              by {delayedDays > 0 ? delayedDays : 1}{" "}
+              {delayedDays === 1 ? "Day" : "Days"}
+            </span>
+          )}
         </div>
       </HoverCardTrigger>
       <HoverCardContent className="w-64 p-3 z-50 text-xs space-y-2">
@@ -797,6 +1415,15 @@ const StatusBadge = ({ item }: { item: HeroPlanningItem | any }) => {
         </div>
         <p className="text-muted-foreground text-[11px]">{text}</p>
         <div className="space-y-1 text-[11px]">
+          {code === "DELAYED" && (
+            <div className="flex justify-between font-semibold text-rose-600 dark:text-rose-400">
+              <span>Delay Duration:</span>
+              <span>
+                {delayedDays > 0 ? delayedDays : 1}{" "}
+                {delayedDays === 1 ? "Day" : "Days"}
+              </span>
+            </div>
+          )}
           {item.recommended_start_date && (
             <div className="flex justify-between">
               <span className="text-muted-foreground">Recommended Start:</span>
@@ -977,11 +1604,14 @@ export default function HeroPlanningTab() {
   const [sidebarSku, setSidebarSku] = useState<string | null>(null);
   const [sidebarName, setSidebarName] = useState<string | null>(null);
 
-  const handleOpenTargetChanges = useCallback((sku: string, name?: string) => {
-    setSidebarSku(sku);
-    setSidebarName(name || sku);
-    setSidebarOpen(true);
-  }, []);
+  const handleOpenTargetChanges = useCallback(
+    (sku: string | null, name?: string | null) => {
+      setSidebarSku(sku);
+      setSidebarName(name || sku || "All SKUs");
+      setSidebarOpen(true);
+    },
+    [],
+  );
 
   // BOM viewer modal
   const [bomModalOpen, setBomModalOpen] = useState(false);
@@ -1208,6 +1838,27 @@ export default function HeroPlanningTab() {
             const prioOrder = (p: string | undefined) =>
               p === "DIAMOND" ? 1 : p === "HERO" ? 2 : 3;
             diff = prioOrder(a.priority) - prioOrder(b.priority);
+            // Secondary tie-breaker: DELAYED with highest days delayed first, then status
+            if (diff === 0) {
+              const statusOrder = (s: string | undefined) =>
+                s === "DELAYED"
+                  ? 1
+                  : s === "PROCURE_NOW" || s === "PRODUCE_NOW"
+                    ? 2
+                    : 3;
+              const sOrderA = statusOrder(a.status_code);
+              const sOrderB = statusOrder(b.status_code);
+              if (sOrderA !== sOrderB) {
+                diff = sOrderA - sOrderB;
+              } else if (
+                a.status_code === "DELAYED" &&
+                b.status_code === "DELAYED"
+              ) {
+                const delayA = a.delayed_days ?? 0;
+                const delayB = b.delayed_days ?? 0;
+                diff = delayB - delayA;
+              }
+            }
           } else if (sortKey === "sku") {
             diff = (a.sku || "").localeCompare(b.sku || "");
           } else if (sortKey === "total_target") {
@@ -1236,7 +1887,15 @@ export default function HeroPlanningTab() {
                 : s === "PROCURE_NOW" || s === "PRODUCE_NOW"
                   ? 2
                   : 3;
-            diff = statusOrder(a.status_code) - statusOrder(b.status_code);
+            const orderA = statusOrder(a.status_code);
+            const orderB = statusOrder(b.status_code);
+            if (orderA !== orderB) {
+              diff = orderA - orderB;
+            } else if (a.status_code === "DELAYED" && b.status_code === "DELAYED") {
+              const delayA = a.delayed_days ?? 0;
+              const delayB = b.delayed_days ?? 0;
+              diff = delayB - delayA; // larger delay first
+            }
           } else if (sortKey === "plan_qty") {
             const planA =
               (activeTab === "procured"
@@ -1570,6 +2229,13 @@ export default function HeroPlanningTab() {
     [activeTab, procuredItems, inhouseItems, calculatedRawMaterials],
   );
 
+  const totalGlobalChangesCount = useMemo(
+    () =>
+      procuredItems.filter((i) => i.has_target_changes).length +
+      inhouseItems.filter((i) => i.has_target_changes).length,
+    [procuredItems, inhouseItems],
+  );
+
   const activeSelectedCount =
     activeTab === "procured"
       ? selectedProcured.size
@@ -1763,6 +2429,26 @@ export default function HeroPlanningTab() {
                 )}
               </Label>
             </div>
+
+            {/* Global Target Changes Feed Button */}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 text-xs font-semibold hover:bg-primary/5 hover:text-primary transition-colors ml-1"
+              onClick={() => handleOpenTargetChanges(null, null)}
+              title="View latest target changes across all SKUs"
+            >
+              <History className="h-3.5 w-3.5 text-primary" />
+              <span>Target Changes Feed</span>
+              {totalGlobalChangesCount > 0 && (
+                <Badge
+                  variant="secondary"
+                  className="text-[10px] px-1.5 py-0 h-4 bg-primary/10 text-primary font-bold"
+                >
+                  {totalGlobalChangesCount}
+                </Badge>
+              )}
+            </Button>
 
             {/* Bulk Action Buttons */}
             {activeTab === "procured" && isAllowedToRaise && (
@@ -2061,7 +2747,7 @@ export default function HeroPlanningTab() {
                             </TableCell>
 
                             <TableCell className="text-right">
-                              <TargetCell
+                              <TargetDerivationHover
                                 item={item}
                                 onOpenChanges={handleOpenTargetChanges}
                               />
@@ -2070,27 +2756,22 @@ export default function HeroPlanningTab() {
                             {months.map((m) => {
                               const targetVal = item.month_targets?.[m] || 0;
                               return (
-                                <TableCell
-                                  key={m}
-                                  className={cn(
-                                    "text-right font-mono text-xs",
-                                    targetVal === 0 && "text-muted-foreground/40",
-                                  )}
-                                >
-                                  {targetVal.toLocaleString("en-IN")}
+                                <TableCell key={m} className="text-right">
+                                  <MonthTargetDerivationHover
+                                    item={item}
+                                    month={m}
+                                    targetVal={targetVal}
+                                  />
                                 </TableCell>
                               );
                             })}
 
                             <TableCell className="text-right">
-                              <AllocatedHover
-                                allocatedQty={item.allocated_qty}
-                                allocatedMonths={item.allocated_months}
-                              />
+                              <AllocatedDerivationHover item={item} />
                             </TableCell>
 
-                            <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                              {(item.unallocated_qty || 0).toLocaleString("en-IN")}
+                            <TableCell className="text-right">
+                              <UnallocatedDerivationHover item={item} />
                             </TableCell>
 
                             {/* In-Transit: strictly Open POs and Pending PRs */}
@@ -2098,14 +2779,8 @@ export default function HeroPlanningTab() {
                               <InTransitHover type="procured" item={item} />
                             </TableCell>
 
-                            <TableCell className="text-right font-mono font-bold">
-                              {shortage > 0 ? (
-                                <span className="text-rose-600 dark:text-rose-400">
-                                  {shortage.toLocaleString("en-IN")}
-                                </span>
-                              ) : (
-                                <span className="text-muted-foreground/60">0</span>
-                              )}
+                            <TableCell className="text-right">
+                              <ShortageDerivationHover item={item} />
                             </TableCell>
 
                             <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
@@ -2483,7 +3158,7 @@ export default function HeroPlanningTab() {
                               </TableCell>
 
                               <TableCell className="text-right">
-                                <TargetCell
+                                <TargetDerivationHover
                                   item={item}
                                   onOpenChanges={handleOpenTargetChanges}
                                 />
@@ -2492,29 +3167,22 @@ export default function HeroPlanningTab() {
                               {months.map((m) => {
                                 const targetVal = item.month_targets?.[m] || 0;
                                 return (
-                                  <TableCell
-                                    key={m}
-                                    className={cn(
-                                      "text-right font-mono text-xs",
-                                      targetVal === 0 && "text-muted-foreground/40",
-                                    )}
-                                  >
-                                    {targetVal.toLocaleString("en-IN")}
+                                  <TableCell key={m} className="text-right">
+                                    <MonthTargetDerivationHover
+                                      item={item}
+                                      month={m}
+                                      targetVal={targetVal}
+                                    />
                                   </TableCell>
                                 );
                               })}
 
                               <TableCell className="text-right">
-                                <AllocatedHover
-                                  allocatedQty={item.allocated_qty}
-                                  allocatedMonths={item.allocated_months}
-                                />
+                                <AllocatedDerivationHover item={item} />
                               </TableCell>
 
-                              <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                                {(item.unallocated_qty || 0).toLocaleString(
-                                  "en-IN",
-                                )}
+                              <TableCell className="text-right">
+                                <UnallocatedDerivationHover item={item} />
                               </TableCell>
 
                               {/* In-Transit: strictly Open Production Tickets */}
@@ -2522,16 +3190,8 @@ export default function HeroPlanningTab() {
                                 <InTransitHover type="inhouse" item={item} />
                               </TableCell>
 
-                              <TableCell className="text-right font-mono font-bold">
-                                {shortage > 0 ? (
-                                  <span className="text-rose-600 dark:text-rose-400">
-                                    {shortage.toLocaleString("en-IN")}
-                                  </span>
-                                ) : (
-                                  <span className="text-muted-foreground/60">
-                                    0
-                                  </span>
-                                )}
+                              <TableCell className="text-right">
+                                <ShortageDerivationHover item={item} />
                               </TableCell>
 
                               <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
@@ -2891,7 +3551,7 @@ export default function HeroPlanningTab() {
                             </TableCell>
 
                             <TableCell className="text-right">
-                              <TargetCell
+                              <TargetDerivationHover
                                 item={rm}
                                 onOpenChanges={handleOpenTargetChanges}
                               />
@@ -2906,14 +3566,8 @@ export default function HeroPlanningTab() {
                               <InTransitHover type="raw_materials" item={rm} />
                             </TableCell>
 
-                            <TableCell className="text-right font-mono font-bold">
-                              {shortage > 0 ? (
-                                <span className="text-rose-600 dark:text-rose-400">
-                                  {shortage.toLocaleString("en-IN")}
-                                </span>
-                              ) : (
-                                <span className="text-muted-foreground/60">0</span>
-                              )}
+                            <TableCell className="text-right">
+                              <ShortageDerivationHover item={rm} />
                             </TableCell>
 
                             <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
@@ -3208,6 +3862,7 @@ export default function HeroPlanningTab() {
         sku={sidebarSku}
         name={sidebarName}
         months={months}
+        onSelectSku={handleOpenTargetChanges}
       />
     </div>
   );

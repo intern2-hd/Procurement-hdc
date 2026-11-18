@@ -25,7 +25,7 @@ import pandas as pd
 import math
 import re
 import io
-from datetime import datetime
+from datetime import datetime, timedelta, date
 import pytz
 from collections import namedtuple
 
@@ -361,7 +361,7 @@ def _parse_all_ready_dates(val):
     """
     if not val or str(val).strip().lower() in ["nan", "none", "null", ""]:
         return []
-    from datetime import datetime, date
+    from datetime import datetime, timedelta, date, date
 
     if isinstance(val, date):
         return [val]
@@ -1449,8 +1449,53 @@ def get_hero_target_change_logs(user_id, user_role):
         except ValueError:
             pass
 
-    if sku and sku != "GRAND TOTALS":
-        query = query.filter(HeroSKUTargetChangeLog.sku == sku.strip().upper())
+    parent_bom_skus = {}
+    if sku and sku != "GRAND TOTALS" and sku != "ALL":
+        target_skus = [sku.strip().upper()]
+        # Also find parent bundles if this SKU is a component
+        p_obj = _get_product_by_sku(sku.strip().upper())
+        if p_obj:
+            from core.models.product.BOMMaterial import BOMMaterial
+            from core.models.product.bombing import ProductBOM, ProductBombing
+
+            bm_parents = (
+                db.session.query(BOMMaterial.parent_id, BOMMaterial.qty_per_unit)
+                .filter(BOMMaterial.component_id == p_obj.id)
+                .all()
+            )
+            for pid, b_qty in bm_parents:
+                parent_p = _get_product_by_id(pid)
+                if parent_p and getattr(parent_p, "is_bundle", False):
+                    target_skus.append(parent_p.sku)
+                    parent_bom_skus[parent_p.sku] = float(b_qty or 1.0)
+
+            pb_parents = (
+                db.session.query(ProductBOM.parent_id, ProductBOM.qty_per_unit)
+                .filter(ProductBOM.component_id == p_obj.id)
+                .all()
+            )
+            for pid, b_qty in pb_parents:
+                parent_p = _get_product_by_id(pid)
+                if parent_p and getattr(parent_p, "is_bundle", False):
+                    target_skus.append(parent_p.sku)
+                    parent_bom_skus.setdefault(parent_p.sku, float(b_qty or 1.0))
+
+            pbg_parents = (
+                db.session.query(ProductBombing.product_id)
+                .filter(ProductBombing.sku == p_obj.sku)
+                .all()
+            )
+            for (pid,) in pbg_parents:
+                parent_p = _get_product_by_id(pid)
+                if parent_p and getattr(parent_p, "is_bundle", False):
+                    target_skus.append(parent_p.sku)
+                    parent_bom_skus.setdefault(parent_p.sku, 1.0)
+
+        target_skus = list(set(target_skus))
+        if len(target_skus) == 1:
+            query = query.filter(HeroSKUTargetChangeLog.sku == target_skus[0])
+        else:
+            query = query.filter(HeroSKUTargetChangeLog.sku.in_(target_skus))
 
     if channel and channel != "Total Qty" and channel.lower() != "all":
         query = query.filter(HeroSKUTargetChangeLog.channel_name == channel.strip())
@@ -1500,12 +1545,25 @@ def get_hero_target_change_logs(user_id, user_role):
                 except (ValueError, TypeError):
                     pass
 
+        is_parent = bool(sku and sku != "ALL" and log.sku != sku.strip().upper())
+        parent_bom_qty = parent_bom_skus.get(log.sku, 1.0) if is_parent else 1.0
+        eff_delta = (
+            round(delta_val * parent_bom_qty, 2)
+            if delta_val is not None and is_parent
+            else delta_val
+        )
+
         items.append(
             {
                 "id": log.id,
                 "month": log.month,
                 "revision": log.revision,
                 "sku": log.sku,
+                "target_sku": sku if is_parent else log.sku,
+                "is_parent_bundle": is_parent,
+                "parent_bundle_sku": log.sku if is_parent else None,
+                "bom_qty": parent_bom_qty,
+                "effective_delta": eff_delta,
                 "channel_name": log.channel_name,
                 "action": log.action,
                 "field_name": log.field_name,
@@ -1693,7 +1751,7 @@ def get_template_months(user_id, user_role):
     - Includes future months ONLY IF they have at least 1 SKU target in HeroSKUTarget.
     For each month, returns latest_revision, is_locked, target_revision, and sku_count.
     """
-    from datetime import datetime
+    from datetime import datetime, timedelta, date
     from sqlalchemy import distinct
 
     cur_m = _current_month()
@@ -2703,7 +2761,7 @@ def get_hero_planning(user_id, user_role):
     """
     import copy
     import math
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, date, timedelta
 
     _prefetch_all_products()
     _prefetch_all_bom_data()
@@ -3000,11 +3058,30 @@ def get_hero_planning(user_id, user_role):
                             "unallocated_qty": 0.0,
                             "priority": "NORMAL",
                             "breakdown": [],
+                            "target_breakdown": [],
+                            "allocated_breakdown": [],
+                            "unallocated_breakdown": [],
+                            "inherited_delta": 0.0,
+                            "inherited_change_count": 0,
+                            "parent_bundle_skus": [],
                         }
                     entry = resolved_items[c_prod.sku]
                     entry["priority"] = _max_priority(
                         entry["priority"], raw_priorities.get(sku, "NORMAL")
                     )
+
+                    # Inherit delta & change logs from parent bundle
+                    b_delta = sku_delta_map.get(sku, 0.0)
+                    b_changes = sku_change_count_map.get(sku, 0)
+                    if b_changes > 0 or abs(b_delta) > 0.001:
+                        entry["inherited_delta"] = round(
+                            entry.get("inherited_delta", 0.0) + (b_delta * bom_qty), 2
+                        )
+                        entry["inherited_change_count"] = (
+                            entry.get("inherited_change_count", 0) + b_changes
+                        )
+                    if sku not in entry.get("parent_bundle_skus", []):
+                        entry.setdefault("parent_bundle_skus", []).append(sku)
 
                     for m, tgt in month_targets.items():
                         if tgt > 0:
@@ -3025,15 +3102,62 @@ def get_hero_planning(user_id, user_role):
                     if unalloc_balance > 0:
                         entry["unallocated_qty"] += unalloc_balance * bom_qty
 
-                    entry["breakdown"].append(
+                    # Detailed Derivation Breakdowns
+                    comp_by_month = {
+                        m: round(tgt * bom_qty, 2)
+                        for m, tgt in month_targets.items()
+                        if tgt > 0
+                    }
+                    bundle_by_month = {
+                        m: round(tgt, 2) for m, tgt in month_targets.items() if tgt > 0
+                    }
+                    entry.setdefault("target_breakdown", []).append(
                         {
                             "bundle_sku": sku,
                             "bundle_name": prod.name,
                             "bom_qty": bom_qty,
                             "bundle_target": total_sku_target,
-                            "component_total": total_sku_target * bom_qty,
+                            "component_total": round(total_sku_target * bom_qty, 2),
+                            "by_month": comp_by_month,
+                            "bundle_by_month": bundle_by_month,
                         }
                     )
+                    entry["breakdown"] = entry["target_breakdown"]
+
+                    bundle_alloc_sum = sum(alloc_per_month.values())
+                    if bundle_alloc_sum > 0:
+                        comp_alloc_month = {
+                            m: round(a_q * bom_qty, 2)
+                            for m, a_q in alloc_per_month.items()
+                            if a_q > 0
+                        }
+                        bundle_alloc_month = {
+                            m: round(a_q, 2)
+                            for m, a_q in alloc_per_month.items()
+                            if a_q > 0
+                        }
+                        entry.setdefault("allocated_breakdown", []).append(
+                            {
+                                "bundle_sku": sku,
+                                "bundle_name": prod.name,
+                                "bom_qty": bom_qty,
+                                "bundle_qty": round(bundle_alloc_sum, 2),
+                                "component_total": round(bundle_alloc_sum * bom_qty, 2),
+                                "by_month": comp_alloc_month,
+                                "bundle_by_month": bundle_alloc_month,
+                            }
+                        )
+
+                    if unalloc_balance > 0:
+                        entry.setdefault("unallocated_breakdown", []).append(
+                            {
+                                "bundle_sku": sku,
+                                "bundle_name": prod.name,
+                                "bom_qty": bom_qty,
+                                "bundle_qty": round(unalloc_balance, 2),
+                                "component_total": round(unalloc_balance * bom_qty, 2),
+                            }
+                        )
         else:
             if sku not in resolved_items:
                 resolved_items[sku] = {
@@ -3049,6 +3173,12 @@ def get_hero_planning(user_id, user_role):
                     "unallocated_qty": unalloc_balance,
                     "priority": raw_priorities.get(sku, "NORMAL"),
                     "breakdown": [],
+                    "target_breakdown": [],
+                    "allocated_breakdown": [],
+                    "unallocated_breakdown": [],
+                    "inherited_delta": 0.0,
+                    "inherited_change_count": 0,
+                    "parent_bundle_skus": [],
                 }
             entry = resolved_items[sku]
             entry["priority"] = _max_priority(
@@ -3064,6 +3194,50 @@ def get_hero_planning(user_id, user_role):
                         entry["allocated_by_month"].get(m, 0.0) + a_qty
                     )
                     entry["total_allocated"] += a_qty
+
+            entry.setdefault("target_breakdown", []).append(
+                {
+                    "bundle_sku": sku,
+                    "bundle_name": prod.name,
+                    "bom_qty": 1.0,
+                    "bundle_target": total_sku_target,
+                    "component_total": total_sku_target,
+                    "by_month": {m: tgt for m, tgt in month_targets.items() if tgt > 0},
+                    "bundle_by_month": {
+                        m: tgt for m, tgt in month_targets.items() if tgt > 0
+                    },
+                }
+            )
+            entry["breakdown"] = entry["target_breakdown"]
+
+            standalone_alloc_sum = sum(alloc_per_month.values())
+            if standalone_alloc_sum > 0:
+                entry.setdefault("allocated_breakdown", []).append(
+                    {
+                        "bundle_sku": sku,
+                        "bundle_name": prod.name,
+                        "bom_qty": 1.0,
+                        "bundle_qty": round(standalone_alloc_sum, 2),
+                        "component_total": round(standalone_alloc_sum, 2),
+                        "by_month": {
+                            m: a_q for m, a_q in alloc_per_month.items() if a_q > 0
+                        },
+                        "bundle_by_month": {
+                            m: a_q for m, a_q in alloc_per_month.items() if a_q > 0
+                        },
+                    }
+                )
+
+            if unalloc_balance > 0:
+                entry.setdefault("unallocated_breakdown", []).append(
+                    {
+                        "bundle_sku": sku,
+                        "bundle_name": prod.name,
+                        "bom_qty": 1.0,
+                        "bundle_qty": round(unalloc_balance, 2),
+                        "component_total": round(unalloc_balance, 2),
+                    }
+                )
 
     all_resolved_skus = list(resolved_items.keys())
     all_resolved_prods = Product.query.filter(Product.sku.in_(all_resolved_skus)).all()
@@ -3280,13 +3454,20 @@ def get_hero_planning(user_id, user_role):
                 earliest_rd = today
 
         rec_start = earliest_rd - timedelta(days=tot_lt)
+        delayed_days = (
+            max(0, (today - rec_start).days)
+            if today > rec_start and shortage_qty > 0
+            else 0
+        )
 
         if shortage_qty <= 0:
             status_code = "HOLD"
             status_text = "Hold (Fully Covered)"
         elif today > rec_start:
             status_code = "DELAYED"
-            status_text = f"Delayed (Start was {rec_start.strftime('%d %b')})"
+            status_text = (
+                f"Delayed by {delayed_days}d (Start was {rec_start.strftime('%d %b')})"
+            )
         else:
             status_code = "PRODUCE_NOW" if is_inhouse else "PROCURE_NOW"
             status_text = "Produce Now" if is_inhouse else "Procure Now"
@@ -3320,10 +3501,30 @@ def get_hero_planning(user_id, user_role):
             "buffer_days": 3,
             "status_code": status_code,
             "status_text": status_text,
-            "breakdown": item_data["breakdown"],
-            "target_delta": sku_delta_map.get(sku, 0.0),
-            "has_target_changes": bool(sku_change_count_map.get(sku, 0) > 0),
-            "target_change_count": sku_change_count_map.get(sku, 0),
+            "delayed_days": delayed_days,
+            "breakdown": item_data.get(
+                "target_breakdown", item_data.get("breakdown", [])
+            ),
+            "target_breakdown": item_data.get("target_breakdown", []),
+            "allocated_breakdown": item_data.get("allocated_breakdown", []),
+            "unallocated_breakdown": item_data.get("unallocated_breakdown", []),
+            "parent_bundle_skus": item_data.get("parent_bundle_skus", []),
+            "target_delta": round(
+                sku_delta_map.get(sku, 0.0) + item_data.get("inherited_delta", 0.0), 2
+            ),
+            "has_target_changes": bool(
+                (
+                    sku_change_count_map.get(sku, 0)
+                    + item_data.get("inherited_change_count", 0)
+                )
+                > 0
+                or abs(
+                    sku_delta_map.get(sku, 0.0) + item_data.get("inherited_delta", 0.0)
+                )
+                > 0.001
+            ),
+            "target_change_count": sku_change_count_map.get(sku, 0)
+            + item_data.get("inherited_change_count", 0),
         }
 
         if is_inhouse:
@@ -3430,16 +3631,22 @@ def get_hero_planning(user_id, user_role):
                 for m in selected_months
                 if component_ready_date_map.get(rm_prod.sku, {}).get(m)
             ]
+            today = datetime.now().date()
             rm_rd = min(rm_dates) if rm_dates else today
             rm_lt = int(rm_prod.vendor_lead_time or 14)
             rm_start = rm_rd - timedelta(days=rm_lt)
+            rm_delayed_days = (
+                max(0, (today - rm_start).days)
+                if today > rm_start and shortage_rm > 0
+                else 0
+            )
 
             if shortage_rm <= 0:
                 s_code = "HOLD"
                 s_text = "Hold (Fully Covered)"
             elif today > rm_start:
                 s_code = "DELAYED"
-                s_text = f"Delayed (Start was {rm_start.strftime('%d %b')})"
+                s_text = f"Delayed by {rm_delayed_days}d (Start was {rm_start.strftime('%d %b')})"
             else:
                 s_code = "PROCURE_NOW"
                 s_text = "Procure Now"
@@ -3472,6 +3679,7 @@ def get_hero_planning(user_id, user_role):
                 "vendor_lead_time": rm_lt,
                 "status_code": s_code,
                 "status_text": s_text,
+                "delayed_days": rm_delayed_days,
                 "target_delta": sku_delta_map.get(rm_prod.sku, 0.0),
                 "has_target_changes": bool(
                     sku_change_count_map.get(rm_prod.sku, 0) > 0
@@ -3486,6 +3694,7 @@ def get_hero_planning(user_id, user_role):
         key=lambda x: (
             priority_rank.get(x.get("priority"), 2),
             status_rank.get(x.get("status_code"), 2),
+            -x.get("delayed_days", 0),
             -x.get("shortage_qty", 0),
         )
     )
@@ -3493,6 +3702,7 @@ def get_hero_planning(user_id, user_role):
         key=lambda x: (
             priority_rank.get(x.get("priority"), 2),
             status_rank.get(x.get("status_code"), 2),
+            -x.get("delayed_days", 0),
             -x.get("shortage_qty", 0),
         )
     )
@@ -3812,6 +4022,23 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
                 ),
             )
             rm_lt = int(rm_prod.vendor_lead_time or 14)
+            today = datetime.now().date()
+            rm_rd = today
+            rm_start = rm_rd - timedelta(days=rm_lt)
+            rm_delayed_days = (
+                max(0, (today - rm_start).days)
+                if today > rm_start and net_req > 0
+                else 0
+            )
+            if net_req <= 0:
+                s_code = "HOLD"
+                s_text = "Hold (Fully Covered)"
+            elif today > rm_start:
+                s_code = "DELAYED"
+                s_text = f"Delayed by {rm_delayed_days}d (Start was {rm_start.strftime('%d %b')})"
+            else:
+                s_code = "PROCURE_NOW"
+                s_text = "Procure Now"
 
             raw_materials_catalog[rm_prod.sku] = {
                 "product_id": rm_prod.id,
@@ -3832,11 +4059,15 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
                 "purchase_list_requested_qty": pl_data["requested_qty"],
                 "purchase_list_purchased_qty": pl_data["purchased_qty"],
                 "priority": "NORMAL",
+                "ready_by_date": rm_rd.isoformat(),
+                "earliest_ready_by_date": rm_rd.isoformat(),
+                "recommended_start_date": rm_start.isoformat(),
                 "lead_time": rm_lt,
                 "total_lead_time": rm_lt,
                 "vendor_lead_time": rm_lt,
-                "status_code": "PROCURE_NOW" if net_req > 0 else "HOLD",
-                "status_text": "Procure Now" if net_req > 0 else "Hold (Fully Covered)",
+                "status_code": s_code,
+                "status_text": s_text,
+                "delayed_days": rm_delayed_days,
             }
 
     return APIResponse.respond(raw_materials_catalog, 200)
