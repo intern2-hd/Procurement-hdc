@@ -304,13 +304,16 @@ def get_service_invoice_vendors(user_id, user_role):
     if not _authorized_role(user_role):
         return APIResponse.respond({"message": "Insufficient permissions"}, 403)
 
+    search = (request.args.get("search") or request.args.get("q") or "").strip()
+    query = db.session.query(OpenPurchaseOrder.party_name).filter(
+        OpenPurchaseOrder.party_name.isnot(None),
+        func.trim(OpenPurchaseOrder.party_name) != "",
+    )
+    if search:
+        query = query.filter(OpenPurchaseOrder.party_name.ilike(f"%{search}%"))
+
     vendors = (
-        db.session.query(OpenPurchaseOrder.party_name)
-        .filter(
-            OpenPurchaseOrder.party_name.isnot(None),
-            func.trim(OpenPurchaseOrder.party_name) != "",
-        )
-        .distinct()
+        query.distinct()
         .order_by(OpenPurchaseOrder.party_name.asc())
         .all()
     )
@@ -336,8 +339,9 @@ def get_service_invoice_purchase_orders(user_id, user_role):
             OpenPurchaseOrder.party_name,
         )
         .filter(
-            func.lower(func.trim(OpenPurchaseOrder.party_name))
-            == vendor_name.lower()
+            func.lower(func.trim(OpenPurchaseOrder.party_name)).ilike(
+                f"%{vendor_name.lower()}%"
+            )
         )
         .order_by(OpenPurchaseOrder.order_number.asc(), OpenPurchaseOrder.item_name.asc())
         .all()
@@ -396,13 +400,18 @@ def create_service_invoice(user_id, user_role):
         return APIResponse.respond({"message": "Invalid invoice status"}, 400)
     purchase_order = OpenPurchaseOrder.query.filter(
         OpenPurchaseOrder.order_number == purchase_order_number,
-        func.lower(func.trim(OpenPurchaseOrder.party_name)) == vendor_name.lower(),
+        func.lower(func.trim(OpenPurchaseOrder.party_name)).ilike(
+            f"%{vendor_name.lower()}%"
+        ),
     ).first()
     if not purchase_order:
         return APIResponse.respond(
             {"message": "The selected purchase order does not belong to this vendor"},
             400,
         )
+
+    # Use the canonical full vendor name from the purchase order
+    vendor_name = purchase_order.party_name
 
     filename = secure_filename(uploaded_file.filename)
     extension = os.path.splitext(filename)[1].lower()
@@ -554,7 +563,6 @@ def update_service_invoice(user_id, user_role, invoice_id):
 
         text_fields = {
             "purchase_booking_voucher_number": 255,
-            "payment_number": 255,
             "payment_utr": 255,
         }
         for field, max_length in text_fields.items():

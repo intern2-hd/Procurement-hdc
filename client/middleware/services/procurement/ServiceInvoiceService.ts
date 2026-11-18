@@ -67,10 +67,11 @@ export class ServiceInvoiceService {
     });
   }
 
-  public static getVendors(): CancelablePromise<string[]> {
+  public static getVendors(search?: string): CancelablePromise<string[]> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/service-invoice/vendors",
+      query: search ? { search } : undefined,
       errors: { 403: "Insufficient permissions", 500: "Internal Server Error" },
     });
   }

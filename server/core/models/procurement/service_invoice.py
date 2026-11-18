@@ -12,7 +12,10 @@ def service_invoice_user_display_name(user):
         return name
 
     email_name = (user.email or "").strip().split("@", 1)[0].strip()
-    return email_name or (name.split("@", 1)[0].strip() if name else "Unnamed user")
+    if email_name:
+        parts = [p.capitalize() for p in email_name.replace("_", ".").split(".") if p]
+        return " ".join(parts) if parts else email_name
+    return (name.split("@", 1)[0].strip() if name else "Unnamed user")
 
 
 class ServiceInvoice(db.Model):
