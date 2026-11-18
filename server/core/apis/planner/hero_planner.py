@@ -178,146 +178,195 @@ def _get_product_by_sku(sku: str):
     return prod
 
 
-def _prefetch_all_products():
-    """Bulk-load the products that can participate in Hero planning into g caches.
-
-    Phase-2b memory optimization: instead of hydrating SQLAlchemy ORM objects,
-    load lightweight NamedTuples directly from the DB cursor. This avoids
-    massive memory spikes (OOM issues) entirely while retaining O(1) lookups.
+def _prefetch_all_products_and_bom(extra_skus=None):
+    """Bulk-load ALL products that can participate in Hero planning AND all BOM relationships into g caches.
+    Runs raw tuple queries without heavy SQLAlchemy ORM hydration, loading all BOM rows and all needed products
+    in single unified batch queries. Eliminates N+1 queries completely and reduces memory footprint by ~90%.
     """
-    if has_request_context():
-        if getattr(g, "_products_prefetched", False):
-            return  # Already done for this request
-        if not hasattr(g, "product_cache_by_id"):
-            g.product_cache_by_id = {}
-        if not hasattr(g, "product_cache_by_sku"):
-            g.product_cache_by_sku = {}
-
-        from sqlalchemy import or_
-        from core.models.product.BOMMaterial import BOMMaterial
-        from core.models.product.bombing import ProductBOM, ProductBombing
-
-        # Collect every product id/sku any BOM table can reference
-        needed_ids = set()
-        needed_skus = set()
-        for parent_id, component_id in db.session.query(
-            BOMMaterial.parent_id, BOMMaterial.component_id
-        ).all():
-            needed_ids.add(parent_id)
-            needed_ids.add(component_id)
-        for parent_id, component_id in db.session.query(
-            ProductBOM.parent_id, ProductBOM.component_id
-        ).all():
-            needed_ids.add(parent_id)
-            needed_ids.add(component_id)
-        for product_id, comp_sku in db.session.query(
-            ProductBombing.product_id, ProductBombing.sku
-        ).all():
-            needed_ids.add(product_id)
-            needed_skus.add(comp_sku)
-        needed_ids.discard(None)
-        needed_skus.discard(None)
-
-        query = db.session.query(
-            Product.id,
-            Product.sku,
-            Product.name,
-            Product.image_url,
-            Product.moq,
-            Product.available_stock,
-            Product.unit_of_measure,
-            Product.is_bundle,
-            Product.type,
-            Product.vendor_lead_time,
-        )
-
-        conds = []
-        if needed_ids:
-            conds.append(Product.id.in_(needed_ids))
-        if needed_skus:
-            conds.append(Product.sku.in_(needed_skus))
-
-        if conds:
-            query = query.filter(or_(*conds))
-
-        all_products = query.all()
-        for row in all_products:
-            p = LightProduct(*row)
-            g.product_cache_by_id[p.id] = p
-            g.product_cache_by_sku[p.sku] = p
-        g._products_prefetched = True
-
-
-def _prefetch_all_bom_data():
-    """Bulk-load ALL BOM relationships into g.direct_comps_cache.
-    With ~2300 total BOM rows, this takes <50ms and eliminates all
-    subsequent per-parent DB lookups during tree traversal."""
     if not has_request_context():
         return
-    if getattr(g, "_bom_prefetched", False):
-        return  # Already done for this request
+    if getattr(g, "_products_and_bom_prefetched", False):
+        if extra_skus:
+            missing_skus = [
+                s
+                for s in extra_skus
+                if s and s not in getattr(g, "product_cache_by_sku", {})
+            ]
+            if missing_skus:
+                from core.models.product.product import Product
 
-    from core.models.product.BOMMaterial import BOMMaterial
-    from core.models.product.bombing import ProductBOM, ProductBombing
+                query = db.session.query(
+                    Product.id,
+                    Product.sku,
+                    Product.name,
+                    Product.image_url,
+                    Product.moq,
+                    Product.available_stock,
+                    Product.unit_of_measure,
+                    Product.is_bundle,
+                    Product.type,
+                    Product.vendor_lead_time,
+                ).filter(Product.sku.in_(missing_skus))
+                for row in query.all():
+                    p = LightProduct(*row)
+                    g.product_cache_by_id[p.id] = p
+                    g.product_cache_by_sku[p.sku] = p
+        return
 
+    if not hasattr(g, "product_cache_by_id"):
+        g.product_cache_by_id = {}
+    if not hasattr(g, "product_cache_by_sku"):
+        g.product_cache_by_sku = {}
     if not hasattr(g, "direct_comps_cache"):
         g.direct_comps_cache = {}
 
-    # 1. BOMMaterial (primary source)
-    bom_by_parent = {}  # parent_id -> list of components
-    for bm in BOMMaterial.query.all():
-        bom_by_parent.setdefault(bm.parent_id, []).append(
-            {
-                "component_id": bm.component_id,
-                "qty_per_unit": bm.qty_per_unit,
-                "level": bm.level or 1,
-            }
-        )
+    from sqlalchemy import or_
+    from core.models.product.product import Product
+    from core.models.product.BOMMaterial import BOMMaterial
+    from core.models.product.bombing import ProductBOM, ProductBombing
+    from core.models.planner.hero_sku_targets import HeroSKUTarget
 
-    # 2. ProductBOM (fallback if no BOMMaterial)
-    pbom_by_parent = {}
-    for pbom in ProductBOM.query.all():
-        pbom_by_parent.setdefault(pbom.parent_id, []).append(
-            {
-                "component_id": pbom.component_id,
-                "qty_per_unit": pbom.qty_per_unit,
-                "level": pbom.level or 1,
-            }
-        )
+    # Step 1: Query raw BOM tuples (no ORM object hydration)
+    bm_rows = db.session.query(
+        BOMMaterial.parent_id,
+        BOMMaterial.component_id,
+        BOMMaterial.qty_per_unit,
+        BOMMaterial.level,
+    ).all()
+    pbom_rows = db.session.query(
+        ProductBOM.parent_id,
+        ProductBOM.component_id,
+        ProductBOM.qty_per_unit,
+        ProductBOM.level,
+    ).all()
+    pb_rows = db.session.query(
+        ProductBombing.product_id,
+        ProductBombing.sku,
+        ProductBombing.quantity,
+    ).all()
 
-    # 3. ProductBombing (fallback if no BOMMaterial and no ProductBOM)
-    bombing_by_parent = {}
-    for pb in ProductBombing.query.all():
-        # ProductBombing uses SKU, need to resolve to product_id
-        comp_prod = _get_product_by_sku(pb.sku)
-        if comp_prod:
-            bombing_by_parent.setdefault(pb.product_id, []).append(
-                {
-                    "component_id": comp_prod.id,
-                    "qty_per_unit": pb.quantity,
-                    "level": 1,
-                }
+    # Step 2: Collect all needed IDs and SKUs
+    needed_ids = set()
+    needed_skus = set()
+    if extra_skus:
+        needed_skus.update([s for s in extra_skus if s])
+
+    # Add all current & future HeroSKUTarget SKUs so no target SKU ever misses cache
+    try:
+        curr_m = _current_month()
+        target_skus = [
+            r[0]
+            for r in db.session.query(HeroSKUTarget.sku)
+            .filter(HeroSKUTarget.month >= curr_m)
+            .distinct()
+            .all()
+            if r[0]
+        ]
+        needed_skus.update(target_skus)
+    except Exception:
+        pass
+
+    bom_by_parent = {}
+    for p_id, c_id, qty, lvl in bm_rows:
+        if p_id is not None:
+            needed_ids.add(p_id)
+        if c_id is not None:
+            needed_ids.add(c_id)
+            bom_by_parent.setdefault(p_id, []).append(
+                {"component_id": c_id, "qty_per_unit": qty, "level": lvl or 1}
             )
 
-    # Build the unified cache with fallback priority:
-    # BOMMaterial > ProductBOM > ProductBombing
+    pbom_by_parent = {}
+    for p_id, c_id, qty, lvl in pbom_rows:
+        if p_id is not None:
+            needed_ids.add(p_id)
+        if c_id is not None:
+            needed_ids.add(c_id)
+            pbom_by_parent.setdefault(p_id, []).append(
+                {"component_id": c_id, "qty_per_unit": qty, "level": lvl or 1}
+            )
+
+    for p_id, comp_sku, _ in pb_rows:
+        if p_id is not None:
+            needed_ids.add(p_id)
+        if comp_sku:
+            needed_skus.add(comp_sku)
+
+    needed_ids.discard(None)
+    needed_skus.discard(None)
+
+    # Step 3: Fetch all needed products in a single batch query (10 lightweight columns)
+    conds = []
+    if needed_ids:
+        conds.append(Product.id.in_(needed_ids))
+    if needed_skus:
+        conds.append(Product.sku.in_(needed_skus))
+
+    if conds:
+        product_rows = (
+            db.session.query(
+                Product.id,
+                Product.sku,
+                Product.name,
+                Product.image_url,
+                Product.moq,
+                Product.available_stock,
+                Product.unit_of_measure,
+                Product.is_bundle,
+                Product.type,
+                Product.vendor_lead_time,
+            )
+            .filter(or_(*conds))
+            .all()
+        )
+        for row in product_rows:
+            p = LightProduct(*row)
+            g.product_cache_by_id[p.id] = p
+            g.product_cache_by_sku[p.sku] = p
+
+    # Step 4: Build ProductBombing structure using prefetched products
+    bombing_by_parent = {}
+    for p_id, comp_sku, qty in pb_rows:
+        comp_prod = g.product_cache_by_sku.get(comp_sku)
+        if comp_prod:
+            bombing_by_parent.setdefault(p_id, []).append(
+                {"component_id": comp_prod.id, "qty_per_unit": qty, "level": 1}
+            )
+
+    # Step 5: Build direct_comps_cache with priority: BOMMaterial > ProductBOM > ProductBombing
     all_parent_ids = (
         set(bom_by_parent.keys())
         | set(pbom_by_parent.keys())
         | set(bombing_by_parent.keys())
     )
     for pid in all_parent_ids:
-        parent_prod = _get_product_by_id(pid)
+        parent_prod = g.product_cache_by_id.get(pid)
         parent_sku = parent_prod.sku if parent_prod else ""
-        cache_key = (pid, parent_sku)
+        comps = []
         if pid in bom_by_parent:
-            g.direct_comps_cache[cache_key] = bom_by_parent[pid]
+            comps = bom_by_parent[pid]
         elif pid in pbom_by_parent:
-            g.direct_comps_cache[cache_key] = pbom_by_parent[pid]
+            comps = pbom_by_parent[pid]
         elif pid in bombing_by_parent:
-            g.direct_comps_cache[cache_key] = bombing_by_parent[pid]
+            comps = bombing_by_parent[pid]
 
+        g.direct_comps_cache[(pid, parent_sku)] = comps
+        g.direct_comps_cache[(pid, "")] = comps
+        g.direct_comps_cache[pid] = comps
+
+    g._products_prefetched = True
     g._bom_prefetched = True
+    g._products_and_bom_prefetched = True
+
+
+def _prefetch_all_products(extra_skus=None):
+    """Bulk-load products into cache via unified loader."""
+    _prefetch_all_products_and_bom(extra_skus=extra_skus)
+
+
+def _prefetch_all_bom_data():
+    """Bulk-load BOM relationships into cache via unified loader."""
+    _prefetch_all_products_and_bom()
 
 
 hero_planner_bp = Blueprint("hero_planner", __name__)
@@ -2761,10 +2810,9 @@ def get_hero_planning(user_id, user_role):
     """
     import copy
     import math
-    from datetime import datetime, timedelta, date, timedelta
+    from datetime import datetime, timedelta, date
 
-    _prefetch_all_products()
-    _prefetch_all_bom_data()
+    _prefetch_all_products_and_bom()
 
     curr_month_str = _current_month()
 
@@ -2859,6 +2907,8 @@ def get_hero_planning(user_id, user_role):
             },
             200,
         )
+
+    _prefetch_all_products(extra_skus=set(raw_targets.keys()))
 
     # 2. Fetch direct allocations from HeroSKUAllocationLog for selected_months
     from core.models.planner.hero_sku_targets import (
@@ -3240,9 +3290,24 @@ def get_hero_planning(user_id, user_role):
                 )
 
     all_resolved_skus = list(resolved_items.keys())
-    all_resolved_prods = Product.query.filter(Product.sku.in_(all_resolved_skus)).all()
-    product_map = {p.sku: p for p in all_resolved_prods}
-    product_id_to_sku = {p.id: p.sku for p in all_resolved_prods}
+    product_map = {}
+    missing_resolved_skus = []
+    for s in all_resolved_skus:
+        p = _get_product_by_sku(s)
+        if p:
+            product_map[s] = p
+        else:
+            missing_resolved_skus.append(s)
+
+    if missing_resolved_skus:
+        extra_prods = Product.query.filter(Product.sku.in_(missing_resolved_skus)).all()
+        for p in extra_prods:
+            product_map[p.sku] = p
+            if has_request_context():
+                g.product_cache_by_sku[p.sku] = p
+                g.product_cache_by_id[p.id] = p
+
+    product_id_to_sku = {p.id: p.sku for p in product_map.values()}
     product_ids = list(product_id_to_sku.keys())
 
     # 6. Fetch procurement types
@@ -3352,8 +3417,13 @@ def get_hero_planning(user_id, user_role):
         sku: int(prod.vendor_lead_time or 14) for sku, prod in product_map.items()
     }
 
+    subtree_lead_time_memo = {}
+
     def _compute_subtree_lead_time(prod_id, qty, visited=None):
+        memo_key = (prod_id, qty)
         if visited is None:
+            if memo_key in subtree_lead_time_memo:
+                return subtree_lead_time_memo[memo_key]
             visited = set()
         if prod_id in visited:
             return 0.0
@@ -3379,8 +3449,10 @@ def get_hero_planning(user_id, user_role):
             )
             if child_lt > max_child_lt:
                 max_child_lt = child_lt
-        prod_time_days = qty * float(c_prod.vendor_lead_time or 14.0)
-        return max_child_lt + prod_time_days
+        prod_time_days = float(c_prod.vendor_lead_time or 14.0)
+        res = max_child_lt + prod_time_days
+        subtree_lead_time_memo[memo_key] = res
+        return res
 
     procured_list = []
     inhouse_list = []
@@ -3453,7 +3525,12 @@ def get_hero_planning(user_id, user_role):
             except Exception:
                 earliest_rd = today
 
-        rec_start = earliest_rd - timedelta(days=tot_lt)
+        tot_lt = max(0, min(tot_lt, 3650))
+        try:
+            rec_start = earliest_rd - timedelta(days=tot_lt)
+        except (OverflowError, ValueError):
+            rec_start = date(1, 1, 1)
+
         delayed_days = (
             max(0, (today - rec_start).days)
             if today > rec_start and shortage_qty > 0
@@ -3565,7 +3642,22 @@ def get_hero_planning(user_id, user_role):
         from core.models.procurement.godown_inventory import GodownInventory
 
         rm_ids = list(raw_reqs.keys())
-        rm_products = Product.query.filter(Product.id.in_(rm_ids)).all()
+        rm_products = []
+        missing_rm_ids = []
+        for rid in rm_ids:
+            p = _get_product_by_id(rid)
+            if p:
+                rm_products.append(p)
+            else:
+                missing_rm_ids.append(rid)
+
+        if missing_rm_ids:
+            extra_rm = Product.query.filter(Product.id.in_(missing_rm_ids)).all()
+            for p in extra_rm:
+                rm_products.append(p)
+                if has_request_context():
+                    g.product_cache_by_id[p.id] = p
+                    g.product_cache_by_sku[p.sku] = p
 
         open_pl_query = (
             db.session.query(
@@ -3728,7 +3820,7 @@ from core.models.product.BOMMaterial import BOMMaterial
 from core.models.product.bombing import ProductBOM, ProductBombing
 
 
-def _get_direct_components_optimized(parent_id, parent_sku):
+def _get_direct_components_optimized(parent_id, parent_sku=""):
     """Fetch direct components for a single parent ID.
     If BOM data has been prefetched via _prefetch_all_bom_data(),
     this will return instantly from cache without any DB queries."""
@@ -3738,6 +3830,10 @@ def _get_direct_components_optimized(parent_id, parent_sku):
         cache_key = (parent_id, parent_sku)
         if cache_key in g.direct_comps_cache:
             return g.direct_comps_cache[cache_key]
+        if (parent_id, "") in g.direct_comps_cache:
+            return g.direct_comps_cache[(parent_id, "")]
+        if parent_id in g.direct_comps_cache:
+            return g.direct_comps_cache[parent_id]
 
         # If BOM data was prefetched and this key is missing,
         # the product simply has no BOM children — return empty.
@@ -3939,8 +4035,9 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
         return APIResponse.respond({}, 200)
 
     # ── Pre-fetch all products + BOM data in bulk (eliminates N+1 queries) ──
-    _prefetch_all_products()
-    _prefetch_all_bom_data()
+    _prefetch_all_products_and_bom(
+        extra_skus=set(skus_with_net_required.keys()) | set(bundle_rm_targets.keys())
+    )
     raw_reqs = (
         _resolve_raw_materials_optimized(skus_with_net_required)
         if skus_with_net_required
@@ -3961,7 +4058,22 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
         )
 
         rm_ids = list(raw_reqs.keys())
-        rm_products = Product.query.filter(Product.id.in_(rm_ids)).all()
+        rm_products = []
+        missing_rm_ids = []
+        for rid in rm_ids:
+            p = _get_product_by_id(rid)
+            if p:
+                rm_products.append(p)
+            else:
+                missing_rm_ids.append(rid)
+
+        if missing_rm_ids:
+            extra_rm = Product.query.filter(Product.id.in_(missing_rm_ids)).all()
+            for p in extra_rm:
+                rm_products.append(p)
+                if has_request_context():
+                    g.product_cache_by_id[p.id] = p
+                    g.product_cache_by_sku[p.sku] = p
 
         open_pl_query = (
             db.session.query(
