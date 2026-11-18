@@ -26,9 +26,6 @@ from .issue import *
 from .planner.hero_sku_targets import (
     HeroSKUTarget,
     HeroMonthLock,
-    HeroSKUPlan,
-    HeroSKUPlanItem,
-    HeroSKUPlanDocument,
     HeroSKUAllocationLog,
     HeroSKUReadyDate,
     HeroSKUTargetChangeLog,
