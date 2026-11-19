@@ -142,7 +142,7 @@ export default function HomePage() {
     const checkValidation = async () => {
       const valid = await validationToken();
       if (!valid) {
-        router.push("/auth/login");
+        window.location.href = "/auth/login";
       }
     };
     checkValidation();
@@ -323,6 +323,17 @@ export default function HomePage() {
             )}
           </div>
         </div>
+
+        {/* Login Prompt when Unauthenticated */}
+        {mounted && !role && (
+          <div className="flex flex-col items-center justify-center p-12 border rounded-xl bg-card space-y-4 my-6">
+            <h3 className="text-xl font-semibold">Please sign in to access your modules</h3>
+            <p className="text-sm text-muted-foreground">You need an active account session to view procurement, warehouse, production, and dashboard cards.</p>
+            <Button asChild size="lg">
+              <Link href="/auth/login">Go to Login Page</Link>
+            </Button>
+          </div>
+        )}
 
         {/* Navigation Grid */}
         <div className={cn("grid gap-6 grid-cols-1 md:grid-cols-2 lg:grid-cols-3")}>

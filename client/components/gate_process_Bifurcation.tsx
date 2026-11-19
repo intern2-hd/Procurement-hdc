@@ -357,7 +357,7 @@ const PurchaseListSelect = ({
 
 const InvoiceListSection = ({
   title,
-  invoices,
+  invoices = [],
   isLocked,
   deleteLoading,
   handleDeleteInvoice,
@@ -366,15 +366,15 @@ const InvoiceListSection = ({
 }) => (
   <div className="mt-4 space-y-3">
     <p className="font-medium text-sm border-b pb-2 dark:border-gray-700 text-gray-700 dark:text-gray-300">
-      {title} ({invoices.length}):
+      {title} ({(invoices || []).length}):
     </p>
 
-    {invoices.length === 0 ? (
+    {(invoices || []).length === 0 ? (
       <p className="text-sm text-gray-500 dark:text-gray-400">
         No {title.toLowerCase()} found.
       </p>
     ) : (
-      invoices.map((inv) => (
+      (invoices || []).map((inv) => (
         <div
           key={inv.invoice_id}
           // The main container remains the same, ensuring two sections: details (flex-1) and button (flex-shrink-0)
@@ -470,8 +470,8 @@ const InvoiceListSection = ({
 );
 
 const InvoiceManagementSection = ({
-  newlyUploaded,
-  previouslyUploaded,
+  newlyUploaded = [],
+  previouslyUploaded = [],
   isLocked,
   deleteLoading,
   handleDeleteInvoice,
@@ -484,12 +484,12 @@ const InvoiceManagementSection = ({
   poNumber,
   logisticDetails,
 }: any) => {
-  const currentInvoices = [...newlyUploaded];
+  const currentInvoices = Array.isArray(newlyUploaded) ? [...newlyUploaded] : [];
 
   // Filter invoices belonging to this PO but DIFFERENT gate entries
-  const historyInvoices = invoiceData.filter(
-    (inv) => inv.gate_entry_id !== gateEntryId,
-  );
+  const historyInvoices = Array.isArray(invoiceData)
+    ? invoiceData.filter((inv) => inv && inv.gate_entry_id !== gateEntryId)
+    : [];
 
   return (
     <section className="space-y-4 p-4 border rounded-lg dark:border-gray-700 bg-white dark:bg-zinc-950">
@@ -545,7 +545,7 @@ const InvoiceManagementSection = ({
           <AccordionItem value="history" className="border-none">
             <AccordionTrigger className="hover:no-underline py-2 opacity-70 hover:opacity-100 transition-opacity">
               <span className="text-sm font-medium text-gray-500 flex items-center gap-2">
-                <label className="w-4 h-4" />
+                <Layers className="w-4 h-4" />
                 Other Invoices for this PO ({historyInvoices.length})
               </span>
             </AccordionTrigger>
@@ -752,6 +752,31 @@ export default function GateEntryBifurcation({
   const isJobWorkOut = processType === "job_work" && entry?.is_inward === false;
   const hasJobWorkPlan = Boolean(entry?.has_job_work_plan || entry?.job_work_plan_id);
 
+  const currentStatus = entry?.status;
+
+  // 🛡️ Determine if this gate entry is already verified or in downstream stages (QC, GRN, PB, Completed)
+  const isAlreadyVerified =
+    [
+      "processed",
+      "pending_grn",
+      "pending_pb",
+      "completed",
+      "grn_done",
+      "invoice_pending",
+      "qc_receipient_pending",
+      "pending_receipt_approval",
+      "qc_review_pending",
+      "qc_rejected",
+    ].includes(currentStatus) ||
+    Boolean(entry?.is_physical_invoice_checked) ||
+    isJobWorkOut;
+
+  // 🛡️ Gate entry already has saved identified items from before delivery milestone logic was added
+  const hasSavedItemsFromEntry = Boolean(
+    entry?.identified_items &&
+    entry.identified_items.filter((i: any) => !i.__snapshot__).length > 0
+  );
+
   const [isPhysicalVerified, setIsPhysicalVerified] = useState(
     entry?.is_physical_invoice_checked || false,
   );
@@ -799,13 +824,19 @@ export default function GateEntryBifurcation({
   }, [selectedDeliveryLabel, deliveryOptions]);
 
   const isSelectedDeliveryMissingDispatch = useMemo(() => {
+    // 🛡️ Historical / Already Verified Gate Entries:
+    // If the parcel identification is ALREADY done/verified/locked or items were already saved,
+    // never block or hide items with missing dispatch date!
+    if (isAlreadyVerified || isLocked || hasSavedItemsFromEntry) {
+      return false;
+    }
     if (!selectedDeliveryObj) return false;
     const hasActualDispatch = Boolean(
       (selectedDeliveryObj.actual_dispatch_date && selectedDeliveryObj.actual_dispatch_date.trim()) ||
       (selectedDeliveryObj.is_dispatched && selectedDeliveryObj.actual_dispatch_date)
     );
     return !hasActualDispatch;
-  }, [selectedDeliveryObj]);
+  }, [selectedDeliveryObj, isAlreadyVerified, isLocked, hasSavedItemsFromEntry]);
 
   // ✏️ Mini Edit Bill No State
   const [currentBillNo, setCurrentBillNo] = useState(entry?.bill_no || "");
@@ -1155,6 +1186,10 @@ export default function GateEntryBifurcation({
 
       // ⚠️ Compulsory: If actual dispatch date is not added, do not show SKUs
       if (!hasActualDispatch) {
+        // 🛡️ NEVER wipe out already-saved verified items for historical or verified gate entries!
+        if (hasSavedItemsFromEntry || isLocked || isAlreadyVerified) {
+          return;
+        }
         setVerifiedItems([]);
         setTotalPoAmount(0);
         setPoBalanceAmount(0);
@@ -1224,6 +1259,15 @@ export default function GateEntryBifurcation({
             setSelectedDeliveryLabel(savedLabel);
             if (!hasSavedItems || isRefresh) {
               loadDeliveryItems(savedLabel, res.deliveries);
+            }
+          } else if (hasSavedItems || isLocked || isAlreadyVerified || hasSavedItemsFromEntry) {
+            // 🛡️ Historical / already-verified gate entry:
+            // Items are already verified and loaded from entry.identified_items!
+            // Do NOT overwrite or clear them with delivery items.
+            if (isDefaultFlowAllowed) {
+              setSelectedDeliveryLabel("DEFAULT_ALL");
+            } else {
+              setSelectedDeliveryLabel(res.deliveries[0]?.delivery_label || "");
             }
           } else {
             // For ALL users (including Admin & Dev):
@@ -1546,8 +1590,8 @@ export default function GateEntryBifurcation({
 
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
-    // ⚠️ Validation: Ensure actual dispatch date is entered for selected delivery milestone
-    if (selectedDeliveryObj && isSelectedDeliveryMissingDispatch) {
+    // ⚠️ Validation: Ensure actual dispatch date is entered for selected delivery milestone (NEW unverified entries only)
+    if (!isAlreadyVerified && !isLocked && !hasSavedItemsFromEntry && selectedDeliveryObj && isSelectedDeliveryMissingDispatch) {
       toast.error(
         `Cannot submit gate entry: Actual Dispatch Date is missing for "${selectedDeliveryLabel}" in PO Tracker. Please enter the dispatch date in PO Tracker first.`
       );
@@ -1801,7 +1845,7 @@ export default function GateEntryBifurcation({
     entry.id,
   ]);
 
-  const { targetInvoiceForPB, shouldShowPBUpload } = useMemo(() => {
+  const { targetInvoiceForPB, shouldShowPBUpload, isQcValidForBooking } = useMemo(() => {
     // ... (Keep your existing isInPoFlow and PoSelected logic) ...
 
     const allInvoices = [...newlyUploaded, ...previouslyUploaded];
@@ -1831,6 +1875,7 @@ export default function GateEntryBifurcation({
     return {
       targetInvoiceForPB: invoiceToProcess,
       shouldShowPBUpload: showPBUpload,
+      isQcValidForBooking,
     };
   }, [
     processType,
@@ -1902,24 +1947,8 @@ export default function GateEntryBifurcation({
   };
   // --- END NEW LOGIC ---
 
-  const currentStatus = entry?.status;
-
   const showVerificationAction =
     currentStatus === "pending_verification" && !isLocked;
-
-  const isAlreadyVerified =
-    [
-      "processed",
-      "pending_grn",
-      "pending_pb",
-      "completed",
-      "grn_done",
-      "invoice_pending",
-      "qc_receipient_pending",
-      "pending_receipt_approval",
-    ].includes(currentStatus) ||
-    entry?.is_physical_invoice_checked ||
-    isJobWorkOut;
 
   // Show the section if a PO is selected and at least one invoice exists
   const hasInvoices =
@@ -2372,7 +2401,11 @@ export default function GateEntryBifurcation({
                         Delivery Milestone Part (mr_delivery_timeline)
                       </div>
                       {selectedDeliveryObj ? (
-                        selectedDeliveryObj.actual_dispatch_date ? (
+                        (isAlreadyVerified || isLocked || hasSavedItemsFromEntry) && !selectedDeliveryObj.actual_dispatch_date ? (
+                          <span className="text-[10px] font-semibold text-zinc-700 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-700 flex items-center gap-1">
+                            {selectedDeliveryLabel} (Historical Inward)
+                          </span>
+                        ) : selectedDeliveryObj.actual_dispatch_date ? (
                           <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-800 flex items-center gap-1">
                             <Truck className="w-3 h-3 text-emerald-600" />
                             {selectedDeliveryLabel}: Dispatched ({selectedDeliveryObj.actual_dispatch_date})
