@@ -157,7 +157,7 @@ def create(user_id, user_role):
         )
 
     except Exception as e:
-        HDCoError.server_error(
+        return HDCoError.server_error(
             rollback_db=True,
             error=e,
         )
@@ -406,7 +406,7 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
         )
 
     except Exception as e:
-        HDCoError.server_error(
+        return HDCoError.server_error(
             rollback_db=True,
             error=e,
         )
