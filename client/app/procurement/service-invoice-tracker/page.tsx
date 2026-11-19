@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { format, parseISO, isBefore, startOfDay } from "date-fns";
 import {
   CalendarIcon,
+  Download,
   FileText,
   Loader2,
   MessageCircle,
@@ -16,8 +17,10 @@ import {
 import { toast } from "sonner";
 import useStore from "@/stores/authStore";
 import { withAuth } from "@/components/auth/withAuth";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
   DialogContent,
@@ -132,6 +135,7 @@ function createInvoiceEdit(invoice: ServiceInvoice): ServiceInvoiceEdit {
 function ServiceInvoiceTrackerPage() {
   const currentUser = useStore((state) => state.user);
   const [invoices, setInvoices] = useState<ServiceInvoice[]>([]);
+  const [activeTab, setActiveTab] = useState<"all" | ServiceInvoiceStatus>("all");
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [users, setUsers] = useState<ServiceInvoiceUser[]>([]);
@@ -314,18 +318,39 @@ function ServiceInvoiceTrackerPage() {
     };
   }, [isUploadOpen, selectedVendor]);
 
+  const statusCounts = useMemo(() => {
+    const counts: Record<"all" | ServiceInvoiceStatus, number> = {
+      all: invoices.length,
+      "Invoice Uploaded": 0,
+      "Purchase Booking Complete": 0,
+      "Payment Complete": 0,
+    };
+    for (const inv of invoices) {
+      if (inv.status in counts) {
+        counts[inv.status as ServiceInvoiceStatus]++;
+      }
+    }
+    return counts;
+  }, [invoices]);
+
   const filteredInvoices = useMemo(() => {
     const search = invoiceSearch.trim().toLowerCase();
     return invoices.filter((invoice) => {
+      if (activeTab !== "all" && invoice.status !== activeTab) {
+        return false;
+      }
       const searchableText = [
+        String(invoice.id),
         invoice.vendor_name,
         invoice.purchase_order_number,
         invoice.invoice_file_name,
+        invoice.status,
+        invoice.assigned_to_name,
       ].filter(Boolean).join(" ");
       return !search
         || containsSearchTerms(searchableText, search);
     });
-  }, [invoiceSearch, invoices]);
+  }, [activeTab, invoiceSearch, invoices]);
   const filteredPurchaseOrders = purchaseOrders.filter((purchaseOrder) => {
     const search = purchaseOrderSearch.trim().toLowerCase();
     return !search
@@ -386,8 +411,7 @@ function ServiceInvoiceTrackerPage() {
       setDetailsInvoice(savedInvoice);
       setInvoiceEdit(createInvoiceEdit(savedInvoice));
       setNewComment("");
-      setCommentAssignee("keep");
-      toast.success(`Invoice #${savedInvoice.id} uploaded`);
+      toast.success(`ID #${savedInvoice.id} uploaded`);
       if (commentFailed) {
         toast.warning("Invoice uploaded, but its comment could not be saved.");
       }
@@ -419,9 +443,12 @@ function ServiceInvoiceTrackerPage() {
     event.preventDefault();
     if (!detailsInvoice || !invoiceEdit) return;
 
-    const assignedTo = invoiceEdit.assignedTo === "unassigned"
+    let assignedTo = invoiceEdit.assignedTo === "unassigned"
       ? null
       : Number(invoiceEdit.assignedTo);
+    if (commentAssignee !== "keep") {
+      assignedTo = commentAssignee === "unassigned" ? null : Number(commentAssignee);
+    }
     if (assignedTo !== null && !Number.isInteger(assignedTo)) {
       toast.error("Choose a valid user");
       return;
@@ -438,7 +465,6 @@ function ServiceInvoiceTrackerPage() {
     try {
       const updated = await ServiceInvoiceService.update(detailsInvoice.id, {
         assigned_to: assignedTo,
-        status: invoiceEdit.status,
         purchase_booking_voucher_number: invoiceEdit.purchaseBookingVoucherNumber.trim() || null,
         payment_number: detailsInvoice.payment_number || null,
         payment_utr: invoiceEdit.paymentUtr.trim() || null,
@@ -450,6 +476,7 @@ function ServiceInvoiceTrackerPage() {
       );
       setDetailsInvoice(updated);
       setInvoiceEdit(createInvoiceEdit(updated));
+      setCommentAssignee("keep");
       toast.success("Invoice details saved");
     } catch (error) {
       console.error("Failed to update service invoice:", error);
@@ -461,7 +488,11 @@ function ServiceInvoiceTrackerPage() {
 
   const addComment = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!detailsInvoice || !newComment.trim()) return;
+    if (!detailsInvoice) return;
+
+    const hasNewAssignee = commentAssignee !== "keep";
+    const commentTrimmed = newComment.trim();
+    if (!commentTrimmed && !hasNewAssignee) return;
 
     const assignedTo = commentAssignee === "keep"
       ? undefined
@@ -473,11 +504,22 @@ function ServiceInvoiceTrackerPage() {
       return;
     }
 
+    let messageToSend = commentTrimmed;
+    if (!messageToSend && hasNewAssignee) {
+      if (assignedTo === null) {
+        messageToSend = "Unassigned invoice";
+      } else {
+        const targetUser = users.find((u) => u.id === assignedTo);
+        const targetName = targetUser ? displayUserName(targetUser.name) : `user #${assignedTo}`;
+        messageToSend = `Assigned to ${targetName}`;
+      }
+    }
+
     setIsPostingComment(true);
     try {
       const result = await ServiceInvoiceService.addMessage(
         detailsInvoice.id,
-        newComment.trim(),
+        messageToSend,
         assignedTo,
       );
       setInvoiceMessages((previous) => [...previous, result.message]);
@@ -497,10 +539,10 @@ function ServiceInvoiceTrackerPage() {
       }
       setNewComment("");
       setCommentAssignee("keep");
-      toast.success("Comment added");
+      toast.success(hasNewAssignee ? "Invoice assigned successfully" : "Comment added");
     } catch (error) {
       console.error("Failed to add service invoice comment:", error);
-      toast.error(error instanceof Error ? error.message : "Failed to add comment");
+      toast.error(error instanceof Error ? error.message : "Failed to update assignment");
     } finally {
       setIsPostingComment(false);
     }
@@ -509,15 +551,17 @@ function ServiceInvoiceTrackerPage() {
   const downloadInvoiceFile = async (invoice: ServiceInvoice) => {
     setOpeningFileId(invoice.id);
     try {
-      const blob = await ServiceInvoiceService.getFile(invoice.id);
-      const objectUrl = URL.createObjectURL(blob);
+      const fileData = await ServiceInvoiceService.getFile(invoice.id);
+      const fileBlob = fileData instanceof Blob ? fileData : new Blob([fileData]);
+      const objectUrl = URL.createObjectURL(fileBlob);
       const link = document.createElement("a");
       link.href = objectUrl;
-      link.download = invoice.invoice_file_name;
+      link.download = invoice.invoice_file_name || `invoice_${invoice.id}.pdf`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+      toast.success("Invoice downloaded");
     } catch (error) {
       console.error("Failed to download service invoice file:", error);
       toast.error("Unable to download invoice file");
@@ -531,7 +575,7 @@ function ServiceInvoiceTrackerPage() {
     try {
       await ServiceInvoiceService.delete(invoiceId);
       setInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
-      toast.success(`Invoice #${invoiceId} removed`);
+      toast.success(`ID #${invoiceId} removed`);
       setConfirmDeleteId(null);
     } catch (error) {
       console.error("Failed to delete invoice:", error);
@@ -563,15 +607,49 @@ function ServiceInvoiceTrackerPage() {
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-          <CardTitle>Invoices</CardTitle>
-          <Input
-            value={invoiceSearch}
-            onChange={(event) => setInvoiceSearch(event.target.value)}
-            placeholder="Search vendor, PO, or invoice file"
-            aria-label="Search invoices by vendor, purchase order, or invoice file"
-            className="sm:w-72"
-          />
+        <CardHeader className="space-y-4">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <CardTitle>Invoices</CardTitle>
+            <Input
+              value={invoiceSearch}
+              onChange={(event) => setInvoiceSearch(event.target.value)}
+              placeholder="Search vendor, PO, or invoice file"
+              aria-label="Search invoices by vendor, purchase order, or invoice file"
+              className="sm:w-72"
+            />
+          </div>
+          <Tabs
+            value={activeTab}
+            onValueChange={(val) => setActiveTab(val as "all" | ServiceInvoiceStatus)}
+            className="w-full"
+          >
+            <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 bg-muted/60 p-1">
+              <TabsTrigger value="all" className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm">
+                All
+                <Badge variant="secondary" className="ml-1 rounded-full px-1.5 py-0 text-[11px] font-semibold">
+                  {statusCounts.all}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger value="Invoice Uploaded" className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm">
+                Invoice Uploaded
+                <Badge variant="secondary" className="ml-1 rounded-full px-1.5 py-0 text-[11px] font-semibold">
+                  {statusCounts["Invoice Uploaded"]}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger value="Purchase Booking Complete" className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm">
+                Purchase Booking
+                <Badge variant="secondary" className="ml-1 rounded-full px-1.5 py-0 text-[11px] font-semibold">
+                  {statusCounts["Purchase Booking Complete"]}
+                </Badge>
+              </TabsTrigger>
+              <TabsTrigger value="Payment Complete" className="flex items-center gap-1.5 py-1.5 text-xs sm:text-sm">
+                Payment Complete
+                <Badge variant="secondary" className="ml-1 rounded-full px-1.5 py-0 text-[11px] font-semibold">
+                  {statusCounts["Payment Complete"]}
+                </Badge>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
         </CardHeader>
         <CardContent>
           {isLoading ? (
@@ -584,19 +662,23 @@ function ServiceInvoiceTrackerPage() {
               <p className="font-medium">
                 No invoices found
               </p>
-              <p className="mt-1 text-sm text-muted-foreground">Upload a PDF or PNG invoice to get started.</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {invoices.length === 0
+                  ? "Upload a PDF or PNG invoice to get started."
+                  : "No invoices match the selected tab filter or search query."}
+              </p>
             </div>
           ) : (
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Invoice</TableHead>
+                    <TableHead>ID #</TableHead>
                     <TableHead>Vendor / PO</TableHead>
                     <TableHead>Assigned to</TableHead>
                     <TableHead>Payment due date</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="w-28 text-right">Actions</TableHead>
+                    <TableHead className="w-24 text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -618,10 +700,19 @@ function ServiceInvoiceTrackerPage() {
                         }}
                       >
                         <TableCell>
-                          <div className="font-medium">Invoice #{invoice.id}</div>
-                          <div className="max-w-48 truncate text-xs text-muted-foreground" title={invoice.invoice_file_name}>
-                            {invoice.invoice_file_name}
-                          </div>
+                          <div className="font-medium">{invoice.id}</div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void downloadInvoiceFile(invoice);
+                            }}
+                            className="flex items-center gap-1.5 text-xs text-primary hover:underline font-normal text-left max-w-48 truncate"
+                            title={`Download ${invoice.invoice_file_name}`}
+                          >
+                            <Download className="h-3 w-3 shrink-0 text-muted-foreground" />
+                            <span className="truncate">{invoice.invoice_file_name}</span>
+                          </button>
                         </TableCell>
                         <TableCell>
                           <div>{invoice.vendor_name || "—"}</div>
@@ -648,24 +739,44 @@ function ServiceInvoiceTrackerPage() {
                           </span>
                         </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()} className="text-right">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setConfirmDeleteId(invoice.id);
-                            }}
-                            disabled={deletingInvoiceId === invoice.id}
-                            title="Remove invoice"
-                          >
-                            {deletingInvoiceId === invoice.id ? (
-                              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Trash2 className="mr-1 h-3.5 w-3.5" />
-                            )}
-                            Remove
-                          </Button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              className="h-8 w-8"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void downloadInvoiceFile(invoice);
+                              }}
+                              disabled={openingFileId === invoice.id}
+                              title={`Download ${invoice.invoice_file_name}`}
+                              aria-label="Download invoice"
+                            >
+                              {openingFileId === invoice.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Download className="h-4 w-4" />
+                              )}
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="icon"
+                              className="h-8 w-8 border-red-200 text-red-600 hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:border-red-900/60 dark:text-red-400 dark:hover:bg-red-950"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteId(invoice.id);
+                              }}
+                              disabled={deletingInvoiceId === invoice.id}
+                              title="Remove invoice"
+                              aria-label="Remove invoice"
+                            >
+                              {deletingInvoiceId === invoice.id ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="h-4 w-4" />
+                              )}
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -739,7 +850,7 @@ function ServiceInvoiceTrackerPage() {
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="service-invoice-po-search">Purchase order</Label>
+              <Label htmlFor="service-invoice-po-search">Purchase order (Open POs only)</Label>
               <Button
                 id="service-invoice-po-search"
                 type="button"
@@ -750,11 +861,11 @@ function ServiceInvoiceTrackerPage() {
                 onClick={() => setIsPurchaseOrderListOpen((open) => !open)}
               >
                 {isLoadingPurchaseOrders ? (
-                  <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading POs…</>
+                  <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading open POs…</>
                 ) : selectedPurchaseOrder ? (
                   `PO: ${selectedPurchaseOrder}`
                 ) : (
-                  "Select PO"
+                  "Select open PO"
                 )}
               </Button>
               {isPurchaseOrderListOpen && (
@@ -762,8 +873,8 @@ function ServiceInvoiceTrackerPage() {
                   <Input
                     value={purchaseOrderSearch}
                     onChange={(event) => setPurchaseOrderSearch(event.target.value)}
-                    placeholder="Search PO number or item"
-                    aria-label="Search purchase orders"
+                    placeholder="Search open PO number or item"
+                    aria-label="Search open purchase orders"
                   />
                   <div className="max-h-48 space-y-1 overflow-y-auto">
                     {filteredPurchaseOrders.map((purchaseOrder) => (
@@ -787,7 +898,7 @@ function ServiceInvoiceTrackerPage() {
                       ))}
                     {filteredPurchaseOrders.length === 0 && (
                       <p className="py-3 text-center text-sm text-muted-foreground">
-                        No purchase orders found for this vendor.
+                        No open purchase orders found for this vendor.
                       </p>
                     )}
                   </div>
@@ -850,22 +961,6 @@ function ServiceInvoiceTrackerPage() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="service-invoice-upload-status">Status</Label>
-              <Select
-                value={uploadStatus}
-                onValueChange={(value) => setUploadStatus(value as ServiceInvoiceStatus)}
-              >
-                <SelectTrigger id="service-invoice-upload-status">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {SERVICE_INVOICE_STATUSES.map((status) => (
-                    <SelectItem key={status} value={status}>{status}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
               <Label htmlFor="service-invoice-initial-comment">Comments</Label>
               <Textarea
                 id="service-invoice-initial-comment"
@@ -895,7 +990,7 @@ function ServiceInvoiceTrackerPage() {
       >
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
           <DialogHeader>
-            <DialogTitle>Invoice #{detailsInvoice?.id}</DialogTitle>
+            <DialogTitle>ID #{detailsInvoice?.id}</DialogTitle>
             <DialogDescription>
               Vendor, purchase order, invoice, and payment due date are read-only.
             </DialogDescription>
@@ -942,13 +1037,16 @@ function ServiceInvoiceTrackerPage() {
                       {displayDate(detailsInvoice.purchase_booking_due_date)}
                     </p>
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="service-invoice-details-assignee">Assigned to</Label>
                     <Select
                       value={invoiceEdit.assignedTo}
-                      onValueChange={(value) => setInvoiceEdit((current) =>
-                        current ? { ...current, assignedTo: value } : current,
-                      )}
+                      onValueChange={(value) => {
+                        setInvoiceEdit((current) =>
+                          current ? { ...current, assignedTo: value } : current,
+                        );
+                        setCommentAssignee(value);
+                      }}
                     >
                       <SelectTrigger id="service-invoice-details-assignee">
                         <SelectValue />
@@ -964,31 +1062,21 @@ function ServiceInvoiceTrackerPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="service-invoice-details-status">Status</Label>
-                    <Select
-                      value={invoiceEdit.status}
-                      onValueChange={(value) => setInvoiceEdit((current) =>
-                        current ? { ...current, status: value as ServiceInvoiceStatus } : current,
-                      )}
-                    >
-                      <SelectTrigger id="service-invoice-details-status">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {SERVICE_INVOICE_STATUSES.map((status) => (
-                          <SelectItem key={status} value={status}>{status}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
                     <Label htmlFor="service-invoice-voucher-number">Purchase booking voucher number</Label>
                     <Input
                       id="service-invoice-voucher-number"
                       value={invoiceEdit.purchaseBookingVoucherNumber}
-                      onChange={(event) => setInvoiceEdit((current) =>
-                        current ? { ...current, purchaseBookingVoucherNumber: event.target.value } : current,
-                      )}
+                      onChange={(event) => {
+                        const voucher = event.target.value;
+                        setInvoiceEdit((current) =>
+                          current
+                            ? {
+                                ...current,
+                                purchaseBookingVoucherNumber: voucher,
+                              }
+                            : current,
+                        );
+                      }}
                       maxLength={255}
                     />
                   </div>
@@ -997,9 +1085,17 @@ function ServiceInvoiceTrackerPage() {
                     <Input
                       id="service-invoice-payment-utr"
                       value={invoiceEdit.paymentUtr}
-                      onChange={(event) => setInvoiceEdit((current) =>
-                        current ? { ...current, paymentUtr: event.target.value } : current,
-                      )}
+                      onChange={(event) => {
+                        const utr = event.target.value;
+                        setInvoiceEdit((current) =>
+                          current
+                            ? {
+                                ...current,
+                                paymentUtr: utr,
+                              }
+                            : current,
+                        );
+                      }}
                       maxLength={255}
                     />
                   </div>
@@ -1011,9 +1107,17 @@ function ServiceInvoiceTrackerPage() {
                       min="0"
                       step="0.01"
                       value={invoiceEdit.paymentAmount}
-                      onChange={(event) => setInvoiceEdit((current) =>
-                        current ? { ...current, paymentAmount: event.target.value } : current,
-                      )}
+                      onChange={(event) => {
+                        const amount = event.target.value;
+                        setInvoiceEdit((current) =>
+                          current
+                            ? {
+                                ...current,
+                                paymentAmount: amount,
+                              }
+                            : current,
+                        );
+                      }}
                     />
                   </div>
                   <div className="space-y-2">
@@ -1035,8 +1139,14 @@ function ServiceInvoiceTrackerPage() {
                           mode="single"
                           selected={invoiceEdit.paymentDate ? parseISO(invoiceEdit.paymentDate) : undefined}
                           onSelect={(date) => {
+                            const formattedDate = date ? format(date, "yyyy-MM-dd") : "";
                             setInvoiceEdit((current) =>
-                              current ? { ...current, paymentDate: date ? format(date, "yyyy-MM-dd") : "" } : current,
+                              current
+                                ? {
+                                    ...current,
+                                    paymentDate: formattedDate,
+                                  }
+                                : current,
                             );
                             setIsPaymentDatePickerOpen(false);
                           }}
@@ -1131,7 +1241,14 @@ function ServiceInvoiceTrackerPage() {
                     <Label htmlFor="service-invoice-comment-assignee">Assign with this comment</Label>
                     <Select
                       value={commentAssignee}
-                      onValueChange={setCommentAssignee}
+                      onValueChange={(value) => {
+                        setCommentAssignee(value);
+                        if (value !== "keep") {
+                          setInvoiceEdit((current) =>
+                            current ? { ...current, assignedTo: value } : current,
+                          );
+                        }
+                      }}
                     >
                       <SelectTrigger
                         id="service-invoice-comment-assignee"
@@ -1143,7 +1260,7 @@ function ServiceInvoiceTrackerPage() {
                         <SelectItem value="keep">
                           Keep current assignee ({detailsInvoice.assigned_to === null ? "Unassigned" : displayUserName(detailsInvoice.assigned_to_name)})
                         </SelectItem>
-                        <SelectItem value="unassigned">Unassign</SelectItem>
+                        <SelectItem value="unassigned">Unassigned</SelectItem>
                         {users.map((user) => (
                           <SelectItem key={user.id} value={String(user.id)}>
                             {displayUserName(user.name)}
@@ -1171,10 +1288,13 @@ function ServiceInvoiceTrackerPage() {
                   <Textarea
                     value={newComment}
                     onChange={(event) => setNewComment(event.target.value)}
-                    placeholder="Write a comment for everyone involved"
+                    placeholder={
+                      commentAssignee !== "keep"
+                        ? "Optional note about this assignment"
+                        : "Write a comment for everyone involved"
+                    }
                     maxLength={5000}
                     rows={3}
-                    required
                   />
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-xs text-muted-foreground">
@@ -1182,14 +1302,22 @@ function ServiceInvoiceTrackerPage() {
                     </span>
                     <Button
                       type="submit"
-                      disabled={isLoadingMessages || isPostingComment || !newComment.trim()}
+                      disabled={
+                        isLoadingMessages ||
+                        isPostingComment ||
+                        (!newComment.trim() && commentAssignee === "keep")
+                      }
                     >
                       {isPostingComment ? (
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                       ) : (
                         <Send className="mr-2 h-4 w-4" />
                       )}
-                      Add comment
+                      {commentAssignee !== "keep"
+                        ? newComment.trim()
+                          ? "Assign & comment"
+                          : "Assign"
+                        : "Add comment"}
                     </Button>
                   </div>
                 </form>
@@ -1202,7 +1330,7 @@ function ServiceInvoiceTrackerPage() {
       <AlertDialog open={confirmDeleteId !== null} onOpenChange={(open) => !open && setConfirmDeleteId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Remove Invoice #{confirmDeleteId}?</AlertDialogTitle>
+            <AlertDialogTitle>Remove ID #{confirmDeleteId}?</AlertDialogTitle>
             <AlertDialogDescription>
               This action cannot be undone. The invoice file and all its comments will be permanently deleted.
             </AlertDialogDescription>

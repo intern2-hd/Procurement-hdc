@@ -41,6 +41,37 @@ SERVICE_INVOICE_STATUSES = {
 }
 
 
+def _compute_service_invoice_status(invoice, user_id=None):
+    """Automatically updates the invoice status based on upload, purchase booking, and payment."""
+    has_payment = bool(
+        (invoice.payment_utr and invoice.payment_utr.strip())
+        or (invoice.payment_number and invoice.payment_number.strip())
+        or (invoice.payment_amount is not None and invoice.payment_amount > 0)
+        or invoice.payment_date
+    )
+    has_booking = bool(
+        invoice.purchase_booking_voucher_number
+        and invoice.purchase_booking_voucher_number.strip()
+    )
+
+    if has_payment:
+        new_status = "Payment Complete"
+    elif has_booking:
+        new_status = "Purchase Booking Complete"
+    else:
+        new_status = "Invoice Uploaded"
+
+    if invoice.status != new_status:
+        invoice.status = new_status
+        if (
+            new_status in {"Purchase Booking Complete", "Payment Complete"}
+            and invoice.purchase_booked_at is None
+        ):
+            invoice.purchase_booked_by = user_id
+            invoice.purchase_booked_at = helpers.get_ist_now_datetime()
+    return new_status
+
+
 def _extract_labeled_value(text, labels):
     label_pattern = "|".join(re.escape(label) for label in labels)
     match = re.search(
@@ -306,6 +337,7 @@ def get_service_invoice_vendors(user_id, user_role):
 
     search = (request.args.get("search") or request.args.get("q") or "").strip()
     query = db.session.query(OpenPurchaseOrder.party_name).filter(
+        OpenPurchaseOrder.is_open.is_(True),
         OpenPurchaseOrder.party_name.isnot(None),
         func.trim(OpenPurchaseOrder.party_name) != "",
     )
@@ -339,9 +371,10 @@ def get_service_invoice_purchase_orders(user_id, user_role):
             OpenPurchaseOrder.party_name,
         )
         .filter(
+            OpenPurchaseOrder.is_open.is_(True),
             func.lower(func.trim(OpenPurchaseOrder.party_name)).ilike(
                 f"%{vendor_name.lower()}%"
-            )
+            ),
         )
         .order_by(OpenPurchaseOrder.order_number.asc(), OpenPurchaseOrder.item_name.asc())
         .all()
@@ -400,11 +433,23 @@ def create_service_invoice(user_id, user_role):
         return APIResponse.respond({"message": "Invalid invoice status"}, 400)
     purchase_order = OpenPurchaseOrder.query.filter(
         OpenPurchaseOrder.order_number == purchase_order_number,
+        OpenPurchaseOrder.is_open.is_(True),
         func.lower(func.trim(OpenPurchaseOrder.party_name)).ilike(
             f"%{vendor_name.lower()}%"
         ),
     ).first()
     if not purchase_order:
+        closed_po = OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.order_number == purchase_order_number,
+            func.lower(func.trim(OpenPurchaseOrder.party_name)).ilike(
+                f"%{vendor_name.lower()}%"
+            ),
+        ).first()
+        if closed_po and not closed_po.is_open:
+            return APIResponse.respond(
+                {"message": f"Purchase order {purchase_order_number} is closed. Invoices can only be uploaded for open purchase orders."},
+                400,
+            )
         return APIResponse.respond(
             {"message": "The selected purchase order does not belong to this vendor"},
             400,
@@ -446,7 +491,7 @@ def create_service_invoice(user_id, user_role):
             purchase_booking_due_date=due_date,
             vendor_name=vendor_name,
             purchase_order_number=purchase_order.order_number,
-            status=status,
+            status="Invoice Uploaded",
             invoice_file_name=filename,
             invoice_file_path="pending",
             invoice_file_storage="local",
@@ -460,6 +505,7 @@ def create_service_invoice(user_id, user_role):
         )
         invoice.invoice_file_path = file_path
         invoice.invoice_file_storage = storage_type
+        _compute_service_invoice_status(invoice, user_id=user_id)
         db.session.commit()
         result = invoice.to_dict()
         result["extraction_message"] = extraction_message
@@ -624,6 +670,7 @@ def update_service_invoice(user_id, user_role, invoice_id):
                         {"message": "Payment date must be a valid ISO date"}, 400
                     )
 
+        _compute_service_invoice_status(invoice, user_id=user_id)
         db.session.commit()
         return APIResponse.respond(invoice.to_dict(), 200)
     except Exception as exc:
@@ -700,13 +747,19 @@ def add_service_invoice_message(user_id, user_role, invoice_id):
 
     try:
         if "assigned_to" in data:
-            invoice.assignee = assignee
+            if data["assigned_to"] is not None:
+                invoice.assigned_to = data["assigned_to"]
+                invoice.assignee = assignee
+            else:
+                invoice.assigned_to = None
+                invoice.assignee = None
         message = ServiceInvoiceMessage(
             invoice_id=invoice_id,
             user_id=user_id,
             message=message_text,
         )
         db.session.add(message)
+        _compute_service_invoice_status(invoice, user_id=user_id)
         db.session.commit()
         return APIResponse.respond(
             {"message": message.to_dict(), "invoice": invoice.to_dict()}, 201

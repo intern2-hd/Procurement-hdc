@@ -86,6 +86,49 @@
   .will-change-transform {
     will-change: transform;
   }
+
+  /* Visible, draggable scrollbar for select dropdowns */
+  [data-radix-select-viewport] {
+    scrollbar-width: thin !important;
+    scrollbar-color: #94a3b8 #f1f5f9 !important;
+  }
+
+  [data-radix-select-viewport]::-webkit-scrollbar {
+    width: 8px !important;
+    display: block !important;
+  }
+
+  [data-radix-select-viewport]::-webkit-scrollbar-track {
+    background: #f1f5f9 !important;
+    border-radius: 9999px !important;
+  }
+
+  [data-radix-select-viewport]::-webkit-scrollbar-thumb {
+    background-color: #94a3b8 !important;
+    border-radius: 9999px !important;
+  }
+
+  [data-radix-select-viewport]::-webkit-scrollbar-thumb:hover {
+    background-color: #64748b !important;
+  }
+
+  .dark [data-radix-select-viewport] {
+    scrollbar-color: #64748b rgba(30, 41, 59, 0.7) !important;
+  }
+
+  .dark [data-radix-select-viewport]::-webkit-scrollbar-track {
+    background: rgba(30, 41, 59, 0.7) !important;
+    border-radius: 9999px !important;
+  }
+
+  .dark [data-radix-select-viewport]::-webkit-scrollbar-thumb {
+    background-color: #64748b !important;
+    border-radius: 9999px !important;
+  }
+
+  .dark [data-radix-select-viewport]::-webkit-scrollbar-thumb:hover {
+    background-color: #94a3b8 !important;
+  }
 }
 
 @layer base {
