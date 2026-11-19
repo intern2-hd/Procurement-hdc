@@ -990,7 +990,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       setBomLoading(true);
       setBomLoadFailed(false);
       const data = await ProductBomingService.getNewBomingByProductId(productId);
-      setProductBombingData(data);
+      setProductBombingData(data || []);
+      setExpandedRows({});
+      setChildBomMap({});
+      setIsAllExpanded(false);
       console.log(data);
     } catch (error) {
       console.error("Failed to load product BOM data", error);
@@ -1012,34 +1015,284 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     );
   }
 
-  const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
 
   const [childBomMap, setChildBomMap] = useState<Record<number, any[]>>({});
+  const [loadingChildBom, setLoadingChildBom] = useState<Record<number, boolean>>(
+    {},
+  );
+  const [isExpandingAll, setIsExpandingAll] = useState(false);
+  const [isAllExpanded, setIsAllExpanded] = useState(false);
 
-  const toggleExpandBom = async (componentId: number) => {
-    // toggle UI
+  const toggleExpandBom = async (componentId: number, rowKey: string) => {
+    const nextState = !expandedRows[rowKey];
     setExpandedRows((prev) => ({
       ...prev,
-      [componentId]: !prev[componentId],
+      [rowKey]: nextState,
     }));
 
-    // already loaded
-    if (childBomMap[componentId]) {
+    // already loaded or collapsing
+    if (!nextState || childBomMap[componentId]) {
       return;
     }
 
     try {
+      setLoadingChildBom((prev) => ({ ...prev, [componentId]: true }));
       const data = await ProductBomingService.getNewBomingByProductId(componentId);
 
       setChildBomMap((prev) => ({
         ...prev,
-        [componentId]: data,
+        [componentId]: data || [],
       }));
     } catch (error) {
       console.error("Failed to load child BOM", error);
-
       toast.error("Failed to load child BOM");
+    } finally {
+      setLoadingChildBom((prev) => ({ ...prev, [componentId]: false }));
     }
+  };
+
+  const toggleExpandAll = async () => {
+    if (isAllExpanded) {
+      setExpandedRows({});
+      setIsAllExpanded(false);
+      return;
+    }
+
+    setIsExpandingAll(true);
+    try {
+      const newChildBomMap = { ...childBomMap };
+      const newExpandedRows = { ...expandedRows };
+
+      let currentLevelNodes: any[] = [...productBombingData];
+      let currentPrefixes: string[] = productBombingData.map(
+        (item, i) => `root-${item.component_id || item.id}-${item.sku}-${i}`,
+      );
+      let depth = 1;
+
+      while (currentLevelNodes.length > 0 && depth < 10) {
+        const nodesToFetch = currentLevelNodes.filter(
+          (n) =>
+            n.has_child_bom && n.component_id && !newChildBomMap[n.component_id],
+        );
+
+        const uniqueIdsToFetch = Array.from(
+          new Set(nodesToFetch.map((n) => n.component_id)),
+        );
+        if (uniqueIdsToFetch.length > 0) {
+          const results = await Promise.all(
+            uniqueIdsToFetch.map((id) =>
+              ProductBomingService.getNewBomingByProductId(id)
+                .then((data) => ({ id, data }))
+                .catch(() => ({ id, data: [] })),
+            ),
+          );
+          for (const res of results) {
+            newChildBomMap[res.id] = res.data;
+          }
+        }
+
+        let nextLevelNodes: any[] = [];
+        let nextPrefixes: string[] = [];
+
+        for (let i = 0; i < currentLevelNodes.length; i++) {
+          const node = currentLevelNodes[i];
+          const prefix = currentPrefixes[i];
+          if (node.has_child_bom && node.component_id) {
+            newExpandedRows[prefix] = true;
+            const children = newChildBomMap[node.component_id] || [];
+            for (let j = 0; j < children.length; j++) {
+              const child = children[j];
+              const childPrefix = `${prefix}-${child.component_id || child.id}-${
+                child.sku
+              }-${j}`;
+              nextLevelNodes.push(child);
+              nextPrefixes.push(childPrefix);
+            }
+          }
+        }
+
+        currentLevelNodes = nextLevelNodes;
+        currentPrefixes = nextPrefixes;
+        depth++;
+      }
+
+      setChildBomMap(newChildBomMap);
+      setExpandedRows(newExpandedRows);
+      setIsAllExpanded(true);
+    } catch (error) {
+      console.error("Failed to expand all BOM levels", error);
+      toast.error("Failed to expand all BOM levels");
+    } finally {
+      setIsExpandingAll(false);
+    }
+  };
+
+  const renderBomRows = (
+    items: any[],
+    depth: number = 1,
+    parentKey: string = "root",
+  ) => {
+    return items.map((item, index) => {
+      const componentId = item.component_id || item.id;
+      const rowKey = `${parentKey}-${componentId}-${item.sku}-${index}`;
+      const isExpanded = !!expandedRows[rowKey];
+      const isLoading = !!loadingChildBom[componentId];
+      const children = childBomMap[componentId];
+      const hasChildren = item.has_child_bom;
+
+      return (
+        <React.Fragment key={rowKey}>
+          <TableRow className={depth > 1 ? "bg-muted/20 hover:bg-muted/40" : ""}>
+            {/* SKU COLUMN */}
+            <TableCell className="py-2.5">
+              <div
+                className="flex items-center gap-1.5"
+                style={{
+                  paddingLeft: `${(depth - 1) * 20}px`,
+                }}
+              >
+                {/* EXPAND BUTTON */}
+                {hasChildren ? (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-6 w-6 p-0 hover:bg-muted text-muted-foreground hover:text-foreground shrink-0"
+                    onClick={() => toggleExpandBom(componentId, rowKey)}
+                    disabled={isLoading}
+                  >
+                    {isLoading ? (
+                      <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                    ) : (
+                      <span className="font-bold text-xs leading-none">
+                        {isExpanded ? "−" : "+"}
+                      </span>
+                    )}
+                  </Button>
+                ) : (
+                  <div className="w-6 shrink-0" />
+                )}
+
+                {depth > 1 && (
+                  <span className="text-muted-foreground text-xs select-none mr-1">
+                    ↳
+                  </span>
+                )}
+
+                {/* SKU & NAME */}
+                <div className="flex flex-col min-w-0">
+                  <span className="font-medium text-sm leading-tight">
+                    {item.sku}
+                  </span>
+                  {item.name && (
+                    <span
+                      className="text-xs text-muted-foreground truncate max-w-[280px]"
+                      title={item.name}
+                    >
+                      {item.name}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </TableCell>
+
+            {/* LEVEL */}
+            <TableCell className="py-2.5">
+              <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-mono font-medium">
+                L-{depth}
+              </span>
+            </TableCell>
+
+            {/* UOM */}
+            <TableCell className="py-2.5 text-xs">
+              {item.unit_of_measure || "N/A"}
+            </TableCell>
+
+            {/* QTY */}
+            <TableCell className="py-2.5 font-mono text-xs">
+              {item.quantity}
+            </TableCell>
+
+            {/* PREVIOUS PURCHASE RATE */}
+            <TableCell className="py-2.5 text-xs font-mono">
+              {item.is_procured ? (
+                item.previous_purchase_rate !== null &&
+                item.previous_purchase_rate !== undefined ? (
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    ₹
+                    {Number(item.previous_purchase_rate).toLocaleString("en-IN", {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 4,
+                    })}
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">—</span>
+                )
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+            </TableCell>
+
+            {/* TOTAL COST (BOM QTY * PURCHASE RATE) */}
+            <TableCell className="py-2.5 text-xs font-mono">
+              {item.is_procured &&
+              item.previous_purchase_rate !== null &&
+              item.previous_purchase_rate !== undefined ? (
+                <span className="font-semibold text-foreground">
+                  ₹
+                  {(
+                    Number(item.quantity || 0) * Number(item.previous_purchase_rate)
+                  ).toLocaleString("en-IN", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 4,
+                  })}
+                </span>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+            </TableCell>
+
+            {/* IMAGE */}
+            <TableCell className="py-2.5">
+              {item.image_url ? (
+                <img
+                  src={item.image_url}
+                  alt={item.sku}
+                  className="w-10 h-10 object-cover cursor-pointer rounded-md border"
+                  onClick={() => handleOpenCarousel(item.image_url)}
+                  onError={(e) => {
+                    e.currentTarget.src =
+                      "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
+                  }}
+                />
+              ) : (
+                <div className="w-10 h-10 bg-gray-200 dark:bg-gray-800 flex items-center justify-center rounded-md text-xs text-gray-500">
+                  N/A
+                </div>
+              )}
+            </TableCell>
+          </TableRow>
+
+          {/* NESTED CHILDREN (RECURSIVE) */}
+          {isExpanded &&
+            children &&
+            children.length > 0 &&
+            renderBomRows(children, depth + 1, rowKey)}
+
+          {isExpanded && children && children.length === 0 && !isLoading && (
+            <TableRow className="bg-muted/10">
+              <TableCell
+                colSpan={7}
+                className="text-xs text-muted-foreground italic py-2"
+                style={{ paddingLeft: `${depth * 20 + 24}px` }}
+              >
+                No child components found.
+              </TableCell>
+            </TableRow>
+          )}
+        </React.Fragment>
+      );
+    });
   };
 
   // Listen for paste events to upload images
@@ -1260,8 +1513,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const userId = useStore((state) => state.user?.id);
   const [isTransferring, setIsTransferring] = useState(false);
   const canTransferToCommercial =
-    (product?.main_product_type_id === 7 ||
-      product?.main_product_type_id === 3) &&
+    (product?.main_product_type_id === 7 || product?.main_product_type_id === 3) &&
     (role === 1 ||
       role === 2 ||
       role === 7 ||
@@ -3121,8 +3373,31 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
             </p>
           </div>
 
-          {/* APPROVE BUTTON */}
+          {/* APPROVE / EXPAND BUTTONS */}
           <div className="flex items-center gap-2">
+            {!isEditing &&
+              productBombingData.length > 0 &&
+              productBombingData.some((i) => i.has_child_bom) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-xs h-8"
+                  onClick={toggleExpandAll}
+                  disabled={isExpandingAll}
+                >
+                  {isExpandingAll ? (
+                    <>
+                      <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                      Expanding...
+                    </>
+                  ) : isAllExpanded ? (
+                    "Collapse All"
+                  ) : (
+                    "Expand All"
+                  )}
+                </Button>
+              )}
+
             <Badge variant={formState.is_bom_approved ? "default" : "secondary"}>
               {formState.is_bom_approved ? "Approved" : "Draft"}
             </Badge>
@@ -3163,142 +3438,14 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     <TableHead>Level</TableHead>
                     <TableHead>Unit</TableHead>
                     <TableHead>Quantity</TableHead>
+                    <TableHead>Prev. Purchase Rate</TableHead>
+                    <TableHead>Total Cost</TableHead>
                     <TableHead>Images</TableHead>
                   </TableRow>
                 </TableHeader>
 
                 <TableBody>
-                  {productBombingData?.map((item) => (
-                    <React.Fragment key={`${item.sku}-${item.id}`}>
-                      {/* MAIN ROW */}
-                      <TableRow>
-                        {/* SKU COLUMN */}
-                        <TableCell>
-                          <div
-                            className="flex items-center gap-2"
-                            style={{
-                              paddingLeft: `${(item.level - 1) * 24}px`,
-                            }}
-                          >
-                            {/* EXPAND BUTTON */}
-                            {item.has_child_bom ? (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7"
-                                onClick={() => toggleExpandBom(item.component_id)}
-                              >
-                                {expandedRows[item.component_id] ? "−" : "+"}
-                              </Button>
-                            ) : (
-                              <div className="w-7" />
-                            )}
-
-                            {/* SKU */}
-                            <div className="flex flex-col">
-                              <span className="font-medium">{item.sku}</span>
-                              {item.name && (
-                                <span className="text-xs text-muted-foreground">
-                                  {item.name}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </TableCell>
-
-                        {/* LEVEL */}
-                        <TableCell>
-                          <Badge variant="outline">L{item.level}</Badge>
-                        </TableCell>
-
-                        {/* UOM */}
-                        <TableCell>{item.unit_of_measure || "N/A"}</TableCell>
-
-                        {/* QTY */}
-                        <TableCell>{item.quantity}</TableCell>
-
-                        {/* IMAGE */}
-                        <TableCell>
-                          {item.image_url ? (
-                            <img
-                              src={item.image_url}
-                              alt={item.sku}
-                              className="w-12 h-12 object-cover cursor-pointer rounded-md border"
-                              onClick={() => handleOpenCarousel(item.image_url)}
-                              onError={(e) => {
-                                e.currentTarget.src =
-                                  "https://placehold.co/48x48/e2e8f0/7b7b7b?text=N/A";
-                              }}
-                            />
-                          ) : (
-                            <div className="w-12 h-12 bg-gray-200 flex items-center justify-center rounded-md text-xs text-gray-500">
-                              N/A
-                            </div>
-                          )}
-                        </TableCell>
-                      </TableRow>
-
-                      {/* CHILD BOM */}
-                      {expandedRows[item.component_id] &&
-                        childBomMap[item.component_id] &&
-                        childBomMap[item.component_id].map((child: any) => (
-                          <TableRow
-                            key={`child-${child.id}`}
-                            className="bg-muted/30"
-                          >
-                            {/* CHILD SKU */}
-                            <TableCell>
-                              <div
-                                className="flex items-center gap-2"
-                                style={{
-                                  paddingLeft: `${child.level * 28}px`,
-                                }}
-                              >
-                                <span className="text-muted-foreground">↳</span>
-
-                                <div className="flex flex-col">
-                                  <span>{child.sku}</span>
-                                  {child.name && (
-                                    <span className="text-xs text-muted-foreground">
-                                      {child.name}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </TableCell>
-
-                            {/* CHILD LEVEL */}
-                            <TableCell>
-                              <Badge variant="secondary">L{child.level}</Badge>
-                            </TableCell>
-
-                            {/* CHILD UOM */}
-                            <TableCell>{child.unit_of_measure}</TableCell>
-
-                            {/* CHILD QTY */}
-                            <TableCell>{child.quantity}</TableCell>
-
-                            {/* CHILD IMAGE */}
-                            <TableCell>
-                              {child.image_url ? (
-                                <img
-                                  src={child.image_url}
-                                  alt={child.sku}
-                                  className="w-10 h-10 rounded-md object-cover border cursor-pointer"
-                                  onClick={() =>
-                                    handleOpenCarousel(child.image_url)
-                                  }
-                                />
-                              ) : (
-                                <div className="w-10 h-10 bg-gray-200 rounded-md flex items-center justify-center text-xs">
-                                  N/A
-                                </div>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                    </React.Fragment>
-                  ))}
+                  {renderBomRows(productBombingData, 1, "root")}
                 </TableBody>
               </Table>
             </div>

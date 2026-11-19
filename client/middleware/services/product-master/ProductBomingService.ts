@@ -9,9 +9,14 @@ export type ProductBombingSku = {
   unit_of_measure: string;
   quantity: number;
   product_id: number;
+  component_id?: number;
   level?: number;
   image_url: string;
   type: string;
+  has_child_bom?: boolean;
+  is_procured?: boolean;
+  procurement_types?: string[];
+  previous_purchase_rate?: number | null;
 };
 export type BomComponentEdit = {
   id?: number; // Exists for updates, null/undefined for new components
