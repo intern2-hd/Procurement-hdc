@@ -1611,15 +1611,25 @@ export default function GateEntryBifurcation({
     // No scanning invoiceData at all.
     // GRN and PB should only come from dedicated GRN/PB upload actions.
 
+    const isJw = processType === "job_work";
     let finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
-    // Only if physical verification is done AND job work has a linked plan, we set grn-skipped
-    if (processType === "job_work" && hasJobWorkPlan && isPhysicalVerified) {
+    // For Job Work: When physical verification is done, bypass GRN and route to production flow
+    if (isJw && isPhysicalVerified) {
       finalGrn = finalGrn || "grn-skipped production job work";
     }
     const finalPb =
       form.purchase_booking_number ||
       targetInvoiceForPB?.purchase_booking_number ||
       "";
+
+    // For Job Work, default to "3: Job Work FG" and QC Required = true
+    const resolvedMaterialType = isJw
+      ? (materialType || entry?.material_type || "3: Job Work FG")
+      : (entry?.material_type || undefined);
+
+    const resolvedIsQcRequired = isJw
+      ? (isQcRequired ?? true)
+      : isQcRequired;
 
     const payload: any = {
       process_type: processType,
@@ -1632,18 +1642,12 @@ export default function GateEntryBifurcation({
       grn_number: finalGrn,
       purchase_booking_number: finalPb,
       is_physical_invoice_checked: isPhysicalVerified,
+      send_inward_email: isJw && isPhysicalVerified,
 
-      is_grn_required:
-        processType === "job_work" && hasJobWorkPlan ? false : isGrnRequired,
-      is_qc_required:
-        processType === "job_work" && hasJobWorkPlan
-          ? (entry?.is_qc_required ?? undefined)
-          : isQcRequired,
-      material_type:
-        processType === "job_work" && hasJobWorkPlan
-          ? (entry?.material_type || undefined)
-          : (processType === "job_work" ? materialType : (entry?.material_type || undefined)),
-      total_grn_qty: processType === "job_work" ? totalJobWorkQty : undefined,
+      is_grn_required: isJw ? false : isGrnRequired,
+      is_qc_required: resolvedIsQcRequired,
+      material_type: resolvedMaterialType,
+      total_grn_qty: isJw ? totalJobWorkQty : undefined,
 
       remarks:
         processType === "purchase_goods" ||
@@ -1695,8 +1699,8 @@ export default function GateEntryBifurcation({
       if (processType === "job_work" && isPhysicalVerified) {
         toast.success(
           isLocked
-            ? "Process updated & notification sent to Preksha, Bhuvi & Utsav"
-            : "Parcel identified & notification sent to Preksha, Bhuvi & Utsav"
+            ? "Process updated & notification sent to Preksha, Bhuvi, Utsav & inv.ahmd"
+            : "Parcel identified & routed to QC (notification sent to Preksha, Bhuvi, Utsav & inv.ahmd)"
         );
       } else {
         toast.success(isLocked ? "Process updated" : "Process submitted");
@@ -3487,6 +3491,7 @@ export default function GateEntryBifurcation({
           <QCBatchManager
             gateEntryId={entry.id}
             poNumber={form.po_number}
+            location={entry?.location || form.location || "Ahmedabad"}
             isQcCompleted={Boolean(entry?.qc_completed)}
             onComplete={() => {
               toast.success("QC Process Completed");
@@ -3592,6 +3597,7 @@ export default function GateEntryBifurcation({
                                       <th className="text-right py-2 font-bold">Checked Qty</th>
                                       <th className="text-right py-2 font-bold text-emerald-600">Passed</th>
                                       <th className="text-right py-2 font-bold text-red-500">Failed</th>
+                                      <th className="text-center py-2 font-bold text-indigo-600">Adj Key</th>
                                       <th className="text-left py-2 pl-4 font-bold">Remarks</th>
                                     </tr>
                                   </thead>
@@ -3603,6 +3609,7 @@ export default function GateEntryBifurcation({
                                         <td className="py-2.5 text-right font-bold text-slate-800 dark:text-slate-200">{item.qc_qty}</td>
                                         <td className="py-2.5 text-right font-black text-emerald-600 dark:text-emerald-400">{item.passed}</td>
                                         <td className="py-2.5 text-right font-black text-red-600 dark:text-red-400">{item.failed}</td>
+                                        <td className="py-2.5 text-center font-mono font-bold text-indigo-700 dark:text-indigo-400">{item.vinculum_adj_key || "—"}</td>
                                         <td className="py-2.5 pl-4 text-slate-500 italic text-[11px]">{item.remarks || "—"}</td>
                                       </tr>
                                     ))}
@@ -4059,8 +4066,68 @@ export default function GateEntryBifurcation({
                 </label>
               </div>
 
-              {/* 2. GRN Required Checkbox (Hidden only for Job Work linked to a Plan) */}
-              {!(processType === "job_work" && hasJobWorkPlan) ? (
+              {/* 2. Routing Configuration: Job Work Flow vs Standard GRN Flow */}
+              {processType === "job_work" ? (
+                <div className="space-y-3 p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2">
+                      <Boxes className="h-4 w-4 text-indigo-600" />
+                      <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200 uppercase tracking-wide">
+                        Job Work Routing &amp; Material Classification
+                      </span>
+                    </div>
+                    <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                      Default: Job Work FG &bull; Direct to QC Tab
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    {/* Material Type Selection */}
+                    <div className="space-y-1">
+                      <Label className="text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase">
+                        Material Type
+                      </Label>
+                      <Select
+                        value={materialType}
+                        onValueChange={(val) => setMaterialType(val)}
+                      >
+                        <SelectTrigger className="h-10 bg-white dark:bg-black/40 text-xs font-semibold">
+                          <SelectValue placeholder="Select Material Type" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="3: Job Work FG">3: Job Work FG (Vinculum Stock)</SelectItem>
+                          <SelectItem value="4: Job Work SFG">4: Job Work SFG (Production Floor)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    {/* QC Required Toggle */}
+                    <div className="flex items-center justify-between p-2.5 rounded-lg bg-white dark:bg-black/40 border border-slate-200 dark:border-slate-700">
+                      <div className="space-y-0.5">
+                        <Label htmlFor="jw-qc-check" className="text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
+                          QC Required?
+                        </Label>
+                        <p className="text-[10px] text-slate-500">
+                          {isQcRequired ? "Direct to QC Pending Tab" : "Bypass QC directly to PB"}
+                        </p>
+                      </div>
+                      <Checkbox
+                        id="jw-qc-check"
+                        checked={isQcRequired}
+                        onCheckedChange={(checked) => setIsQcRequired(checked as boolean)}
+                        className="h-5 w-5 border-2 border-indigo-600 data-[state=checked]:bg-indigo-600 data-[state=checked]:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5 pt-1">
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Notification email will be sent to <b>Preksha Ma'am, Bhuvi, Utsav &amp; inv.ahmd@hairdramacompany.com</b>.
+                    </span>
+                  </p>
+                </div>
+              ) : (
                 <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
                   <Checkbox
                     id="grn-required-check"
@@ -4081,18 +4148,6 @@ export default function GateEntryBifurcation({
                       {isGrnRequired
                         ? "Entry will move to GRN Pending flow"
                         : "GRN will be skipped"}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800">
-                  <Info className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
-                  <div>
-                    <span className="text-sm font-bold text-blue-900 dark:text-blue-200 uppercase">
-                      Job Work Plan Linked {entry?.job_work_plan_id ? `(Plan #${entry.job_work_plan_id}${entry?.job_work_plan_name ? `: ${entry.job_work_plan_name}` : ""})` : ""}
-                    </span>
-                    <p className="text-xs text-blue-700 dark:text-blue-400 mt-1 leading-relaxed">
-                      GRN is managed via Job Work Plan production flow. Routing (QC Required &amp; Material Type) will be configured in the Job Work Plan dashboard by the production team.
                     </p>
                   </div>
                 </div>

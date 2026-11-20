@@ -437,6 +437,7 @@ export class GateEntryPointService {
     batch_id: number;
     items: Array<{
       vinculum_qty: number;
+      vinculum_adj_key?: string;
       sku_id: number;
       qc_qty: number;
       passed: number;

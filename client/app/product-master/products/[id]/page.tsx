@@ -1538,12 +1538,20 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       );
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.message || "Failed to transfer product");
+        throw new Error(errorData.message || "Failed to create commercial product");
       }
-      toast.success("Successfully transferred to Commercial");
-      setTimeout(() => {
-        window.location.reload();
-      }, 1500);
+      const data = await res.json();
+      toast.success(data.message || "Successfully created Commercial SKU");
+      const newId = data?.product?.id || data?.new_product_id;
+      if (newId) {
+        setTimeout(() => {
+          router.push(`/product-master/products/${newId}`);
+        }, 1200);
+      } else {
+        setTimeout(() => {
+          window.location.reload();
+        }, 1200);
+      }
     } catch (e: any) {
       toast.error(e.message || "Failed to transfer product");
     } finally {

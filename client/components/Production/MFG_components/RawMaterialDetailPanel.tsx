@@ -12,7 +12,7 @@ import {
   Save, Info, Package2, Loader2, CheckCircle2, 
   AlertTriangle, TrendingDown, ScanBarcode, Zap,
   Maximize2, Lock, ShieldCheck, History, ArrowRight,
-  Trash2, FileText, User, Clock,
+  Trash2, FileText, User, Clock, RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -28,6 +28,28 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
   const scannerRef = useRef<HTMLInputElement>(null);
 
   const materials = useMemo(() => skuData?.materials || [], [skuData]);
+
+  const [isSyncingBom, setIsSyncingBom] = useState(false);
+
+  const handleSyncBom = async () => {
+    try {
+      setIsSyncingBom(true);
+      const res = await ManufacturingPlanService.syncBatchBom({ manifest_id: manifestId });
+      const data = res?.data || res;
+      if (data?.total_changes > 0) {
+        toast.success(data.message || "BOM synced successfully!", {
+          description: `${data.total_updated ?? 0} updated, ${data.total_added ?? 0} added, ${data.total_removed ?? 0} removed.`,
+        });
+      } else {
+        toast.info(data?.message || "BOM is already up to date with live BOM data.");
+      }
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err?.body?.error || err?.message || "Failed to sync BOM");
+    } finally {
+      setIsSyncingBom(false);
+    }
+  };
 
   
 
@@ -179,6 +201,21 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
                 Target: <span className="text-slate-900 font-black">{skuData?.planned_qty} Units</span>
               </p>
             </div>
+          </div>
+
+          {/* 🔄 SYNC LIVE BOM BUTTON */}
+          <div className="flex items-center gap-3">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleSyncBom}
+              disabled={isSyncingBom || skuData?.status === 'issued_completed'}
+              className="h-11 px-5 rounded-2xl border-2 border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 hover:border-indigo-300 text-indigo-700 font-black text-xs uppercase tracking-wider transition-all shadow-sm active:scale-95 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              title="Sync live BOM data (quantities, new or removed components) for this SKU"
+            >
+              <RefreshCw size={15} className={`text-indigo-600 ${isSyncingBom ? "animate-spin" : ""}`} />
+              {isSyncingBom ? "Syncing BOM..." : "Sync Live BOM"}
+            </Button>
           </div>
         </div>
 

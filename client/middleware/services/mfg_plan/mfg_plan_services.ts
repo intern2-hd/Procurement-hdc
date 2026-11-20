@@ -714,4 +714,17 @@ public static saveTallyVoucher(
             },
         });
     }
+
+    public static syncBatchBom(payload: { manifest_id?: number; dispatch_id?: number }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/sync-batch-bom",
+            body: payload,
+            errors: {
+                400: "Invalid request",
+                404: "Batch or manifest not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
 }
