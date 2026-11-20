@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { 
   Loader2, Calendar, ChevronRight, ArrowLeft, 
   CheckCircle2, AlertTriangle, MoreVertical, Lock, 
-  AlertCircle
+  AlertCircle, RefreshCw
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,6 +41,24 @@ export default function DailyProductionBatchList({ planId }) {
     onError: () => toast.error("Failed to update batch status")
   });
 
+  // 🔄 Mutation to Sync Live BOM for All SKUs in Batch
+  const syncBatchBomMutation = useMutation({
+    mutationFn: (batchId: number) =>
+      ManufacturingPlanService.syncBatchBom({ dispatch_id: batchId }),
+    onSuccess: (res: any) => {
+      const data = res?.data || res;
+      if (data?.total_changes > 0) {
+        toast.success(data.message || "Batch BOM synced successfully!", {
+          description: `${data.total_updated ?? 0} updated, ${data.total_added ?? 0} added, ${data.total_removed ?? 0} removed.`,
+        });
+      } else {
+        toast.info(data?.message || "All SKUs in this batch are already in sync with live BOM.");
+      }
+      refetch();
+    },
+    onError: (err: any) => toast.error(err?.body?.error || err?.message || "Failed to sync batch BOM"),
+  });
+
   const batches = Array.isArray(res) ? res : res?.data || [];
 
   if (isLoading) return (
@@ -70,6 +88,20 @@ export default function DailyProductionBatchList({ planId }) {
             </div>
 
             <div className="flex items-center gap-4">
+               {/* 🔄 Sync Batch BOM Action */}
+               {selectedBatch.status !== 'closed' && (
+                  <Button 
+                    variant="outline"
+                    onClick={() => syncBatchBomMutation.mutate(selectedBatch.id)}
+                    disabled={syncBatchBomMutation.isPending}
+                    className="bg-white/10 hover:bg-white/20 text-white border-white/20 font-black text-[10px] uppercase px-5 h-12 rounded-2xl shadow-lg transition-all gap-2"
+                    title="Sync live BOM data for all SKUs in this batch"
+                  >
+                    {syncBatchBomMutation.isPending ? <Loader2 className="animate-spin" size={14} /> : <RefreshCw size={14} />}
+                    Sync Batch BOM
+                  </Button>
+               )}
+
                {/* 🔒 Quick Finish Action inside the Batch */}
                {selectedBatch.status !== 'closed' && (
                   <Button 
@@ -139,6 +171,12 @@ export default function DailyProductionBatchList({ planId }) {
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="center" className="rounded-2xl p-2 border-2 shadow-2xl">
+                    <DropdownMenuItem 
+                      className="flex gap-2 font-bold text-xs uppercase p-3 rounded-xl cursor-pointer text-indigo-600 hover:bg-indigo-50"
+                      onClick={() => syncBatchBomMutation.mutate(batch.id)}
+                    >
+                      <RefreshCw size={16} /> Sync Live BOM
+                    </DropdownMenuItem>
                     <DropdownMenuItem 
                       className="flex gap-2 font-bold text-xs uppercase p-3 rounded-xl cursor-pointer text-emerald-600 hover:bg-emerald-50"
                       onClick={() => statusMutation.mutate(batch.id)}

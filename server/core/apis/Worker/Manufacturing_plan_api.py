@@ -2601,6 +2601,277 @@ def scan_and_issue_material(user_id, user_role):
         return HDCoError.server_error(error=str(e))
 
 
+@Manufacturing_Plan_Routes.route("/sync-batch-bom", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 8, 7, 3, 4])
+def sync_batch_bom(user_id, user_role):
+    """
+    Synchronizes the live Bill of Materials (BOM) data with the batch allocations.
+    Updates BOM targets (theoretical_req_qty), adds newly introduced components,
+    and removes or zeros out deleted components.
+
+    Accepts:
+    - manifest_id: To sync a specific SKU manifest
+    - dispatch_id: To sync all SKUs in a daily batch / dispatch
+    """
+    try:
+        data = request.get_json() or {}
+        manifest_id = data.get("manifest_id")
+        dispatch_id = data.get("dispatch_id")
+
+        if not manifest_id and not dispatch_id:
+            return APIResponse.respond(
+                {"error": "Either manifest_id or dispatch_id is required."}, 400
+            )
+
+        manifests_to_process = []
+        if manifest_id:
+            manifest = db.session.get(DispatchManifest, int(manifest_id))
+            if not manifest:
+                return APIResponse.respond({"error": f"Manifest ID {manifest_id} not found."}, 404)
+            manifests_to_process.append(manifest)
+        elif dispatch_id:
+            dispatch = db.session.get(ProductionDispatch, int(dispatch_id))
+            if not dispatch:
+                return APIResponse.respond({"error": f"Dispatch ID {dispatch_id} not found."}, 404)
+            manifests_to_process = DispatchManifest.query.filter_by(dispatch_id=int(dispatch_id)).all()
+            if not manifests_to_process:
+                return APIResponse.respond({"error": "No SKU manifests found in this batch."}, 404)
+
+        total_updated = 0
+        total_added = 0
+        total_removed = 0
+        sku_reports = []
+
+        for manifest in manifests_to_process:
+            if manifest.status == "issued_completed":
+                sku_reports.append({
+                    "manifest_id": manifest.id,
+                    "sku": manifest.product.sku if manifest.product else f"ID {manifest.product_id}",
+                    "status": "skipped_locked",
+                    "message": "Manifest issuance is locked/completed."
+                })
+                continue
+
+            product_id = manifest.product_id
+            planned_qty = float(manifest.planned_qty or 0.0)
+            product = manifest.product or db.session.get(Product, product_id)
+            sku_label = product.sku if product else f"ID {product_id}"
+
+            # 1. Fetch Live BOM entries
+            # Primary: BOMMaterial table
+            live_boms = (
+                BOMMaterial.query.filter_by(parent_id=product_id)
+                .options(joinedload(BOMMaterial.component))
+                .all()
+            )
+
+            # Fallback: ManufacturingPlanMRA if BOMMaterial not yet configured
+            live_bom_dict = {}
+            if live_boms:
+                for b in live_boms:
+                    if not b.component:
+                        continue
+                    live_bom_dict[b.component_id] = {
+                        "component_id": b.component_id,
+                        "qty_per_unit": float(b.qty_per_unit or 0.0),
+                        "sku": b.component.sku,
+                        "name": b.component.name,
+                        "uom": b.uom or b.component.unit_of_measure or "Nos",
+                    }
+            else:
+                # Check MRA table
+                plan_id = manifest.dispatch_header.plan_id if manifest.dispatch_header else None
+                if plan_id:
+                    monthly_item = ManufacturingPlanItem.query.filter_by(
+                        plan_id=plan_id, sku_id=product_id
+                    ).first()
+                    divisor = (
+                        float(monthly_item.batch_adjusted_qty)
+                        if (monthly_item and monthly_item.batch_adjusted_qty and monthly_item.batch_adjusted_qty > 0)
+                        else 1.0
+                    )
+                    mras = (
+                        ManufacturingPlanMRA.query.filter_by(
+                            plan_id=plan_id, parent_product_id=product_id
+                        )
+                        .options(joinedload(ManufacturingPlanMRA.component))
+                        .all()
+                    )
+                    for mra in mras:
+                        if not mra.component:
+                            continue
+                        per_unit = float(mra.required_qty or 0.0) / divisor
+                        live_bom_dict[mra.component_id] = {
+                            "component_id": mra.component_id,
+                            "qty_per_unit": per_unit,
+                            "sku": mra.component.sku,
+                            "name": mra.component.name,
+                            "uom": mra.excel_uom or mra.component.unit_of_measure or "Nos",
+                        }
+
+            if not live_bom_dict:
+                sku_reports.append({
+                    "manifest_id": manifest.id,
+                    "sku": sku_label,
+                    "status": "no_bom_found",
+                    "message": "No active BOM or MRA items found for this SKU."
+                })
+                continue
+
+            # 2. Existing lines for this manifest
+            existing_lines = MaterialIssueLine.query.filter_by(manifest_id=manifest.id).all()
+            existing_by_comp = {}
+            for l in existing_lines:
+                existing_by_comp.setdefault(l.component_id, []).append(l)
+
+            sku_updated = []
+            sku_added = []
+            sku_removed = []
+
+            # 3A. Match & Update existing or add newly introduced components
+            for comp_id, bom_info in live_bom_dict.items():
+                expected_target = round(bom_info["qty_per_unit"] * planned_qty, 4)
+                if comp_id in existing_by_comp:
+                    lines = existing_by_comp[comp_id]
+                    primary_line = lines[0]
+                    curr_target = float(primary_line.theoretical_req_qty or 0.0)
+                    if abs(curr_target - expected_target) > 0.0001:
+                        primary_line.theoretical_req_qty = expected_target
+                        primary_line.parent_id = product_id
+                        actual = (primary_line.issued_qty or 0.0) - (primary_line.returned_qty or 0.0)
+                        primary_line.actual_consumption = actual
+                        primary_line.wastage_variance = actual - expected_target
+                        primary_line.last_updated_at = helpers.get_ist_now()
+                        sku_updated.append({
+                            "component_sku": bom_info["sku"],
+                            "component_name": bom_info["name"],
+                            "old_target": curr_target,
+                            "new_target": expected_target,
+                        })
+                        total_updated += 1
+                else:
+                    # New component added in live BOM
+                    new_line = MaterialIssueLine(
+                        manifest_id=manifest.id,
+                        parent_id=product_id,
+                        component_id=comp_id,
+                        theoretical_req_qty=expected_target,
+                        issued_qty=0.0,
+                        returned_qty=0.0,
+                        actual_consumption=0.0,
+                        wastage_variance=-expected_target,
+                        extra_issued_qty=0.0,
+                        extra_returned_qty=0.0,
+                        line_status="allocated",
+                        added_by=user_id,
+                        added_at=helpers.get_ist_now(),
+                    )
+                    db.session.add(new_line)
+                    sku_added.append({
+                        "component_sku": bom_info["sku"],
+                        "component_name": bom_info["name"],
+                        "target_qty": expected_target,
+                    })
+                    total_added += 1
+
+            # 3B. Identify removed components
+            for comp_id, lines in existing_by_comp.items():
+                if comp_id not in live_bom_dict:
+                    for line in lines:
+                        # Safety: If this line was specifically marked as a classified WIP child, preserve it
+                        if line.parent_id and line.parent_id != product_id and line.line_status == "classified":
+                            continue
+
+                        # Don't delete lines explicitly scanned on the fly
+                        if line.line_status in ["scanned", "classified"]:
+                            continue
+
+                        has_activity = (
+                            (line.issued_qty and line.issued_qty > 0)
+                            or (line.returned_qty and line.returned_qty > 0)
+                            or (line.extra_issued_qty and line.extra_issued_qty > 0)
+                            or (line.extra_returned_qty and line.extra_returned_qty > 0)
+                            or line.tally_issue_voucher_no
+                            or line.tally_return_voucher_no
+                        )
+                        c_sku = line.component.sku if line.component else f"ID {comp_id}"
+                        c_name = line.component.name if line.component else "Unknown"
+
+                        if not has_activity:
+                            db.session.delete(line)
+                            sku_removed.append({
+                                "component_sku": c_sku,
+                                "component_name": c_name,
+                                "action": "deleted",
+                            })
+                            total_removed += 1
+                        else:
+                            # Retain row for physical audit and vouchers, but reset target to 0
+                            old_tgt = float(line.theoretical_req_qty or 0.0)
+                            line.theoretical_req_qty = 0.0
+                            actual = (line.issued_qty or 0.0) - (line.returned_qty or 0.0)
+                            line.actual_consumption = actual
+                            line.wastage_variance = actual
+                            line.last_updated_at = helpers.get_ist_now()
+                            sku_removed.append({
+                                "component_sku": c_sku,
+                                "component_name": c_name,
+                                "old_target": old_tgt,
+                                "new_target": 0.0,
+                                "action": "target_zeroed",
+                            })
+                            total_removed += 1
+
+            # Audit logging on manifest
+            log_parts = []
+            if sku_updated:
+                log_parts.append(f"{len(sku_updated)} target(s) updated")
+            if sku_added:
+                log_parts.append(f"{len(sku_added)} component(s) added")
+            if sku_removed:
+                log_parts.append(f"{len(sku_removed)} component(s) removed/zeroed")
+
+            if log_parts:
+                manifest.add_log(f"BOM Synced: {', '.join(log_parts)}")
+
+            sku_reports.append({
+                "manifest_id": manifest.id,
+                "sku": sku_label,
+                "status": "synced",
+                "updated": sku_updated,
+                "added": sku_added,
+                "removed": sku_removed,
+                "changes_count": len(sku_updated) + len(sku_added) + len(sku_removed),
+            })
+
+        db.session.commit()
+
+        total_changes = total_updated + total_added + total_removed
+        return APIResponse.respond(
+            {
+                "message": (
+                    f"BOM synchronization completed: {total_updated} target(s) updated, {total_added} added, {total_removed} removed."
+                    if total_changes > 0
+                    else "All components are already in sync with the live BOM."
+                ),
+                "total_changes": total_changes,
+                "total_updated": total_updated,
+                "total_added": total_added,
+                "total_removed": total_removed,
+                "sku_reports": sku_reports,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
 @Manufacturing_Plan_Routes.route(
     "/delete-material-issue-line/<int:line_id>", methods=["DELETE"]
 )
