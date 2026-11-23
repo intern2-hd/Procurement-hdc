@@ -44,7 +44,14 @@ import ProductionQcTab from "./ProductionQcTab";
 export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers }) {
   // --- Auth & Permissions ---
   const { user } = useStore();
-  const canAdjustStock = user?.role === 7 || user?.id === 11 || user?.id === 466;
+  const canAdjustStock = user?.role === 7 || user?.id === 11 || user?.id === 466 || user?.id === 16;
+
+  // --- Plan Type ---
+  const isRepair = Boolean(
+    plan?.is_repair ||
+    plan?.plan_name?.toLowerCase().includes("repair") ||
+    plan?.plan_name?.toLowerCase().includes("r&m")
+  );
 
   // --- UI States ---
   const [isEditing, setIsEditing] = useState(false);
@@ -211,12 +218,6 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
       }));
 
       const allItemsToBatch = [...itemsToBatch, ...sfgItemsToBatch];
-
-      const isRepair = Boolean(
-        plan?.is_repair ||
-        plan?.plan_name?.toLowerCase().includes("repair") ||
-        plan?.plan_name?.toLowerCase().includes("r&m")
-      );
 
       await ManufacturingPlanService.createDailyBatch({
         plan_id: plan.id,
@@ -467,7 +468,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                             ) : isPartial ? (
                               <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 border-none h-4 text-[8px] font-black uppercase tracking-widest px-2">Partial</Badge>
                             ) : null}
-                            {lockedFgItems[item.sku_id]?.length > 0 && (
+                            {lockedFgItems[item.sku_id]?.length > 0 && !isRepair && (
                               <Badge className="bg-rose-100 text-rose-600 hover:bg-rose-100 border-none h-4 text-[8px] font-black uppercase tracking-widest px-2 gap-0.5 flex items-center">
                                 <Lock size={7} className="mr-0.5" />BOM Short
                               </Badge>
@@ -624,6 +625,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                                 canAdjustStock={canAdjustStock}
                                 onAdjustStock={(stockItem) => setStockToAdjust(stockItem)}
                                 refreshTrigger={bomRefreshTrigger}
+                                isRepair={isRepair}
                               />
                             </TableCell>
                       </TableRow>
@@ -844,6 +846,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
         isOpen={!!stockToAdjust}
         onClose={() => setStockToAdjust(null)}
         sku={stockToAdjust}
+        planId={plan.id}
         onStockUpdated={handleStockUpdated}
       />
     </div>
@@ -864,7 +867,8 @@ function BOMStatusTable({
   onLockStatusChange,
   canAdjustStock,
   onAdjustStock,
-  refreshTrigger
+  refreshTrigger,
+  isRepair
 }: {
   planId: number;
   skuId: number;
@@ -877,6 +881,7 @@ function BOMStatusTable({
   canAdjustStock?: boolean;
   onAdjustStock?: (item: any) => void;
   refreshTrigger?: number;
+  isRepair?: boolean;
 }) {
   const [bomData, setBomData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -889,7 +894,7 @@ function BOMStatusTable({
       setBomData(arr);
 
       // ── Lock detection: find SFGs with zero stock AND tally not complete ──
-      const shortages = arr.filter((b: any) => {
+      const shortages = isRepair ? [] : arr.filter((b: any) => {
         const isSfg = b.product_type === 'Semi Finished';
         const hasNoStock = (b.available_stock ?? 0) <= 0;
         const tallyNotDone = !b.sfg_tally_complete;
@@ -911,7 +916,7 @@ function BOMStatusTable({
       console.error(err);
       setLoading(false);
     });
-  }, [planId, skuId, refreshTrigger]);
+  }, [planId, skuId, refreshTrigger, isRepair]);
 
   if (loading) return (
     <div className="p-5 flex items-center justify-center gap-2 text-xs text-slate-400">
@@ -1109,8 +1114,8 @@ function BOMStatusTable({
         </Table>
       </div>
 
-      {/* Lock warning footer if any SFG is short */}
-      {bomData.some(b => isSfg(b.product_type) && (b.available_stock ?? 0) <= 0 && !b.sfg_tally_complete) && (
+      {/* Lock warning footer if any SFG is short (bypassed for repair plans) */}
+      {!isRepair && bomData.some(b => isSfg(b.product_type) && (b.available_stock ?? 0) <= 0 && !b.sfg_tally_complete) && (
         <div className="flex items-start gap-3 bg-rose-50 border border-rose-200 rounded-2xl p-3.5">
           <ShieldAlert className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
           <div>
@@ -1127,12 +1132,13 @@ function BOMStatusTable({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// STOCK ADJUSTMENT MODAL — restricted to Role 7, User ID 11, User ID 466
+// STOCK ADJUSTMENT MODAL — restricted to Role 7, User ID 11, User ID 16, User ID 466
 // ─────────────────────────────────────────────────────────────────────────────
-function StockAdjustmentModal({ isOpen, onClose, sku, onStockUpdated }: {
+function StockAdjustmentModal({ isOpen, onClose, sku, planId, onStockUpdated }: {
   isOpen: boolean;
   onClose: () => void;
   sku: { sku_id: number; sku_code: string; product_name?: string; current_stock: number } | null;
+  planId?: number;
   onStockUpdated: () => void;
 }) {
   const [newStock, setNewStock] = useState(sku?.current_stock ?? 0);
@@ -1158,6 +1164,8 @@ function StockAdjustmentModal({ isOpen, onClose, sku, onStockUpdated }: {
         sku_id: sku.sku_id,
         new_stock: Number(newStock),
         remarks: remarks || "Manual adjustment in Mfg Plan",
+        plan_id: planId,
+        action_source: "Manufacturing Plan Pre-Flight Checklist",
       });
       toast.success(`Stock for ${sku.sku_code} adjusted to ${newStock}!`);
       onStockUpdated();

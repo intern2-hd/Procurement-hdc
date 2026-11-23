@@ -14,6 +14,7 @@ from core.models.product.BOMMaterial import BOMMaterial
 
 from core.libs.helpers import get_ist_now
 from core.libs.azure_blob import get_sas_url
+from core.libs.bom_history import record_bom_event, record_bom_events_bulk
 
 product_bombing_resource = Blueprint("product_bombing_resource", __name__)
 
@@ -136,6 +137,26 @@ def create(user_id, user_role):
         )
 
         db.session.add(bom_material)
+
+        # =========================================
+        # AUDIT HISTORY
+        # =========================================
+        record_bom_event(
+            parent_id=product_id,
+            parent_sku=parent_product.sku,
+            component_id=component_product.id,
+            component_sku=component_product.sku,
+            component_name=component_product.name,
+            action="CREATED",
+            action_source="Product Master Single Add",
+            performed_by=user_id,
+            new_data={
+                "qty_per_unit": quantity,
+                "uom": uom,
+                "level": level,
+            },
+            remarks="Component added via BOM create API",
+        )
 
         # =========================================
         # MARK BOM AS NOT APPROVED
@@ -551,6 +572,7 @@ def edit_bombing(user_id, user_role):
         # =========================================
 
         bom_changed = False
+        history_events = []
 
         # =========================================
         # DELETE REMOVED ROWS (Safe delete: only if neither ID nor component SKU is in incoming)
@@ -559,8 +581,25 @@ def edit_bombing(user_id, user_role):
         for existing_id, existing_row in existing_map.items():
 
             comp_sku = existing_row.component.sku if existing_row.component else None
+            comp_name = existing_row.component.name if existing_row.component else None
             if existing_id not in incoming_ids and comp_sku not in incoming_skus:
 
+                history_events.append({
+                    "parent_id": product_id,
+                    "parent_sku": parent_product.sku,
+                    "component_id": existing_row.component_id,
+                    "component_sku": comp_sku or "UNKNOWN",
+                    "component_name": comp_name,
+                    "action": "DELETED",
+                    "action_source": "Product Master Edit",
+                    "performed_by": user_id,
+                    "old_data": {
+                        "qty_per_unit": existing_row.qty_per_unit,
+                        "uom": existing_row.uom,
+                        "level": existing_row.level,
+                    },
+                    "remarks": "Removed from BOM during Product Master Edit",
+                })
                 db.session.delete(existing_row)
                 bom_changed = True
 
@@ -638,6 +677,27 @@ def edit_bombing(user_id, user_role):
                     or old_level != new_level
                 ):
                     bom_changed = True
+                    history_events.append({
+                        "parent_id": product_id,
+                        "parent_sku": parent_product.sku,
+                        "component_id": component_product.id,
+                        "component_sku": component_product.sku,
+                        "component_name": component_product.name,
+                        "action": "UPDATED",
+                        "action_source": "Product Master Edit",
+                        "performed_by": user_id,
+                        "old_data": {
+                            "qty_per_unit": old_qty,
+                            "uom": old_uom,
+                            "level": old_level,
+                        },
+                        "new_data": {
+                            "qty_per_unit": quantity,
+                            "uom": new_uom,
+                            "level": new_level,
+                        },
+                        "remarks": "Updated quantities/level/uom in Product Master Edit",
+                    })
 
                 record.component_id = component_product.id
 
@@ -669,6 +729,10 @@ def edit_bombing(user_id, user_role):
                 except (ValueError, TypeError):
                     final_level = 1
 
+                new_uom_val = (
+                    item.get("unit_of_measure") or component_product.unit_of_measure
+                )
+
                 new_row = BOMMaterial(
                     # parent
                     parent_id=product_id,
@@ -677,15 +741,35 @@ def edit_bombing(user_id, user_role):
                     # qty
                     qty_per_unit=quantity,
                     # metadata
-                    uom=(
-                        item.get("unit_of_measure") or component_product.unit_of_measure
-                    ),
+                    uom=new_uom_val,
                     level=final_level,
                     created_by=user_id,
                     created_at=(get_ist_now()),
                 )
 
                 db.session.add(new_row)
+                history_events.append({
+                    "parent_id": product_id,
+                    "parent_sku": parent_product.sku,
+                    "component_id": component_product.id,
+                    "component_sku": component_product.sku,
+                    "component_name": component_product.name,
+                    "action": "CREATED",
+                    "action_source": "Product Master Edit",
+                    "performed_by": user_id,
+                    "new_data": {
+                        "qty_per_unit": quantity,
+                        "uom": new_uom_val,
+                        "level": final_level,
+                    },
+                    "remarks": "Added new component in Product Master Edit",
+                })
+
+        # =========================================
+        # BATCH AUDIT HISTORY
+        # =========================================
+        if history_events:
+            record_bom_events_bulk(history_events)
 
         # =========================================
         # UPDATE PRODUCT BOM FLAGS
@@ -781,6 +865,7 @@ def approve_bom(user_id, user_role, product_id):
                     400,
                 )
 
+            migrate_events = []
             for row in old_bom_rows:
 
                 component_product = Product.get_by_sku(row.sku)
@@ -799,6 +884,25 @@ def approve_bom(user_id, user_role, product_id):
                 )
 
                 db.session.add(new_bom)
+                migrate_events.append({
+                    "parent_id": product_id,
+                    "parent_sku": product.sku,
+                    "component_id": component_product.id,
+                    "component_sku": component_product.sku,
+                    "component_name": component_product.name,
+                    "action": "MIGRATED",
+                    "action_source": "BOM Approval Migration",
+                    "performed_by": user_id,
+                    "new_data": {
+                        "qty_per_unit": row.quantity,
+                        "uom": (component_product.unit_of_measure or row.unit_of_measure),
+                        "level": 1,
+                    },
+                    "remarks": "Migrated from legacy ProductBombing to BOMMaterial upon approval",
+                })
+
+            if migrate_events:
+                record_bom_events_bulk(migrate_events)
 
         # =====================================================
         # APPROVE BOM
@@ -847,11 +951,79 @@ def delete(user_id, user_role):
     try:
         if not record:
             return APIResponse.respond({"message": "Record does not exist"}, 404)
+
+        record_bom_event(
+            parent_id=record.product_id,
+            component_sku=record.sku,
+            action="DELETED",
+            action_source="Legacy Product Bombing Delete API",
+            performed_by=user_id,
+            old_data={
+                "quantity": record.quantity,
+                "unit_of_measure": record.unit_of_measure,
+            },
+            remarks=f"Deleted legacy ProductBombing record #{record.id}",
+        )
+
         db.session.delete(record)
         db.session.commit()
         return APIResponse.respond({"message": f"Record {record.id} is deleted"}, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_bombing_resource.route(
+    "/history/<int:product_id>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def get_bom_history(user_id, user_role, product_id):
+    """Get complete audit history of all BOM changes for a product."""
+    try:
+        from core.models.product.bom_history import BOMHistory
+        from core.models.user.user import User
+
+        history_rows = (
+            db.session.query(BOMHistory, User.name, User.email)
+            .outerjoin(User, BOMHistory.performed_by == User.id)
+            .filter(BOMHistory.parent_id == product_id)
+            .order_by(BOMHistory.performed_at.desc())
+            .all()
+        )
+
+        def format_performed_at(dt):
+            if not dt:
+                return None
+            import pytz
+            if dt.tzinfo is None:
+                dt = pytz.utc.localize(dt)
+            return dt.astimezone(pytz.timezone("Asia/Kolkata")).isoformat()
+
+        result = [
+            {
+                "id": h.id,
+                "parent_id": h.parent_id,
+                "parent_sku": h.parent_sku,
+                "component_id": h.component_id,
+                "component_sku": h.component_sku,
+                "component_name": h.component_name,
+                "action": h.action,
+                "action_source": h.action_source,
+                "context_id": h.context_id,
+                "performed_by_id": h.performed_by,
+                "performed_by_name": user_name or "System",
+                "performed_by_email": user_email or "",
+                "performed_at": format_performed_at(h.performed_at),
+                "old_data": h.old_data,
+                "new_data": h.new_data,
+                "remarks": h.remarks,
+            }
+            for h, user_name, user_email in history_rows
+        ]
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @product_bombing_resource.route("/skus", methods=["GET"], strict_slashes=False)

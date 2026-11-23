@@ -298,6 +298,7 @@ def create(user_id, user_role):
                         )
 
             seen_skus = set()
+            initial_bom_events = []
             for item in bombing_data:
                 comp_sku = item.get("sku")
                 if not comp_sku:
@@ -366,6 +367,27 @@ def create(user_id, user_role):
                     created_at=get_ist_now(),
                 )
                 db.session.add(bom_material)
+
+                initial_bom_events.append({
+                    "parent_id": product.id,
+                    "parent_sku": product.sku,
+                    "component_id": comp_product.id,
+                    "component_sku": comp_product.sku,
+                    "component_name": comp_product.name,
+                    "action": "CREATED",
+                    "action_source": "Product Master Create",
+                    "performed_by": user_id,
+                    "new_data": {
+                        "qty_per_unit": qty,
+                        "uom": uom,
+                        "level": level_val,
+                    },
+                    "remarks": "Initial BOM configured during Product Creation",
+                })
+
+            if initial_bom_events:
+                from core.libs.bom_history import record_bom_events_bulk
+                record_bom_events_bulk(initial_bom_events)
 
             product.is_bom_approved = True
             product.bom_approved_by = user_id
@@ -1053,6 +1075,24 @@ def delete(user_id, user_role):
     try:
         if not product:
             return APIResponse.respond({"message": "Product does not exist"}, 403)
+
+        # Audit if this product is used as a component in any parent BOMs
+        component_usages = BOMMaterial.query.filter_by(component_id=product.id).all()
+        if component_usages:
+            from core.libs.bom_history import record_bom_event
+            for bm in component_usages:
+                record_bom_event(
+                    parent_id=bm.parent_id,
+                    component_id=product.id,
+                    component_sku=product.sku,
+                    component_name=product.name,
+                    action="DELETED",
+                    action_source="Component Product Deleted from Product Master",
+                    performed_by=user_id,
+                    old_data={"qty_per_unit": bm.qty_per_unit, "uom": bm.uom, "level": bm.level},
+                    remarks=f"Component product '{product.sku}' was deleted from Product Master",
+                )
+
         db.session.delete(product)
         db.session.commit()
         cache.clear()
