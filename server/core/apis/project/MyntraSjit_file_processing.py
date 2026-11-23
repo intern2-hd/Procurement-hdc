@@ -538,6 +538,13 @@ def generate_myntra_sjit_excel(user_id, user_role, file_id):
             ship_city = "kolkata"
             ship_state = "West Bengal"
             ship_pincode = "712223"
+        elif "maharashtra" in state_name_lower or ticket.shipped_to_state_id == 14:
+            ship_to_name = "HAIRDRAMACO INDIA PVT.LTD."
+            ship_address_1 = "Ksquare Industrial Park, Warehouse 4, Before Padgha Toll naka, Nashik-Mumbai Highway,"
+            ship_address_2 = "Near Pushkar Mela Hotel Rahul Narkhede, Padgha-Bhiwandi"
+            ship_city = "Bhiwandi"
+            ship_state = "Maharashtra"
+            ship_pincode = ""
         else:
             # Fallback to ticket details
             ship_to_name = ticket.customer_name or "HAIRDRAMACO INDIA PVT.LTD."

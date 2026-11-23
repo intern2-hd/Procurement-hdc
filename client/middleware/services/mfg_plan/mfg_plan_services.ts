@@ -149,12 +149,14 @@ export class ManufacturingPlanService {
 
     /**
      * Adjust Available Stock for a Product / SKU.
-     * Restricted to Role 7 (Dev) or User IDs 11 & 466.
+     * Restricted to Role 7 (Dev) or User IDs 11, 16 & 466.
      */
     public static adjustStock(data: {
         sku_id: number;
         new_stock: number;
         remarks?: string;
+        plan_id?: number;
+        action_source?: string;
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: "POST",
@@ -162,10 +164,43 @@ export class ManufacturingPlanService {
             body: data,
             errors: {
                 400: "Bad Request - Invalid Stock",
-                403: "Unauthorized - Role 7 or User 11/466 required",
+                403: "Unauthorized - Role 7 or User 11/16/466 required",
                 404: "Product Not Found",
                 500: "Internal Server Error",
             },
+        });
+    }
+
+    /**
+     * Get paginated Stock Adjustment History audit log.
+     */
+    public static getStockAdjustmentHistory(params?: {
+        sku_id?: number;
+        sku?: string;
+        plan_id?: number;
+        updated_by?: number;
+        search?: string;
+        page?: number;
+        limit?: number;
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/stock-adjustment-history",
+            query: params,
+        });
+    }
+
+    /**
+     * Get aggregated Stock Adjustment stats per SKU for dashboard.
+     */
+    public static getStockAdjustmentSummary(params?: {
+        search?: string;
+        limit?: number;
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/stock-adjustment-summary",
+            query: params,
         });
     }
 

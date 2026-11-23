@@ -117,4 +117,15 @@ export class ProductBomingService {
       },
     });
   }
+
+  public static getBomHistory(productId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/product/bombing/history/${productId}`,
+      errors: {
+        403: `No bombing history found for this product.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 }

@@ -109,6 +109,8 @@ from core.models.planner.beauty_planner import (
 
 # Product & BOM Models
 from core.models.product.BOMMaterial import BOMMaterial
+from core.models.product.bom_history import BOMHistory
+from core.models.product.stock_adjustment_history import StockAdjustmentHistory
 
 
 # new production Qc part added/
