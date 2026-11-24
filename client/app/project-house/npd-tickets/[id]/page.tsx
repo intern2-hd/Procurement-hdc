@@ -49,12 +49,13 @@ import {
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
-import { UsersService } from "@/middleware";
+import { UsersService, ProductsService } from "@/middleware";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Combobox } from "@/components/ui/combobox";
 import NpdCostingTab from "@/components/project/NpdCostingTab";
 import NpdMarginCalculatorTab from "@/components/project/NpdMarginCalculatorTab";
+import NpdSkuSupplyChainTracker from "@/components/project/NpdSkuSupplyChainTracker";
 
 const STANDARD_TASK_PRESETS = [
   { title: "Fabric & Trim Sourcing", type: "Procurement" },
@@ -252,6 +253,82 @@ export default function NpdTicketDetailPage() {
     queryFn: () => NpdTicketServices.getTicketProducts(ticketId),
     enabled: !!ticketId,
   });
+
+  // Link Existing SKU Modal State
+  const [isLinkSkuModalOpen, setIsLinkSkuModalOpen] = useState(false);
+  const [selectedLinkProductId, setSelectedLinkProductId] = useState("");
+  const [linkBomChecked, setLinkBomChecked] = useState(true);
+  const [isSubmittingLinkSku, setIsSubmittingLinkSku] = useState(false);
+
+  // Products list for linking
+  const { data: allProductsForLink = [] } = useQuery({
+    queryKey: ["all-products-for-ticket-link"],
+    queryFn: async () => {
+      try {
+        const res = await ProductsService.getAllProducts();
+        return Array.isArray(res) ? res : [];
+      } catch (err) {
+        console.error("Failed to load products for link:", err);
+        return [];
+      }
+    },
+    enabled: isLinkSkuModalOpen,
+  });
+
+  const productLinkOptions = useMemo(() => {
+    return allProductsForLink.map((p: any) => {
+      const isLinkedToThis = p.npd_ticket_id === Number(ticketId);
+      const tag = isLinkedToThis ? `(Already Linked #${ticketId}) ` : "";
+      return {
+        value: String(p.id),
+        label: `${tag}${p.sku || ""} | ${p.name || ""} [${p.type || "FG"}]`.trim(),
+      };
+    });
+  }, [allProductsForLink, ticketId]);
+
+  const selectedLinkProductObj = useMemo(() => {
+    if (!selectedLinkProductId) return null;
+    return allProductsForLink.find((p: any) => String(p.id) === String(selectedLinkProductId)) || null;
+  }, [allProductsForLink, selectedLinkProductId]);
+
+  const handleLinkProductToTicket = async () => {
+    if (!selectedLinkProductId) {
+      toast.error("Please select a product SKU to link");
+      return;
+    }
+    setIsSubmittingLinkSku(true);
+    try {
+      const res = await NpdTicketServices.linkSkuToTicket(Number(ticketId), {
+        product_id: Number(selectedLinkProductId),
+        link_bom_components: linkBomChecked,
+      });
+      toast.success(res?.message || "SKU successfully linked to NPD Ticket!");
+      setIsLinkSkuModalOpen(false);
+      setSelectedLinkProductId("");
+      refetchProducts();
+      queryClient.invalidateQueries({ queryKey: ["npd-skus-supply-chain-status", ticketId] });
+      queryClient.invalidateQueries({ queryKey: ["npd-tasks", ticketId] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to link SKU to NPD Ticket");
+    } finally {
+      setIsSubmittingLinkSku(false);
+    }
+  };
+
+  const handleUnlinkProductFromTicket = async (prodId: number, skuCode: string) => {
+    if (!confirm(`Are you sure you want to unlink ${skuCode} from NPD Ticket #${ticketId}?`)) return;
+    try {
+      const res = await NpdTicketServices.unlinkSkuFromTicket(Number(ticketId), {
+        product_id: prodId,
+        unlink_bom_components: false,
+      });
+      toast.success(res?.message || "SKU unlinked successfully");
+      refetchProducts();
+      queryClient.invalidateQueries({ queryKey: ["npd-skus-supply-chain-status", ticketId] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to unlink SKU");
+    }
+  };
 
   // Query: Creative Brief
   const { data: briefRes } = useQuery({
@@ -2141,6 +2218,12 @@ export default function NpdTicketDetailPage() {
                   </table>
                 </div>
               </div>
+
+              {/* ── LINKED SKUS & SUPPLY CHAIN READINESS TRACKER (PR, PO, DELIVERY TIMELINE, LIVE STOCK, PRODUCTION) ── */}
+              <NpdSkuSupplyChainTracker
+                ticketId={ticket.id}
+                ticketName={ticket.project_name}
+              />
             </div>
           )}
 
@@ -2180,8 +2263,15 @@ export default function NpdTicketDetailPage() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setIsLinkSkuModalOpen(true)}
+                      className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <Plus size={14} /> + Link Existing SKU
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => router.push(`/product-master/product-type?npd_ticket_id=${ticket.id}`)}
-                      className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
+                      className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
                     >
                       <Plus size={14} /> + Create New SKU
                     </button>
@@ -2197,6 +2287,7 @@ export default function NpdTicketDetailPage() {
                         <th className="px-5 py-3.5 font-bold">Type</th>
                         <th className="px-5 py-3.5 font-bold">COP / Price</th>
                         <th className="px-5 py-3.5 font-bold">Status</th>
+                        <th className="px-5 py-3.5 font-bold text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-xs">
@@ -2214,22 +2305,137 @@ export default function NpdTicketDetailPage() {
                                 Active
                               </span>
                             </td>
+                            <td className="px-5 py-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleUnlinkProductFromTicket(p.id, p.sku)}
+                                className="text-xs text-rose-500 hover:text-rose-700 font-bold hover:underline cursor-pointer"
+                                title="Unlink SKU from this ticket"
+                              >
+                                Unlink
+                              </button>
+                            </td>
                           </tr>
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={5} className="px-6 py-10 text-center text-gray-400">
+                          <td colSpan={6} className="px-6 py-10 text-center text-gray-400">
                             <Layers size={32} className="mx-auto mb-2 opacity-40" />
                             <p className="font-bold text-sm uppercase">No SKUs linked to this NPD ticket yet</p>
                             <p className="text-xs mt-1">
-                              When creating SKUs in Product Master, tag this ticket (NPD Ticket #{ticket.id}).
+                              Link an existing master SKU (e.g. SET-0399) or create a new SKU in Product Master.
                             </p>
+                            <div className="mt-4 flex items-center justify-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setIsLinkSkuModalOpen(true)}
+                                className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 active:scale-95 transition-all cursor-pointer"
+                              >
+                                <Plus size={14} /> + Link Existing SKU
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => router.push(`/product-master/product-type?npd_ticket_id=${ticket.id}`)}
+                                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
+                              >
+                                <Plus size={14} /> + Create New SKU
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       )}
                     </tbody>
                   </table>
                 </div>
+
+                {/* DIALOG: LINK EXISTING SKU TO TICKET */}
+                <Dialog open={isLinkSkuModalOpen} onOpenChange={setIsLinkSkuModalOpen}>
+                  <DialogContent className="sm:max-w-[560px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl p-6 rounded-2xl">
+                    <DialogHeader>
+                      <DialogTitle className="text-lg font-black text-gray-900 dark:text-white flex items-center gap-2">
+                        <Layers className="text-indigo-600" size={20} />
+                        Link Existing SKU to NPD Ticket #{ticket.id}
+                      </DialogTitle>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Search and connect a master SKU (e.g. <span className="font-mono font-bold text-indigo-600">SET-0399</span>) from Product Master to this ticket.
+                      </p>
+                    </DialogHeader>
+
+                    <div className="space-y-4 py-2">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
+                          Select Product Master SKU <span className="text-rose-500">*</span>
+                        </label>
+                        <Combobox
+                          options={productLinkOptions}
+                          value={selectedLinkProductId}
+                          onChange={(val) => setSelectedLinkProductId(val)}
+                          placeholder="Search SKU code or Product Name..."
+                        />
+                      </div>
+
+                      {selectedLinkProductObj && (
+                        <div className="bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/60 p-3 rounded-xl space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                              {selectedLinkProductObj.sku}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
+                              {selectedLinkProductObj.type || "Finished Goods"}
+                            </span>
+                          </div>
+                          <p className="font-semibold text-gray-800 dark:text-gray-200">
+                            {selectedLinkProductObj.name || "-"}
+                          </p>
+                          <div className="flex items-center gap-3 text-[11px] text-gray-500 dark:text-gray-400 pt-1 border-t border-indigo-200/50">
+                            <span>Stock: <b>{selectedLinkProductObj.available_stock ?? 0}</b></span>
+                            <span>UOM: <b>{selectedLinkProductObj.unit_of_measure || "PCS"}</b></span>
+                            {selectedLinkProductObj.npd_ticket_id && (
+                              <span className="text-amber-600 font-bold">
+                                Currently linked to NPD #{selectedLinkProductObj.npd_ticket_id}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-start gap-2.5 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                        <input
+                          type="checkbox"
+                          id="linkBomCheckboxTab"
+                          checked={linkBomChecked}
+                          onChange={(e) => setLinkBomChecked(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                        <label htmlFor="linkBomCheckboxTab" className="text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                          <span className="font-bold">Auto-link all formulated BOM subcomponents</span>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                            Recursively tags all Raw Materials, Semi-finished goods, and Packaging components formulated in this SKU's BOM to this NPD ticket.
+                          </p>
+                        </label>
+                      </div>
+                    </div>
+
+                    <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsLinkSkuModalOpen(false)}
+                        disabled={isSubmittingLinkSku}
+                        className="px-4 py-2 border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-xl hover:bg-gray-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLinkProductToTicket}
+                        disabled={!selectedLinkProductId || isSubmittingLinkSku}
+                        className="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md shadow-indigo-600/30 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSubmittingLinkSku ? "Linking..." : "Link SKU to Ticket"}
+                      </button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
               </div>
             </div>
           )}

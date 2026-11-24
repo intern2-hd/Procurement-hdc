@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProductsService } from "@/middleware";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Plus, Loader2, ClipboardList, Archive, CheckCircle2, Badge } from "lucide-react";
+import { Plus, Loader2, ClipboardList, Archive, CheckCircle2, Badge, History } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +23,15 @@ import CreateMfgPlanForm from "@/components/Production/MFG_components/CreateMfgP
 import useStore from "@/stores/authStore";
 
 export default function ManufacturingPlanPage() {
+  const router = useRouter();
+  const user = useStore((state) => state.user);
+  const canViewAdjustmentDashboard =
+    user?.role === 7 ||
+    user?.role === 1 ||
+    user?.id === 11 ||
+    user?.id === 16 ||
+    user?.id === 466;
+
   const [activeTab, setActiveTab] = useState("active");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -101,45 +111,57 @@ export default function ManufacturingPlanPage() {
           </p>
         </div>
 
-        <Dialog
-          open={isCreateOpen}
-          onOpenChange={(val) => {
-            if (!isSubmitting) setIsCreateOpen(val);
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button 
-                disabled={isSubmitting}
-                className="bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[11px] tracking-[0.2em] px-10 h-14 rounded-2xl shadow-xl transition-all active:scale-95"
+        <div className="flex items-center gap-3">
+          {canViewAdjustmentDashboard && (
+            <Button
+              onClick={() => router.push("/worker-task-master/stock-adjustment-dashboard")}
+              className="bg-slate-800 hover:bg-slate-700 text-indigo-300 hover:text-white border border-indigo-500/30 font-black uppercase text-[11px] tracking-[0.15em] px-6 h-14 rounded-2xl shadow-xl transition-all active:scale-95 flex items-center gap-2"
             >
-              {isSubmitting ? (
-                <Loader2 className="w-4 h-4 animate-spin mr-2" />
-              ) : (
-                <Plus className="w-4 h-4 mr-2" />
-              )}
-              Create New Plan
+              <History className="w-4 h-4 text-indigo-400" />
+              Stock Adjustment Log
             </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto rounded-[3rem] border-none shadow-[0_0_100px_rgba(0,0,0,0.4)]">
-            <DialogHeader className="pb-6 border-b border-slate-100">
-              <DialogTitle className="text-2xl font-black uppercase italic tracking-tight text-slate-800">
-                New Manufacturing Master Plan
-              </DialogTitle>
-            </DialogHeader>
-            <div className="py-6">
-              <CreateMfgPlanForm
-                products={products}
-                isLoadingProducts={isLoadingProducts || isFetchingProducts}
-                onLoading={setIsSubmitting}
-                onSuccess={() => {
-                  setIsCreateOpen(false);
-                  setIsSubmitting(false);
-                  refetchPlans();
-                }}
-              />
-            </div>
-          </DialogContent>
-        </Dialog>
+          )}
+
+          <Dialog
+            open={isCreateOpen}
+            onOpenChange={(val) => {
+              if (!isSubmitting) setIsCreateOpen(val);
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button 
+                  disabled={isSubmitting}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[11px] tracking-[0.2em] px-10 h-14 rounded-2xl shadow-xl transition-all active:scale-95"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                ) : (
+                  <Plus className="w-4 h-4 mr-2" />
+                )}
+                Create New Plan
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto rounded-[3rem] border-none shadow-[0_0_100px_rgba(0,0,0,0.4)]">
+              <DialogHeader className="pb-6 border-b border-slate-100">
+                <DialogTitle className="text-2xl font-black uppercase italic tracking-tight text-slate-800">
+                  New Manufacturing Master Plan
+                </DialogTitle>
+              </DialogHeader>
+              <div className="py-6">
+                <CreateMfgPlanForm
+                  products={products}
+                  isLoadingProducts={isLoadingProducts || isFetchingProducts}
+                  onLoading={setIsSubmitting}
+                  onSuccess={() => {
+                    setIsCreateOpen(false);
+                    setIsSubmitting(false);
+                    refetchPlans();
+                  }}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
 
       {/* --- TABS SECTION --- */}
