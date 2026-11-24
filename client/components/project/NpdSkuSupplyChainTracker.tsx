@@ -138,6 +138,7 @@ export default function NpdSkuSupplyChainTracker({
   const [searchQuery, setSearchQuery] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "in_stock" | "pr_raised" | "po_active" | "delayed">("all");
   const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+  const [expandedComponents, setExpandedComponents] = useState<Record<string, boolean>>({});
   const [selectedDetailItem, setSelectedDetailItem] = useState<SkuSupplyChainItem | null>(null);
   const [activeDetailTab, setActiveDetailTab] = useState<"procurement" | "production" | "inventory">("procurement");
 
@@ -252,7 +253,7 @@ export default function NpdSkuSupplyChainTracker({
 
   const rawItems: SkuSupplyChainItem[] = supplyChainRes?.items ?? [];
 
-  // Initialize all parents as expanded by default on first load
+  // Initialize all parents and sub-components as expanded by default on first load
   React.useEffect(() => {
     if (rawItems.length > 0) {
       setExpandedParents((prev) => {
@@ -262,6 +263,19 @@ export default function NpdSkuSupplyChainTracker({
           if (next[key] === undefined) {
             next[key] = true; // default expanded
           }
+        });
+        return next;
+      });
+
+      setExpandedComponents((prev) => {
+        const next = { ...prev };
+        rawItems.forEach((parent) => {
+          (parent.bom_components || []).forEach((comp) => {
+            const cKey = String(comp.product_id || comp.sku);
+            if (next[cKey] === undefined) {
+              next[cKey] = true; // default expanded
+            }
+          });
         });
         return next;
       });
@@ -275,15 +289,27 @@ export default function NpdSkuSupplyChainTracker({
     }));
   };
 
+  const toggleComponentExpand = (key: string) => {
+    setExpandedComponents((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
   const toggleAllExpand = () => {
     const allExpanded = rawItems.every(
       (item) => expandedParents[String(item.product_id || item.sku)]
     );
-    const next: Record<string, boolean> = {};
+    const nextParents: Record<string, boolean> = {};
+    const nextComps: Record<string, boolean> = {};
     rawItems.forEach((item) => {
-      next[String(item.product_id || item.sku)] = !allExpanded;
+      nextParents[String(item.product_id || item.sku)] = !allExpanded;
+      (item.bom_components || []).forEach((c) => {
+        nextComps[String(c.product_id || c.sku)] = !allExpanded;
+      });
     });
-    setExpandedParents(next);
+    setExpandedParents(nextParents);
+    setExpandedComponents(nextComps);
   };
 
   // Filter items based on search and selected filter mode
@@ -324,9 +350,29 @@ export default function NpdSkuSupplyChainTracker({
         const parentMatchesSearch = matchesSearch(parent);
         const parentMatchesFilter = matchesFilter(parent);
 
-        const filteredChildren = (parent.bom_components || []).filter(
-          (child) => matchesSearch(child) && matchesFilter(child)
-        );
+        const filteredChildren = (parent.bom_components || [])
+          .map((child) => {
+            const childMatchesSearch = matchesSearch(child);
+            const childMatchesFilter = matchesFilter(child);
+
+            const filteredSubChildren = (child.bom_components || []).filter(
+              (sub) => matchesSearch(sub) && matchesFilter(sub)
+            );
+
+            if (childMatchesSearch && childMatchesFilter) {
+              return {
+                ...child,
+                bom_components: filteredSubChildren.length > 0 ? filteredSubChildren : child.bom_components,
+              };
+            }
+
+            if (filteredSubChildren.length > 0) {
+              return { ...child, bom_components: filteredSubChildren };
+            }
+
+            return null;
+          })
+          .filter(Boolean) as SkuSupplyChainItem[];
 
         if (
           parentMatchesSearch &&
@@ -882,152 +928,300 @@ export default function NpdSkuSupplyChainTracker({
 
                       {/* ── BOM SUBCOMPONENTS ROWS (COLLAPSIBLE) ── */}
                       {isExpanded &&
-                        parent.bom_components?.map((comp, cIdx) => (
-                          <tr
-                            key={`comp-${comp.product_id}-${cIdx}`}
-                            className="bg-gray-50/40 dark:bg-gray-950/20 hover:bg-gray-100/50 dark:hover:bg-gray-800/30 transition-colors"
-                          >
-                            {/* Branch connector icon */}
-                            <td className="px-4 py-3.5 text-center text-gray-300 dark:text-gray-700">
-                              <div className="flex items-center justify-center">
-                                <span className="w-4 h-0.5 bg-gray-300 dark:bg-gray-700" />
-                              </div>
-                            </td>
+                        parent.bom_components?.map((comp, cIdx) => {
+                          const cKey = String(comp.product_id || comp.sku);
+                          const hasSubComponents = (comp.bom_components || []).length > 0;
+                          const isCompExpanded = !!expandedComponents[cKey];
 
-                            {/* Component SKU & Type */}
-                            <td className="px-4 py-3.5 pl-6">
-                              <div className="flex items-center gap-2">
-                                <div>
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="font-bold text-xs text-gray-900 dark:text-white">
-                                      {comp.sku}
-                                    </span>
-                                    <span className="text-[9px] font-bold px-1.5 py-0.2 rounded uppercase bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
-                                      {comp.type === "raw_material" ? "RM" : comp.type || "Component"}
-                                    </span>
+                          return (
+                            <React.Fragment key={`comp-${comp.product_id}-${cIdx}`}>
+                              <tr className="bg-gray-50/40 dark:bg-gray-950/20 hover:bg-gray-100/50 dark:hover:bg-gray-800/30 transition-colors">
+                                {/* Branch connector or sub-expand icon */}
+                                <td className="px-4 py-3.5 text-center">
+                                  {hasSubComponents ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleComponentExpand(cKey)}
+                                      className="p-1 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-400 transition-transform cursor-pointer"
+                                      title={isCompExpanded ? "Collapse raw materials" : "Expand raw materials"}
+                                    >
+                                      {isCompExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                    </button>
+                                  ) : (
+                                    <div className="flex items-center justify-center">
+                                      <span className="w-4 h-0.5 bg-gray-300 dark:bg-gray-700" />
+                                    </div>
+                                  )}
+                                </td>
+
+                                {/* Component SKU & Type */}
+                                <td className="px-4 py-3.5 pl-6">
+                                  <div className="flex items-center gap-2">
+                                    <div>
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-bold text-xs text-gray-900 dark:text-white">
+                                          {comp.sku}
+                                        </span>
+                                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded uppercase bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400 border border-gray-200 dark:border-gray-700">
+                                          {comp.type === "raw_material" ? "RM" : comp.type || "Component"}
+                                        </span>
+                                        {hasSubComponents && (
+                                          <span className="text-[9px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-1.5 py-0.5 rounded border border-indigo-200 dark:border-indigo-800">
+                                            {comp.bom_components?.length} Raw Materials
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                                        {comp.name}
+                                      </p>
+                                    </div>
                                   </div>
-                                  <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                                    {comp.name}
-                                  </p>
-                                </div>
-                              </div>
-                            </td>
+                                </td>
 
-                            {/* BOM Ratio */}
-                            <td className="px-4 py-3.5 text-center font-bold text-xs text-gray-700 dark:text-gray-300">
-                              {comp.bom_qty} {comp.uom}
-                            </td>
+                                {/* BOM Ratio */}
+                                <td className="px-4 py-3.5 text-center font-bold text-xs text-gray-700 dark:text-gray-300">
+                                  {comp.bom_qty} {comp.uom}
+                                </td>
 
-                            {/* Live Stock */}
-                            <td className="px-4 py-3.5">
-                              <div className="space-y-0.5">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className={`w-2 h-2 rounded-full ${
-                                      comp.available_stock > (comp.min_stock || 0)
-                                        ? "bg-emerald-500"
-                                        : comp.available_stock > 0
-                                        ? "bg-amber-500"
-                                        : "bg-rose-500"
-                                    }`}
-                                  />
-                                  <span className="font-bold text-xs text-gray-800 dark:text-gray-200">
-                                    {comp.available_stock.toLocaleString()} {comp.uom}
-                                  </span>
-                                </div>
-                                <span
-                                  className={`inline-block text-[9px] font-bold px-1.5 py-0.5 rounded ${
-                                    comp.stock_status === "In Stock"
-                                      ? "text-emerald-700 dark:text-emerald-400"
-                                      : comp.stock_status === "Low Stock"
-                                      ? "text-amber-700 dark:text-amber-400"
-                                      : "text-rose-700 dark:text-rose-400"
-                                  }`}
-                                >
-                                  {comp.stock_status}
-                                </span>
-                              </div>
-                            </td>
-
-                            {/* PR Status */}
-                            <td className="px-4 py-3.5">
-                              {comp.has_pr && comp.prs.length > 0 ? (
-                                <div className="space-y-0.5">
-                                  <span className="font-bold text-xs text-blue-600 dark:text-blue-400 block">
-                                    PR #{comp.latest_pr_id}
-                                  </span>
-                                  <span className="text-[10px] text-gray-500">
-                                    {comp.latest_pr_status} &bull; {comp.total_pr_qty} {comp.uom}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-[10px] text-gray-400">No PR</span>
-                              )}
-                            </td>
-
-                            {/* PO Status & Delivery Timeline */}
-                            <td className="px-4 py-3.5">
-                              {comp.has_po && comp.pos.length > 0 ? (
-                                <div className="space-y-0.5">
-                                  <span className="font-bold text-xs text-gray-800 dark:text-gray-200 block">
-                                    {comp.latest_po_number}
-                                  </span>
-                                  <div className="flex items-center gap-1 text-[10px]">
+                                {/* Live Stock */}
+                                <td className="px-4 py-3.5">
+                                  <div className="space-y-0.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <span
+                                        className={`w-2 h-2 rounded-full ${
+                                          comp.available_stock > (comp.min_stock || 0)
+                                            ? "bg-emerald-500"
+                                            : comp.available_stock > 0
+                                            ? "bg-amber-500"
+                                            : "bg-rose-500"
+                                        }`}
+                                      />
+                                      <span className="font-bold text-xs text-gray-800 dark:text-gray-200">
+                                        {comp.available_stock.toLocaleString()} {comp.uom}
+                                      </span>
+                                    </div>
                                     <span
-                                      className={`font-bold ${
-                                        comp.latest_po_status === "Completed"
-                                          ? "text-emerald-600"
-                                          : comp.latest_po_status === "In-Transit"
-                                          ? "text-blue-600"
-                                          : comp.latest_po_status === "Delayed"
-                                          ? "text-rose-600"
-                                          : "text-amber-600"
+                                      className={`inline-block text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                                        comp.stock_status === "In Stock"
+                                          ? "text-emerald-700 dark:text-emerald-400"
+                                          : comp.stock_status === "Low Stock"
+                                          ? "text-amber-700 dark:text-amber-400"
+                                          : "text-rose-700 dark:text-rose-400"
                                       }`}
                                     >
-                                      {comp.latest_po_status}
+                                      {comp.stock_status}
                                     </span>
-                                    {comp.latest_delivery_date && (
-                                      <span className="text-gray-400">&bull; {comp.latest_delivery_date}</span>
-                                    )}
                                   </div>
-                                </div>
-                              ) : (
-                                <span className="text-[10px] text-gray-400">No PO</span>
-                              )}
-                            </td>
+                                </td>
 
-                            {/* Production / Inv Tickets */}
-                            <td className="px-4 py-3.5">
-                              {comp.has_production_ticket && comp.production_tickets.length > 0 ? (
-                                <div className="space-y-0.5">
-                                  <span className="font-bold text-xs text-amber-700 dark:text-amber-300 block">
-                                    #{comp.latest_production_ticket_id} ({comp.latest_production_type})
-                                  </span>
-                                  <span className="text-[10px] text-gray-500">
-                                    {comp.latest_production_status}
-                                  </span>
-                                </div>
-                              ) : (
-                                <span className="text-[10px] text-gray-400">No Ticket</span>
-                              )}
-                            </td>
+                                {/* PR Status */}
+                                <td className="px-4 py-3.5">
+                                  {comp.has_pr && comp.prs.length > 0 ? (
+                                    <div className="space-y-0.5">
+                                      <span className="font-bold text-xs text-blue-600 dark:text-blue-400 block">
+                                        PR #{comp.latest_pr_id}
+                                      </span>
+                                      <span className="text-[10px] text-gray-500">
+                                        {comp.latest_pr_status} &bull; {comp.total_pr_qty} {comp.uom}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[10px] text-gray-400">No PR</span>
+                                  )}
+                                </td>
 
-                            {/* Details Button */}
-                            <td className="px-4 py-3.5 text-right pr-5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedDetailItem(comp);
-                                  setActiveDetailTab("procurement");
-                                }}
-                                className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-gray-200/60 dark:hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
-                                title="View Component Breakdown"
-                              >
-                                <Eye size={13} />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                                {/* PO Status & Delivery Timeline */}
+                                <td className="px-4 py-3.5">
+                                  {comp.has_po && comp.pos.length > 0 ? (
+                                    <div className="space-y-0.5">
+                                      <span className="font-bold text-xs text-gray-800 dark:text-gray-200 block">
+                                        {comp.latest_po_number}
+                                      </span>
+                                      <div className="flex items-center gap-1 text-[10px]">
+                                        <span
+                                          className={`font-bold ${
+                                            comp.latest_po_status === "Completed"
+                                              ? "text-emerald-600"
+                                              : comp.latest_po_status === "In-Transit"
+                                              ? "text-blue-600"
+                                              : comp.latest_po_status === "Delayed"
+                                              ? "text-rose-600"
+                                              : "text-amber-600"
+                                          }`}
+                                        >
+                                          {comp.latest_po_status}
+                                        </span>
+                                        {comp.latest_delivery_date && (
+                                          <span className="text-gray-400">&bull; {comp.latest_delivery_date}</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[10px] text-gray-400">No PO</span>
+                                  )}
+                                </td>
+
+                                {/* Production / Inv Tickets */}
+                                <td className="px-4 py-3.5">
+                                  {comp.has_production_ticket && comp.production_tickets.length > 0 ? (
+                                    <div className="space-y-0.5">
+                                      <span className="font-bold text-xs text-amber-700 dark:text-amber-300 block">
+                                        #{comp.latest_production_ticket_id} ({comp.latest_production_type})
+                                      </span>
+                                      <span className="text-[10px] text-gray-500">
+                                        {comp.latest_production_status}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[10px] text-gray-400">No Ticket</span>
+                                  )}
+                                </td>
+
+                                {/* Details Button */}
+                                <td className="px-4 py-3.5 text-right pr-5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedDetailItem(comp);
+                                      setActiveDetailTab("procurement");
+                                    }}
+                                    className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-gray-200/60 dark:hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
+                                    title="View Component Breakdown"
+                                  >
+                                    <Eye size={13} />
+                                  </button>
+                                </td>
+                              </tr>
+
+                              {/* ── LEVEL 2: RAW MATERIALS / SUB-COMPONENTS ── */}
+                              {isCompExpanded &&
+                                comp.bom_components?.map((sub, sIdx) => (
+                                  <tr
+                                    key={`sub-${sub.product_id || sub.sku}-${sIdx}`}
+                                    className="bg-indigo-50/25 dark:bg-indigo-950/15 hover:bg-indigo-50/45 dark:hover:bg-indigo-950/30 transition-colors text-xs border-l-4 border-indigo-400 dark:border-indigo-600"
+                                  >
+                                    {/* Branch connector */}
+                                    <td className="px-4 py-3 text-center text-gray-400 dark:text-gray-600">
+                                      <div className="flex items-center justify-center">
+                                        <span className="text-[11px] font-mono font-bold text-indigo-400 dark:text-indigo-400">
+                                          └──
+                                        </span>
+                                      </div>
+                                    </td>
+
+                                    {/* Raw Material SKU & Name */}
+                                    <td className="px-4 py-3 pl-10">
+                                      <div className="space-y-0.5">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span className="font-extrabold text-xs text-indigo-950 dark:text-indigo-200">
+                                            {sub.sku}
+                                          </span>
+                                          <span className="text-[8px] font-black px-1.5 py-0.2 rounded uppercase bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                            RAW MATERIAL
+                                          </span>
+                                        </div>
+                                        <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate max-w-sm">
+                                          {sub.name}
+                                        </p>
+                                      </div>
+                                    </td>
+
+                                    {/* BOM Ratio */}
+                                    <td className="px-4 py-3 text-center font-bold text-xs text-gray-700 dark:text-gray-300">
+                                      {sub.bom_qty} {sub.uom}
+                                    </td>
+
+                                    {/* Live Warehouse Stock */}
+                                    <td className="px-4 py-3">
+                                      <div className="space-y-0.5">
+                                        <div className="flex items-center gap-1.5">
+                                          <span
+                                            className={`w-2 h-2 rounded-full ${
+                                              sub.available_stock > (sub.min_stock || 0)
+                                                ? "bg-emerald-500"
+                                                : sub.available_stock > 0
+                                                ? "bg-amber-500"
+                                                : "bg-rose-500"
+                                            }`}
+                                          />
+                                          <span className="font-bold text-xs text-gray-800 dark:text-gray-200">
+                                            {sub.available_stock.toLocaleString()} {sub.uom}
+                                          </span>
+                                        </div>
+                                        <span
+                                          className={`inline-block text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                                            sub.stock_status === "In Stock"
+                                              ? "text-emerald-700 dark:text-emerald-400"
+                                              : sub.stock_status === "Low Stock"
+                                              ? "text-amber-700 dark:text-amber-400"
+                                              : "text-rose-700 dark:text-rose-400"
+                                          }`}
+                                        >
+                                          {sub.stock_status}
+                                        </span>
+                                      </div>
+                                    </td>
+
+                                    {/* PR Status */}
+                                    <td className="px-4 py-3">
+                                      {sub.has_pr && sub.prs.length > 0 ? (
+                                        <div className="space-y-0.5">
+                                          <span className="font-bold text-xs text-blue-600 dark:text-blue-400 block">
+                                            PR #{sub.latest_pr_id}
+                                          </span>
+                                          <span className="text-[10px] text-gray-500">
+                                            {sub.latest_pr_status} &bull; {sub.total_pr_qty} {sub.uom}
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        <span className="text-[10px] text-gray-400">No PR</span>
+                                      )}
+                                    </td>
+
+                                    {/* PO Status */}
+                                    <td className="px-4 py-3">
+                                      {sub.has_po && sub.pos.length > 0 ? (
+                                        <div className="space-y-0.5">
+                                          <span className="font-bold text-xs text-gray-800 dark:text-gray-200 block">
+                                            {sub.latest_po_number}
+                                          </span>
+                                          <span className="text-[10px] text-gray-400">{sub.latest_po_status}</span>
+                                        </div>
+                                      ) : (
+                                        <span className="text-[10px] text-gray-400">No PO</span>
+                                      )}
+                                    </td>
+
+                                    {/* Production Tickets */}
+                                    <td className="px-4 py-3">
+                                      {sub.has_production_ticket && sub.production_tickets.length > 0 ? (
+                                        <span className="text-xs font-bold text-amber-600">
+                                          #{sub.latest_production_ticket_id}
+                                        </span>
+                                      ) : (
+                                        <span className="text-[10px] text-gray-400">No Ticket</span>
+                                      )}
+                                    </td>
+
+                                    {/* Details Button */}
+                                    <td className="px-4 py-3 text-right pr-5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedDetailItem(sub);
+                                          setActiveDetailTab("procurement");
+                                        }}
+                                        className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-white dark:hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
+                                        title="View Raw Material Breakdown"
+                                      >
+                                        <Eye size={13} />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                            </React.Fragment>
+                          );
+                        })}
                     </React.Fragment>
                   );
                 })}
@@ -1228,6 +1422,19 @@ export default function NpdSkuSupplyChainTracker({
                 >
                   <Factory size={14} /> Production &amp; Inventory Tickets ({selectedDetailItem.production_tickets.length})
                 </button>
+                {selectedDetailItem.bom_components && selectedDetailItem.bom_components.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveDetailTab("inventory" as any)}
+                    className={`px-4 py-2.5 text-xs font-bold border-b-2 transition-all flex items-center gap-1.5 cursor-pointer ${
+                      activeDetailTab === ("inventory" as any)
+                        ? "border-indigo-600 text-indigo-600 dark:text-indigo-400"
+                        : "border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white"
+                    }`}
+                  >
+                    <Boxes size={14} /> Sub-BOM Raw Materials ({selectedDetailItem.bom_components.length})
+                  </button>
+                )}
               </div>
 
               {/* Modal Body */}
@@ -1389,6 +1596,40 @@ export default function NpdSkuSupplyChainTracker({
                     ) : (
                       <p className="text-xs text-gray-400 italic">No Production or Inventory tickets logged for this SKU yet.</p>
                     )}
+                  </div>
+                )}
+
+                {activeDetailTab === ("inventory" as any) && (
+                  <div className="space-y-3">
+                    <h4 className="text-xs font-black uppercase text-gray-500 tracking-wider mb-2 flex items-center gap-1.5">
+                      <Boxes size={13} className="text-purple-600" /> Formulated BOM Raw Materials
+                    </h4>
+                    <div className="space-y-2">
+                      {selectedDetailItem.bom_components?.map((sub, sIdx) => (
+                        <div
+                          key={sIdx}
+                          className="p-3.5 bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700/60 rounded-xl flex items-center justify-between gap-3 text-xs"
+                        >
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-gray-900 dark:text-white">{sub.sku}</span>
+                              <span className="text-[8px] font-black uppercase px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                {sub.type === "raw_material" ? "RM" : sub.type}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-gray-500 dark:text-gray-400">{sub.name}</p>
+                          </div>
+                          <div className="flex items-center gap-4 shrink-0">
+                            <span className="text-[11px] font-bold text-gray-600 dark:text-gray-300">
+                              Ratio: <strong>{sub.bom_qty} {sub.uom}</strong>
+                            </span>
+                            <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                              Stock: <strong>{sub.available_stock} {sub.uom}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

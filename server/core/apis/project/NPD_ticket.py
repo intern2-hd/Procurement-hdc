@@ -98,6 +98,8 @@ def create_npd_ticket(user_id, user_role):
     project_name = data.get("project_name")
     deadline_str = data.get("deadline")
     remarks = data.get("remarks")
+    collection = (data.get("collection") or "Winter collection 2026-27").strip()
+    main_product_id = data.get("main_product_id")
 
     if not project_name:
         return APIResponse.respond({"message": "Project name is required"}, 400)
@@ -111,6 +113,12 @@ def create_npd_ticket(user_id, user_role):
             {"message": "Invalid deadline date format (YYYY-MM-DD)"}, 400
         )
 
+    # Auto-match main_product_id if not explicitly provided
+    if not main_product_id and project_name:
+        p_cand = Product.query.filter(Product.sku.ilike(project_name.strip())).first()
+        if p_cand:
+            main_product_id = p_cand.id
+
     try:
         new_ticket = NPDTicket(
             project_name=project_name,
@@ -118,9 +126,18 @@ def create_npd_ticket(user_id, user_role):
             status="Pending Approval",
             deadline=deadline,
             remarks=remarks,
+            collection=collection,
+            main_product_id=main_product_id,
             created_by=user_id,
         )
         db.session.add(new_ticket)
+        db.session.flush()
+
+        if main_product_id:
+            p_obj = Product.query.get(main_product_id)
+            if p_obj:
+                p_obj.npd_ticket_id = new_ticket.id
+
         db.session.commit()
 
         try:
@@ -162,6 +179,10 @@ def get_all_npd_tickets(user_id, user_role):
                     "approved_by_email": t.approver.email if t.approver else None,
                     "approved_at": t.approved_at.isoformat() if t.approved_at else None,
                     "remarks": t.remarks,
+                    "collection": t.collection or "Winter collection 2026-27",
+                    "main_product_id": t.main_product_id,
+                    "main_sku": t.main_product.sku if t.main_product else None,
+                    "main_product_name": t.main_product.name if t.main_product else None,
                     "created_at": t.created_at.isoformat() if t.created_at else None,
                 }
             )
@@ -206,6 +227,10 @@ def get_npd_ticket_details(user_id, user_role, ticket_id):
                 t.moodboard_approved_at.isoformat() if t.moodboard_approved_at else None
             ),
             "remarks": t.remarks,
+            "collection": t.collection or "Winter collection 2026-27",
+            "main_product_id": t.main_product_id,
+            "main_sku": t.main_product.sku if t.main_product else None,
+            "main_product_name": t.main_product.name if t.main_product else None,
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "attachments": [
                 {
@@ -511,6 +536,16 @@ def update_npd_ticket(user_id, user_role, ticket_id):
 
         if "remarks" in data:
             t.remarks = data["remarks"]
+
+        if "collection" in data:
+            t.collection = (data["collection"] or "Winter collection 2026-27").strip()
+
+        if "main_product_id" in data:
+            t.main_product_id = data["main_product_id"]
+            if t.main_product_id:
+                mp = Product.query.get(t.main_product_id)
+                if mp:
+                    mp.npd_ticket_id = t.id
 
         db.session.commit()
         return APIResponse.respond({"message": "NPD Ticket updated successfully"}, 200)
@@ -1825,110 +1860,144 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
         if not t:
             return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
 
-        # 1. Retrieve products directly linked via npd_ticket_id
-        linked_prods = Product.query.filter_by(npd_ticket_id=ticket_id).all()
+        # 1. Determine primary root parent product (from main_product_id or ticket project_name)
+        main_root_prod = None
+        if t.main_product_id:
+            main_root_prod = Product.query.get(t.main_product_id)
 
-        # 2. Check NPDCosting components for this ticket
+        if not main_root_prod and t.project_name:
+            import re
+            sku_match = re.search(r'\b(SET-\d+|CLP-\d+|SCN-\d+|BND-\d+|[A-Z]{3,4}-\d+)\b', t.project_name, re.IGNORECASE)
+            cand_sku = sku_match.group(1).upper() if sku_match else t.project_name.strip()
+            main_root_prod = Product.query.filter(Product.sku.ilike(cand_sku)).first()
+
+        # 2. Retrieve products directly linked via npd_ticket_id
+        linked_prods = Product.query.filter_by(npd_ticket_id=ticket_id).all()
+        if main_root_prod and main_root_prod not in linked_prods:
+            linked_prods.insert(0, main_root_prod)
+
+        # 3. Check NPDCosting components for this ticket (fallback)
         costing = NPDCosting.query.filter_by(npd_ticket_id=ticket_id).first()
         costing_components = (costing.product_components or []) if costing else []
         costing_sku_codes = [c.get("sku_code") for c in costing_components if c.get("sku_code")]
 
-        # If no products directly linked, match by costing SKU codes
         if not linked_prods and costing_sku_codes:
             matched_costing_prods = Product.query.filter(Product.sku.in_(costing_sku_codes)).all()
             linked_prods = matched_costing_prods
 
-        # 3. Categorize into Parents (Finished Goods) and direct components
+        # 4. Identify child component IDs across linked products so they are not treated as top-level parents
+        linked_ids = [p.id for p in linked_prods]
+        child_ids = set()
+        if linked_ids:
+            for bm in BOMMaterial.query.filter(BOMMaterial.parent_id.in_(linked_ids)).all():
+                child_ids.add(bm.component_id)
+            for pb in ProductBOM.query.filter(ProductBOM.parent_id.in_(linked_ids)).all():
+                child_ids.add(pb.component_id)
+
+        # 5. Categorize into root parents (Finished Goods) and standalone components
         parent_prods = []
         direct_components = []
-        for p in linked_prods:
-            p_type = _normalize_product_type(p.type)
-            if p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
-                parent_prods.append(p)
-            else:
-                direct_components.append(p)
-
-        # If no parent FG found yet, check project_name for SKU pattern (e.g. SET-0399)
-        if not parent_prods and t.project_name:
-            import re
-            sku_match = re.search(r'\b(SET-\d+|CLP-\d+|[A-Z]{3,4}-\d+)\b', t.project_name, re.IGNORECASE)
-            if sku_match:
-                candidate_sku = sku_match.group(1).upper()
-                cand_p = Product.query.filter(Product.sku.ilike(candidate_sku)).first()
-                if cand_p and cand_p not in parent_prods:
-                    parent_prods.append(cand_p)
+        if main_root_prod:
+            parent_prods.append(main_root_prod)
+            for p in linked_prods:
+                if p.id != main_root_prod.id and p.id not in child_ids:
+                    p_type = _normalize_product_type(p.type)
+                    if p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
+                        parent_prods.append(p)
+                    else:
+                        direct_components.append(p)
+        else:
+            for p in linked_prods:
+                if p.id not in child_ids:
+                    p_type = _normalize_product_type(p.type)
+                    if p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
+                        parent_prods.append(p)
+                    else:
+                        direct_components.append(p)
 
         results = []
         seen_component_ids = set()
 
-        for parent in parent_prods:
-            parent_data = _get_sku_supply_chain_data(parent, parent_sku=None, bom_qty=1.0)
-
-            # Retrieve BOM components for this parent SKU:
-            bom_relations = ProductBOM.query.filter_by(parent_id=parent.id).all()
-            bom_mat_relations = BOMMaterial.query.filter_by(parent_id=parent.id).all()
-            bombing_relations = ProductBombing.query.filter_by(product_id=parent.id).all()
-
-            bom_children = []
-
-            # A. From product_bom
-            for br in bom_relations:
-                comp = Product.query.get(br.component_id)
-                if comp and comp.id not in seen_component_ids:
-                    seen_component_ids.add(comp.id)
+        def _fetch_bom_children_for(parent_item, seen_set, is_main_ticket=False):
+            children = []
+            # A. From bom_materials
+            bm_relations = BOMMaterial.query.filter_by(parent_id=parent_item.id).all()
+            for bmr in bm_relations:
+                comp = Product.query.get(bmr.component_id)
+                if comp and comp.id not in seen_set:
+                    seen_set.add(comp.id)
                     comp_data = _get_sku_supply_chain_data(
                         comp,
-                        parent_sku=parent.sku,
+                        parent_sku=parent_item.sku,
+                        bom_qty=bmr.qty_per_unit or 1.0,
+                        uom=bmr.uom or comp.unit_of_measure,
+                    )
+                    # Check sub-components (multi-level BOM)
+                    sub_bms = BOMMaterial.query.filter_by(parent_id=comp.id).all()
+                    sub_children = []
+                    for sub_bm in sub_bms:
+                        sub_comp = Product.query.get(sub_bm.component_id)
+                        if sub_comp:
+                            sub_children.append(_get_sku_supply_chain_data(
+                                sub_comp,
+                                parent_sku=comp.sku,
+                                bom_qty=sub_bm.qty_per_unit or 1.0,
+                                uom=sub_bm.uom or sub_comp.unit_of_measure,
+                            ))
+                    comp_data["bom_components"] = sub_children
+                    children.append(comp_data)
+
+            # B. From product_bom
+            bom_relations = ProductBOM.query.filter_by(parent_id=parent_item.id).all()
+            for br in bom_relations:
+                comp = Product.query.get(br.component_id)
+                if comp and comp.id not in seen_set:
+                    seen_set.add(comp.id)
+                    comp_data = _get_sku_supply_chain_data(
+                        comp,
+                        parent_sku=parent_item.sku,
                         bom_qty=br.qty_per_unit or 1.0,
                         uom=br.uom or comp.unit_of_measure,
                     )
-                    bom_children.append(comp_data)
-
-            # B. From bom_materials
-            for bmr in bom_mat_relations:
-                comp_id = bmr.component_id
-                if comp_id not in seen_component_ids:
-                    comp = Product.query.get(comp_id)
-                    if comp:
-                        seen_component_ids.add(comp.id)
-                        comp_data = _get_sku_supply_chain_data(
-                            comp,
-                            parent_sku=parent.sku,
-                            bom_qty=bmr.qty_per_unit or 1.0,
-                            uom=bmr.uom or comp.unit_of_measure,
-                        )
-                        bom_children.append(comp_data)
+                    children.append(comp_data)
 
             # C. From product_bombing
+            bombing_relations = ProductBombing.query.filter_by(product_id=parent_item.id).all()
             for pbr in bombing_relations:
                 comp_sku = (pbr.sku or "").strip()
                 comp = Product.query.filter(Product.sku.ilike(comp_sku)).first()
-                if comp and comp.id not in seen_component_ids:
-                    seen_component_ids.add(comp.id)
+                if comp and comp.id not in seen_set:
+                    seen_set.add(comp.id)
                     comp_data = _get_sku_supply_chain_data(
                         comp,
-                        parent_sku=parent.sku,
+                        parent_sku=parent_item.sku,
                         bom_qty=pbr.quantity or 1.0,
                         uom=pbr.unit_of_measure or comp.unit_of_measure,
                     )
-                    bom_children.append(comp_data)
+                    children.append(comp_data)
 
-            # D. From NPDCosting
-            for c_comp in costing_components:
-                c_sku = (c_comp.get("sku_code") or "").strip()
-                if c_sku:
-                    comp = Product.query.filter(Product.sku.ilike(c_sku)).first()
-                    if comp and comp.id not in seen_component_ids:
-                        seen_component_ids.add(comp.id)
-                        comp_data = _get_sku_supply_chain_data(
-                            comp,
-                            parent_sku=parent.sku,
-                            bom_qty=float(c_comp.get("bom") or 1.0),
-                            uom=c_comp.get("uom") or comp.unit_of_measure,
-                        )
-                        bom_children.append(comp_data)
+            # D. Fallback from NPDCosting only if no BOM components found and this is the main ticket parent
+            if not children and is_main_ticket and costing_components:
+                for c_comp in costing_components:
+                    c_sku = (c_comp.get("sku_code") or "").strip()
+                    if c_sku:
+                        comp = Product.query.filter(Product.sku.ilike(c_sku)).first()
+                        if comp and comp.id not in seen_set:
+                            seen_set.add(comp.id)
+                            comp_data = _get_sku_supply_chain_data(
+                                comp,
+                                parent_sku=parent_item.sku,
+                                bom_qty=float(c_comp.get("bom") or 1.0),
+                                uom=c_comp.get("uom") or comp.unit_of_measure,
+                            )
+                            children.append(comp_data)
 
-            parent_data["bom_components"] = bom_children
+            return children
+
+        for parent in parent_prods:
+            parent_data = _get_sku_supply_chain_data(parent, parent_sku=None, bom_qty=1.0)
+            is_main = bool(main_root_prod and parent.id == main_root_prod.id)
+            parent_data["bom_components"] = _fetch_bom_children_for(parent, seen_component_ids, is_main_ticket=is_main)
             results.append(parent_data)
 
         # Include any remaining direct components not nested under parents

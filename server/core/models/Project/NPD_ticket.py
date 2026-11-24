@@ -35,6 +35,8 @@ class NPDTicket(db.Model):
     moodboard_approved_at = db.Column(db.DateTime(), nullable=True)
     
     remarks = db.Column(db.String(1000), nullable=True)
+    collection = db.Column(db.String(255), nullable=True, default="Winter collection 2026-27")
+    main_product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=True)
     
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
@@ -50,6 +52,7 @@ class NPDTicket(db.Model):
     creator = db.relationship("User", foreign_keys=[created_by])
     approver = db.relationship("User", foreign_keys=[approved_by])
     moodboard_approver = db.relationship("User", foreign_keys=[moodboard_approved_by])
+    main_product = db.relationship("Product", foreign_keys=[main_product_id])
     tasks = db.relationship(
         "NPDTask",
         backref="ticket",

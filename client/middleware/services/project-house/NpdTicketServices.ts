@@ -6,12 +6,16 @@ export type CreateNpdTicketPayload = {
   project_name: string;
   deadline: string;
   remarks?: string;
+  collection?: string;
+  main_product_id?: number;
 };
 
 export type UpdateNpdTicketPayload = {
   status?: string;
   revised_deadline?: string;
   remarks?: string;
+  collection?: string;
+  main_product_id?: number;
 };
 
 export class NpdTicketServices {
