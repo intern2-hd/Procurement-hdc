@@ -157,6 +157,7 @@ export default function NpdTicketDetailPage() {
   const [editStatus, setEditStatus] = useState("");
   const [editRevisedDeadline, setEditRevisedDeadline] = useState("");
   const [editRemarks, setEditRemarks] = useState("");
+  const [editCollection, setEditCollection] = useState("");
 
   // Main Unified Workspace Tab: 'tasks' | 'moodboard' | 'costing' | 'margin'
   const [activeTab, setActiveTab] = useState<"tasks" | "moodboard" | "costing" | "margin">("tasks");
@@ -612,6 +613,7 @@ export default function NpdTicketDetailPage() {
     setEditStatus(ticket.status);
     setEditRevisedDeadline(ticket.revised_deadline || "");
     setEditRemarks(ticket.remarks || "");
+    setEditCollection(ticket.collection || "Winter collection 2026-27");
     setIsEditMode(true);
   };
 
@@ -622,6 +624,7 @@ export default function NpdTicketDetailPage() {
         status: editStatus,
         revised_deadline: editRevisedDeadline || undefined,
         remarks: editRemarks,
+        collection: editCollection || undefined,
       });
       toast.success("Ticket updated successfully!");
       setIsEditMode(false);
@@ -1013,9 +1016,13 @@ export default function NpdTicketDetailPage() {
         {/* Top Info Banner */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-widest bg-blue-50 dark:bg-blue-950/40 px-2.5 py-0.5 rounded-md border border-blue-200 dark:border-blue-900">
                 NPD Ticket #{ticket.id}
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                <Sparkles size={11} className="text-indigo-500" />
+                {ticket.collection || "Winter collection 2026-27"}
               </span>
               <span className="text-xs text-gray-400 font-semibold">&bull; Due: {formatDateGlobal(ticket.deadline)}</span>
             </div>
@@ -2488,6 +2495,25 @@ export default function NpdTicketDetailPage() {
                   </div>
 
                   <div className="space-y-2">
+                    <label className="text-xs font-bold text-gray-500 uppercase">Collection</label>
+                    <input
+                      type="text"
+                      list="npd-collection-options"
+                      value={editCollection}
+                      onChange={(e) => setEditCollection(e.target.value)}
+                      placeholder="e.g. Winter collection 2026-27"
+                      className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                    />
+                    <datalist id="npd-collection-options">
+                      <option value="Winter collection 2026-27" />
+                      <option value="Wedding collection 2026-27" />
+                      <option value="Gifting collection 2026-27" />
+                      <option value="Avant Garde 2026-27" />
+                      <option value="Festive collection 2026-27" />
+                    </datalist>
+                  </div>
+
+                  <div className="space-y-2">
                     <label className="text-xs font-bold text-gray-500 uppercase">Remarks</label>
                     <textarea
                       value={editRemarks}
@@ -2556,6 +2582,24 @@ export default function NpdTicketDetailPage() {
                       </p>
                     )}
                   </div>
+
+                  <div className="space-y-1">
+                    <span className="text-[10px] uppercase font-bold text-gray-400">Collection</span>
+                    <p className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 mt-0.5">
+                      <Sparkles size={14} className="text-indigo-500" />
+                      {ticket.collection || "Winter collection 2026-27"}
+                    </p>
+                  </div>
+
+                  {ticket.main_sku && (
+                    <div className="space-y-1">
+                      <span className="text-[10px] uppercase font-bold text-gray-400">Main Product SKU</span>
+                      <p className="text-sm font-black text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 mt-0.5">
+                        <Layers size={14} className="text-indigo-500" />
+                        {ticket.main_sku} {ticket.main_product_name ? `• ${ticket.main_product_name}` : ""}
+                      </p>
+                    </div>
+                  )}
 
                   <div className="md:col-span-2 space-y-1 pt-3 border-t border-gray-50 dark:border-gray-800/80">
                     <span className="text-[10px] uppercase font-bold text-gray-400">Remarks</span>
