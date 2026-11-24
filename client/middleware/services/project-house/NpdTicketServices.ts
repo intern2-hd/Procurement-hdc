@@ -429,6 +429,49 @@ export class NpdTicketServices {
       },
     });
   }
+
+  public static getNpdSkusSupplyChainStatus(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/${ticketId}/skus-supply-chain-status`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static linkSkuToTicket(
+    ticketId: number,
+    data: { sku?: string; product_id?: number; link_bom_components?: boolean }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/${ticketId}/link-sku`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Product or Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static unlinkSkuFromTicket(
+    ticketId: number,
+    data: { sku?: string; product_id?: number; unlink_bom_components?: boolean }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/${ticketId}/unlink-sku`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Product or Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
 }
 
 

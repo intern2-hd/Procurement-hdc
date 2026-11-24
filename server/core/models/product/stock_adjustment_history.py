@@ -1,5 +1,6 @@
 from core import db
 from core.libs import helpers
+from core.models.Worker.ManufacturingPlan import ManufacturingPlan
 
 
 class StockAdjustmentHistory(db.Model):

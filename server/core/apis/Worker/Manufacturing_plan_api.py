@@ -299,9 +299,9 @@ def get_stock_adjustment_history(user_id, user_role):
         for r in records:
             user_obj = r.user
             user_display = (
-                f"{user_obj.first_name or ''} {user_obj.last_name or ''}".strip()
-                if user_obj
-                else "System"
+                user_obj.name.strip()
+                if user_obj and getattr(user_obj, "name", None)
+                else (user_obj.email if user_obj else "System")
             )
             items.append({
                 "id": r.id,
@@ -340,12 +340,19 @@ def get_stock_adjustment_history(user_id, user_role):
 def get_stock_adjustment_summary(user_id, user_role):
     """
     Get aggregated stock adjustment stats per SKU for dashboard.
-    Returns: SKU, adjustment_count, total_difference, current_stock, last_updated_at, last_updated_by
+    Returns: SKU, live_stock, image_url, adjustment_count, total_difference,
+             last_adjustment_qty, last_previous_stock, last_new_stock, last_updated_at, last_updated_by
     """
     try:
         from core.models.product.stock_adjustment_history import StockAdjustmentHistory
+        from core.models.product.product import Product
         search = request.args.get("search", type=str)
-        limit = request.args.get("limit", 100, type=int)
+        limit = request.args.get("limit", 150, type=int)
+
+        # High-level KPIs
+        total_adjustments = db.session.query(db.func.count(StockAdjustmentHistory.id)).scalar() or 0
+        total_skus = db.session.query(db.func.count(db.func.distinct(StockAdjustmentHistory.sku_id))).scalar() or 0
+        total_net_diff = db.session.query(db.func.sum(StockAdjustmentHistory.difference)).scalar() or 0
 
         subquery = (
             db.session.query(
@@ -371,7 +378,13 @@ def get_stock_adjustment_summary(user_id, user_role):
                 )
             )
 
-        summary_rows = subquery.order_by(db.desc("adjustment_count"), db.desc("last_updated_at")).limit(limit).all()
+        summary_rows = subquery.order_by(db.desc("last_updated_at"), db.desc("adjustment_count")).limit(limit).all()
+
+        sku_ids = [r.sku_id for r in summary_rows]
+        products_map = {}
+        if sku_ids:
+            prods = Product.query.filter(Product.id.in_(sku_ids)).all()
+            products_map = {p.id: p for p in prods}
 
         results = []
         for row in summary_rows:
@@ -382,25 +395,42 @@ def get_stock_adjustment_summary(user_id, user_role):
             )
             user_obj = latest_adj.user if latest_adj else None
             user_display = (
-                f"{user_obj.first_name or ''} {user_obj.last_name or ''}".strip()
-                if user_obj
-                else "System"
+                user_obj.name.strip()
+                if user_obj and getattr(user_obj, "name", None)
+                else (user_obj.email if user_obj else "System")
             )
+            prod = products_map.get(row.sku_id)
+            live_stock = prod.available_stock if prod and prod.available_stock is not None else (latest_adj.new_stock if latest_adj else 0)
+            image_url = prod.image_url if prod else None
 
             results.append({
                 "sku_id": row.sku_id,
                 "sku": row.sku,
-                "product_name": row.product_name,
+                "product_name": row.product_name or (prod.name if prod else ""),
+                "image_url": image_url,
+                "live_stock": live_stock,
                 "adjustment_count": row.adjustment_count,
                 "total_difference": int(row.total_difference or 0),
-                "current_stock": latest_adj.new_stock if latest_adj else 0,
+                "last_adjustment_qty": latest_adj.difference if latest_adj else 0,
+                "last_previous_stock": latest_adj.previous_stock if latest_adj else 0,
+                "last_new_stock": latest_adj.new_stock if latest_adj else 0,
                 "last_updated_at": row.last_updated_at.isoformat() if row.last_updated_at else None,
-                "last_updated_by": user_display or (user_obj.email if user_obj else None),
+                "last_updated_by": user_display or (user_obj.email if user_obj else "Unknown"),
                 "last_remarks": latest_adj.remarks if latest_adj else None,
+                "last_plan_id": latest_adj.plan_id if latest_adj else None,
                 "last_plan_name": latest_adj.plan_name if latest_adj else None,
+                "last_action_source": latest_adj.action_source if latest_adj else None,
             })
 
-        return APIResponse.respond({"summary": results, "total_skus": len(results)}, 200)
+        return APIResponse.respond({
+            "summary": results,
+            "total_skus": len(results),
+            "kpis": {
+                "total_adjustments": total_adjustments,
+                "unique_skus_adjusted": total_skus,
+                "total_net_difference": int(total_net_diff or 0),
+            }
+        }, 200)
 
     except Exception as e:
         traceback.print_exc()
@@ -4265,17 +4295,17 @@ class BOMApprovalService:
                                 "remarks": "WIP child material added via BOM Bifurcation",
                             })
 
-            if bifurcate_history_events:
-                from core.libs.bom_history import record_bom_events_bulk
-                record_bom_events_bulk(bifurcate_history_events)
-
                 # Approve WIP Product
                 wip_product = db.session.get(Product, wip["component_id"])
                 if wip_product:
                     wip_product.is_bom_approved = True
                     wip_product.bom_approved_by = user_id
-                    wip_product.bom_approved_at = helpers.get_ist_now()
+                    wip_product.bom_approved_at = helpers.get_ist_now_aware()
                     wip_product.has_bom = True
+
+            if bifurcate_history_events:
+                from core.libs.bom_history import record_bom_events_bulk
+                record_bom_events_bulk(bifurcate_history_events)
 
             # --- PART B: UPDATE BATCH BIFURCATION (Physical Reality) ---
             # Find the main manifest to link any manually added material lines

@@ -1573,5 +1573,558 @@ def send_npd_task_reminders(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+from core.models.procurement.pr import PR
+from core.models.procurement.po_delivery_monitoring import PurchaseOrder, POLine, DeliverySchedule
+from core.models.Project.Ticket import Ticket
+from core.models.Project.Ticket_sku import TicketSku
+from core.models.product.bombing import ProductBOM, ProductBombing
+from core.models.product.BOMMaterial import BOMMaterial
+
+
+def _normalize_product_type(p_type):
+    if not p_type:
+        return "finished_goods"
+    if hasattr(p_type, "value"):
+        val = p_type.value
+    elif hasattr(p_type, "name"):
+        val = p_type.name
+    else:
+        val = str(p_type)
+    return str(val or "").strip().lower().replace(" ", "_")
+
+
+def _get_sku_supply_chain_data(product, parent_sku=None, bom_qty=1.0, uom=None):
+    """Gathers comprehensive live inventory, PR, PO delivery timeline, and production ticket details for an SKU."""
+    prod_id = product.id
+    sku_code = (product.sku or "").strip()
+
+    # 1. Live Inventory & Stock Status
+    avail_stock = product.available_stock or 0
+    min_stock = product.min_stock or 0
+    if avail_stock <= 0:
+        stock_status = "Out of Stock"
+    elif min_stock > 0 and avail_stock <= min_stock:
+        stock_status = "Low Stock"
+    else:
+        stock_status = "In Stock"
+
+    # 2. Purchase Requisitions (PR)
+    pr_rows = (
+        db.session.query(SkuPRBifurcation, PR)
+        .join(PR, PR.id == SkuPRBifurcation.prid)
+        .filter(SkuPRBifurcation.skuid == prod_id)
+        .order_by(PR.date.desc(), PR.id.desc())
+        .all()
+    )
+    prs_list = []
+    for sb, pr in pr_rows:
+        if pr.pr_approved_date:
+            pr_st = "Approved"
+        elif pr.pr_reviewed_date:
+            pr_st = "Reviewed"
+        else:
+            pr_st = "Pending Review"
+
+        prs_list.append({
+            "pr_id": pr.id,
+            "date": pr.date.strftime("%Y-%m-%d") if pr.date else None,
+            "qty": float(sb.qty or 0),
+            "delivery_date": sb.delivery_date.strftime("%Y-%m-%d") if sb.delivery_date else None,
+            "status": pr_st,
+            "is_priority": bool(pr.is_priority),
+            "remarks": sb.remarks or pr.remarks or "",
+            "location": pr.location or "Ahmedabad",
+        })
+
+    # 3. Purchase Orders (PO) & Delivery Timelines
+    po_lines = (
+        db.session.query(POLine, PurchaseOrder)
+        .join(PurchaseOrder, PurchaseOrder.po_number == POLine.po_number)
+        .filter(POLine.sku.ilike(sku_code))
+        .order_by(PurchaseOrder.po_date.desc(), POLine.id.desc())
+        .all()
+    )
+    pos_list = []
+    today_date = helpers.get_today_date() if hasattr(helpers, "get_today_date") else datetime.now().date()
+
+    for line, po in po_lines:
+        schedules_list = []
+        for s in (line.schedules or []):
+            planned_d = s.planned_dispatch_date.strftime("%Y-%m-%d") if s.planned_dispatch_date else None
+            rec_d = s.receiving_date.strftime("%Y-%m-%d") if s.receiving_date else None
+            p_qty = s.planned_qty or 0
+            r_qty = s.received_qty or 0
+
+            delay_days = 0
+            if s.planned_dispatch_date and today_date > s.planned_dispatch_date and (p_qty - r_qty) > 0:
+                delay_days = (today_date - s.planned_dispatch_date).days
+
+            sched_status = s.status or "Pending"
+            if s.is_cancelled:
+                sched_status = "Cancelled"
+            elif r_qty >= p_qty and p_qty > 0:
+                sched_status = "Completed"
+            elif delay_days > 0:
+                sched_status = "Delayed"
+            elif (s.dispatch_qty or 0) > 0 and r_qty < p_qty:
+                sched_status = "In-Transit"
+
+            schedules_list.append({
+                "part_no": s.part_no or 1,
+                "planned_qty": p_qty,
+                "dispatch_qty": s.dispatch_qty or 0,
+                "received_qty": r_qty,
+                "pending_qty": max(0, p_qty - r_qty),
+                "planned_dispatch_date": planned_d,
+                "receiving_date": rec_d,
+                "actual_dispatch_date": s.actual_dispatch_date.strftime("%Y-%m-%d") if s.actual_dispatch_date else None,
+                "awb": s.awb or "",
+                "status": sched_status,
+                "delay_days": delay_days,
+            })
+
+        latest_sched = schedules_list[0] if schedules_list else None
+        overall_po_status = "Pending Dispatch"
+        if latest_sched:
+            overall_po_status = latest_sched["status"]
+        elif line.promised_qty:
+            overall_po_status = "PO Placed"
+
+        pos_list.append({
+            "po_number": po.po_number,
+            "vendor": po.vendor,
+            "po_date": po.po_date.strftime("%Y-%m-%d") if po.po_date else None,
+            "promised_qty": line.promised_qty or 0,
+            "original_promised_dispatch_date": (
+                line.original_promised_dispatch_date.strftime("%Y-%m-%d")
+                if line.original_promised_dispatch_date
+                else None
+            ),
+            "schedules": schedules_list,
+            "latest_delivery_date": (
+                latest_sched["receiving_date"]
+                if latest_sched and latest_sched["receiving_date"]
+                else (
+                    line.original_promised_dispatch_date.strftime("%Y-%m-%d")
+                    if line.original_promised_dispatch_date
+                    else None
+                )
+            ),
+            "status": overall_po_status,
+        })
+
+    # 4. Production / Inventory Tickets
+    ticket_sku_rows = (
+        db.session.query(TicketSku, Ticket)
+        .join(Ticket, Ticket.project_id == TicketSku.ticket_id)
+        .filter(TicketSku.sku_id == prod_id)
+        .order_by(Ticket.project_id.desc())
+        .all()
+    )
+    direct_tickets = (
+        Ticket.query.filter(Ticket.sku_id == prod_id)
+        .order_by(Ticket.project_id.desc())
+        .all()
+    )
+
+    seen_ticket_ids = set()
+    tickets_list = []
+
+    for tsku, tk in ticket_sku_rows:
+        if tk.project_id in seen_ticket_ids:
+            continue
+        seen_ticket_ids.add(tk.project_id)
+        tickets_list.append({
+            "ticket_id": tk.project_id,
+            "project_name": tk.project_name or f"Ticket #{tk.project_id}",
+            "ticket_type": tk.ticket_type or "General",
+            "assigned_department": tk.assigned_department or "Production",
+            "status": tk.status or "Raised",
+            "allocated_qty": tsku.qty or tk.qty or 0,
+            "completion_qty": tsku.completion_qty or 0,
+            "deadline_date": tk.deadline_date.strftime("%Y-%m-%d") if tk.deadline_date else None,
+            "location": tk.location or "Ahmedabad",
+        })
+
+    for tk in direct_tickets:
+        if tk.project_id in seen_ticket_ids:
+            continue
+        seen_ticket_ids.add(tk.project_id)
+        tickets_list.append({
+            "ticket_id": tk.project_id,
+            "project_name": tk.project_name or f"Ticket #{tk.project_id}",
+            "ticket_type": tk.ticket_type or "General",
+            "assigned_department": tk.assigned_department or "Production",
+            "status": tk.status or "Raised",
+            "allocated_qty": tk.qty or 0,
+            "completion_qty": 0,
+            "deadline_date": tk.deadline_date.strftime("%Y-%m-%d") if tk.deadline_date else None,
+            "location": tk.location or "Ahmedabad",
+        })
+
+    has_pr = len(prs_list) > 0
+    latest_pr = prs_list[0] if has_pr else None
+
+    has_po = len(pos_list) > 0
+    latest_po = pos_list[0] if has_po else None
+
+    has_prod_ticket = len(tickets_list) > 0
+    latest_prod_tk = tickets_list[0] if has_prod_ticket else None
+
+    return {
+        "product_id": prod_id,
+        "sku": sku_code,
+        "name": product.name or "-",
+        "type": _normalize_product_type(product.type),
+        "is_parent": parent_sku is None,
+        "parent_sku": parent_sku,
+        "bom_qty": float(bom_qty or 1.0),
+        "uom": uom or product.unit_of_measure or "PCS",
+        "image_url": safe_image_url(product.image_url) if getattr(product, "image_url", None) else None,
+        "available_stock": avail_stock,
+        "min_stock": min_stock,
+        "stock_status": stock_status,
+        # PR
+        "has_pr": has_pr,
+        "latest_pr_id": latest_pr["pr_id"] if latest_pr else None,
+        "latest_pr_status": latest_pr["status"] if latest_pr else "No PR",
+        "latest_pr_date": latest_pr["date"] if latest_pr else None,
+        "total_pr_qty": sum(p["qty"] for p in prs_list),
+        "prs": prs_list,
+        # PO
+        "has_po": has_po,
+        "latest_po_number": latest_po["po_number"] if latest_po else None,
+        "latest_po_vendor": latest_po["vendor"] if latest_po else None,
+        "latest_po_status": latest_po["status"] if latest_po else "No PO",
+        "latest_delivery_date": latest_po["latest_delivery_date"] if latest_po else None,
+        "pos": pos_list,
+        # Production Ticket
+        "has_production_ticket": has_prod_ticket,
+        "latest_production_ticket_id": latest_prod_tk["ticket_id"] if latest_prod_tk else None,
+        "latest_production_status": latest_prod_tk["status"] if latest_prod_tk else "No Ticket",
+        "latest_production_type": latest_prod_tk["ticket_type"] if latest_prod_tk else None,
+        "production_tickets": tickets_list,
+    }
+
+
+@npd_ticket_resources.route(
+    "/<int:ticket_id>/skus-supply-chain-status",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
+    """
+    Returns full supply chain readiness (Live Stock, PR, PO Delivery Timelines, and Production Tickets)
+    for all finished goods SKUs linked to this NPD Ticket and all their respective BOM subcomponents.
+    """
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        # 1. Retrieve products directly linked via npd_ticket_id
+        linked_prods = Product.query.filter_by(npd_ticket_id=ticket_id).all()
+
+        # 2. Check NPDCosting components for this ticket
+        costing = NPDCosting.query.filter_by(npd_ticket_id=ticket_id).first()
+        costing_components = (costing.product_components or []) if costing else []
+        costing_sku_codes = [c.get("sku_code") for c in costing_components if c.get("sku_code")]
+
+        # If no products directly linked, match by costing SKU codes
+        if not linked_prods and costing_sku_codes:
+            matched_costing_prods = Product.query.filter(Product.sku.in_(costing_sku_codes)).all()
+            linked_prods = matched_costing_prods
+
+        # 3. Categorize into Parents (Finished Goods) and direct components
+        parent_prods = []
+        direct_components = []
+        for p in linked_prods:
+            p_type = _normalize_product_type(p.type)
+            if p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
+                parent_prods.append(p)
+            else:
+                direct_components.append(p)
+
+        # If no parent FG found yet, check project_name for SKU pattern (e.g. SET-0399)
+        if not parent_prods and t.project_name:
+            import re
+            sku_match = re.search(r'\b(SET-\d+|CLP-\d+|[A-Z]{3,4}-\d+)\b', t.project_name, re.IGNORECASE)
+            if sku_match:
+                candidate_sku = sku_match.group(1).upper()
+                cand_p = Product.query.filter(Product.sku.ilike(candidate_sku)).first()
+                if cand_p and cand_p not in parent_prods:
+                    parent_prods.append(cand_p)
+
+        results = []
+        seen_component_ids = set()
+
+        for parent in parent_prods:
+            parent_data = _get_sku_supply_chain_data(parent, parent_sku=None, bom_qty=1.0)
+
+            # Retrieve BOM components for this parent SKU:
+            bom_relations = ProductBOM.query.filter_by(parent_id=parent.id).all()
+            bom_mat_relations = BOMMaterial.query.filter_by(parent_id=parent.id).all()
+            bombing_relations = ProductBombing.query.filter_by(product_id=parent.id).all()
+
+            bom_children = []
+
+            # A. From product_bom
+            for br in bom_relations:
+                comp = Product.query.get(br.component_id)
+                if comp and comp.id not in seen_component_ids:
+                    seen_component_ids.add(comp.id)
+                    comp_data = _get_sku_supply_chain_data(
+                        comp,
+                        parent_sku=parent.sku,
+                        bom_qty=br.qty_per_unit or 1.0,
+                        uom=br.uom or comp.unit_of_measure,
+                    )
+                    bom_children.append(comp_data)
+
+            # B. From bom_materials
+            for bmr in bom_mat_relations:
+                comp_id = bmr.component_id
+                if comp_id not in seen_component_ids:
+                    comp = Product.query.get(comp_id)
+                    if comp:
+                        seen_component_ids.add(comp.id)
+                        comp_data = _get_sku_supply_chain_data(
+                            comp,
+                            parent_sku=parent.sku,
+                            bom_qty=bmr.qty_per_unit or 1.0,
+                            uom=bmr.uom or comp.unit_of_measure,
+                        )
+                        bom_children.append(comp_data)
+
+            # C. From product_bombing
+            for pbr in bombing_relations:
+                comp_sku = (pbr.sku or "").strip()
+                comp = Product.query.filter(Product.sku.ilike(comp_sku)).first()
+                if comp and comp.id not in seen_component_ids:
+                    seen_component_ids.add(comp.id)
+                    comp_data = _get_sku_supply_chain_data(
+                        comp,
+                        parent_sku=parent.sku,
+                        bom_qty=pbr.quantity or 1.0,
+                        uom=pbr.unit_of_measure or comp.unit_of_measure,
+                    )
+                    bom_children.append(comp_data)
+
+            # D. From NPDCosting
+            for c_comp in costing_components:
+                c_sku = (c_comp.get("sku_code") or "").strip()
+                if c_sku:
+                    comp = Product.query.filter(Product.sku.ilike(c_sku)).first()
+                    if comp and comp.id not in seen_component_ids:
+                        seen_component_ids.add(comp.id)
+                        comp_data = _get_sku_supply_chain_data(
+                            comp,
+                            parent_sku=parent.sku,
+                            bom_qty=float(c_comp.get("bom") or 1.0),
+                            uom=c_comp.get("uom") or comp.unit_of_measure,
+                        )
+                        bom_children.append(comp_data)
+
+            parent_data["bom_components"] = bom_children
+            results.append(parent_data)
+
+        # Include any remaining direct components not nested under parents
+        for comp in direct_components:
+            if comp.id not in seen_component_ids:
+                seen_component_ids.add(comp.id)
+                comp_data = _get_sku_supply_chain_data(comp, parent_sku=None, bom_qty=1.0)
+                comp_data["bom_components"] = []
+                results.append(comp_data)
+
+        # Calculate high-level summary KPIs
+        all_flattened_items = []
+        for r in results:
+            all_flattened_items.append(r)
+            for c in r.get("bom_components", []):
+                all_flattened_items.append(c)
+
+        total_skus = len(all_flattened_items)
+        pr_raised_count = sum(1 for item in all_flattened_items if item["has_pr"])
+        po_raised_count = sum(1 for item in all_flattened_items if item["has_po"])
+        in_stock_count = sum(1 for item in all_flattened_items if item["available_stock"] > 0)
+        prod_tickets_count = sum(len(item.get("production_tickets", [])) for item in all_flattened_items)
+
+        procurement_readiness_pct = (
+            round((pr_raised_count / total_skus) * 100) if total_skus > 0 else 0
+        )
+        inventory_coverage_pct = (
+            round((in_stock_count / total_skus) * 100) if total_skus > 0 else 0
+        )
+
+        return APIResponse.respond({
+            "ticket_id": ticket_id,
+            "project_name": t.project_name,
+            "summary": {
+                "total_skus": total_skus,
+                "parent_skus_count": len(parent_prods),
+                "bom_components_count": len(all_flattened_items) - len(parent_prods),
+                "pr_raised_count": pr_raised_count,
+                "po_raised_count": po_raised_count,
+                "in_stock_count": in_stock_count,
+                "production_tickets_count": prod_tickets_count,
+                "procurement_readiness_pct": procurement_readiness_pct,
+                "inventory_coverage_pct": inventory_coverage_pct,
+            },
+            "items": results,
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@npd_ticket_resources.route("/<int:ticket_id>/link-sku", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def link_sku_to_npd_ticket(user_id, user_role, ticket_id):
+    """
+    Links a finished good SKU (and optionally all its formulated BOM subcomponents)
+    directly to the specified NPD Ticket.
+    """
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        data = request.json or {}
+        sku_str = (data.get("sku") or "").strip()
+        product_id = data.get("product_id")
+        link_bom_components = data.get("link_bom_components", True)
+
+        prod = None
+        if product_id:
+            prod = Product.query.get(int(product_id))
+        elif sku_str:
+            prod = Product.query.filter(Product.sku.ilike(sku_str)).first()
+
+        if not prod:
+            return APIResponse.respond({"message": "Product SKU not found in Product Master"}, 404)
+
+        # 1. Link main product
+        prod.npd_ticket_id = ticket_id
+        linked_count = 1
+        bom_linked_names = []
+
+        # 2. Link BOM components if requested
+        if link_bom_components:
+            # A. From product_bom
+            pb_relations = ProductBOM.query.filter_by(parent_id=prod.id).all()
+            for r in pb_relations:
+                comp = Product.query.get(r.component_id)
+                if comp and comp.npd_ticket_id != ticket_id:
+                    comp.npd_ticket_id = ticket_id
+                    linked_count += 1
+                    bom_linked_names.append(comp.sku)
+
+            # B. From bom_materials
+            bm_relations = BOMMaterial.query.filter_by(parent_id=prod.id).all()
+            for r in bm_relations:
+                comp = Product.query.get(r.component_id)
+                if comp and comp.npd_ticket_id != ticket_id:
+                    comp.npd_ticket_id = ticket_id
+                    linked_count += 1
+                    bom_linked_names.append(comp.sku)
+
+            # C. From product_bombing
+            pbomb_relations = ProductBombing.query.filter_by(product_id=prod.id).all()
+            for r in pbomb_relations:
+                c_sku = (r.sku or "").strip()
+                if c_sku:
+                    comp = Product.query.filter(Product.sku.ilike(c_sku)).first()
+                    if comp and comp.npd_ticket_id != ticket_id:
+                        comp.npd_ticket_id = ticket_id
+                        linked_count += 1
+                        bom_linked_names.append(comp.sku)
+
+        # 3. If milestone 7 (Master SKU) is present, mark completed
+        sku_task = NPDTask.query.filter(
+            NPDTask.npd_ticket_id == ticket_id,
+            NPDTask.task_details.ilike("%Master SKU%"),
+        ).first()
+        if sku_task and sku_task.status != "Completed":
+            sku_task.status = "Completed"
+            sku_task.completed_at = helpers.get_ist_now()
+
+        db.session.commit()
+
+        msg = f"Successfully linked {prod.sku} to NPD Ticket #{ticket_id}"
+        if bom_linked_names:
+            msg += f" along with {len(bom_linked_names)} BOM subcomponent(s)"
+
+        return APIResponse.respond({
+            "message": msg,
+            "product_id": prod.id,
+            "sku": prod.sku,
+            "total_linked_items": linked_count,
+            "bom_components_linked": bom_linked_names,
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/<int:ticket_id>/unlink-sku", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def unlink_sku_from_npd_ticket(user_id, user_role, ticket_id):
+    """
+    Unlinks a product SKU (and optionally its subcomponents) from an NPD Ticket.
+    """
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        data = request.json or {}
+        sku_str = (data.get("sku") or "").strip()
+        product_id = data.get("product_id")
+        unlink_bom = data.get("unlink_bom_components", False)
+
+        prod = None
+        if product_id:
+            prod = Product.query.get(int(product_id))
+        elif sku_str:
+            prod = Product.query.filter(Product.sku.ilike(sku_str)).first()
+
+        if not prod:
+            return APIResponse.respond({"message": "Product SKU not found"}, 404)
+
+        prod.npd_ticket_id = None
+        unlinked_count = 1
+
+        if unlink_bom:
+            pb_relations = ProductBOM.query.filter_by(parent_id=prod.id).all()
+            for r in pb_relations:
+                comp = Product.query.get(r.component_id)
+                if comp and comp.npd_ticket_id == ticket_id:
+                    comp.npd_ticket_id = None
+                    unlinked_count += 1
+
+            bm_relations = BOMMaterial.query.filter_by(parent_id=prod.id).all()
+            for r in bm_relations:
+                comp = Product.query.get(r.component_id)
+                if comp and comp.npd_ticket_id == ticket_id:
+                    comp.npd_ticket_id = None
+                    unlinked_count += 1
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": f"Successfully unlinked {prod.sku} from NPD Ticket #{ticket_id}",
+            "unlinked_count": unlinked_count,
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
 
 
