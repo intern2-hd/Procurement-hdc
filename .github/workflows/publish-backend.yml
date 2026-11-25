@@ -3,6 +3,8 @@ name: Publish Backend to GHCR
 on:
   push:
     branches:
+      - dev
+      - main
       - feature/entra-access-requests
     paths:
       - "server/**"
