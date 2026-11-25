@@ -122,11 +122,29 @@ export default function NpdTicketsPage() {
     const completed = tickets.filter((t) => t.status === "Completed").length;
 
     let overdue = 0;
+    let delayed = 0;
     let dueSoon = 0;
 
     tickets.forEach((t) => {
-      if (t.status === "Completed" || t.status === "Rejected" || !t.deadline) return;
-      const d = new Date(t.deadline);
+      if (t.status === "Completed" || t.status === "Rejected") return;
+      const effectiveStr = t.revised_deadline || t.deadline;
+      if (!effectiveStr) return;
+
+      const taskDelayDays = Number(t.task_delay_days || 0);
+      const maxTaskStr = t.max_task_deadline || null;
+
+      if (taskDelayDays > 0 && maxTaskStr) {
+        const maxD = new Date(maxTaskStr);
+        maxD.setHours(0, 0, 0, 0);
+        if (maxD.getTime() < today.getTime()) {
+          overdue++;
+        } else {
+          delayed++;
+        }
+        return;
+      }
+
+      const d = new Date(effectiveStr);
       d.setHours(0, 0, 0, 0);
       if (d.getTime() < today.getTime()) {
         overdue++;
@@ -135,7 +153,7 @@ export default function NpdTicketsPage() {
       }
     });
 
-    return { total, inProgress, pending, completed, overdue, dueSoon };
+    return { total, inProgress, pending, completed, overdue, delayed, dueSoon };
   }, [tickets, today, nextWeek]);
 
   // Tab definitions with counts in original sequence
@@ -165,37 +183,146 @@ export default function NpdTicketsPage() {
     return email || name || "User";
   };
 
-  // Deadline Status Helper
-  const getDeadlineInfo = (deadlineStr: string | null, revisedStr: string | null, status: string) => {
+  // Deadline Status Helper (accounts for active task revised/extended deadlines)
+  const getDeadlineInfo = (ticket: any) => {
+    const deadlineStr = ticket?.deadline || null;
+    const revisedStr = ticket?.revised_deadline || null;
+    const status = ticket?.status || "";
     const effectiveStr = revisedStr || deadlineStr;
+
     if (!effectiveStr) {
-      return { badge: "No Deadline", isOverdue: false, urgency: "normal" };
+      return {
+        badge: "No Deadline",
+        isOverdue: false,
+        isDelayed: false,
+        urgency: "normal" as const,
+        hoverTitle: undefined as string | undefined,
+        maxTaskDate: null as string | null,
+        drivingTask: null as any,
+        delayedCount: 0,
+      };
     }
+
+    if (status === "Completed") {
+      return {
+        badge: "Completed",
+        isOverdue: false,
+        isDelayed: false,
+        urgency: "completed" as const,
+        hoverTitle: undefined,
+        maxTaskDate: null,
+        drivingTask: null,
+        delayedCount: 0,
+      };
+    }
+
+    const taskDelayDays = Number(ticket?.task_delay_days || 0);
+    const maxTaskStr = ticket?.max_task_deadline || null;
+    const drivingTask = ticket?.delayed_by_task || null;
+    const delayedCount = Number(ticket?.delayed_tasks_count || 0);
+
+    if (status !== "Rejected" && taskDelayDays > 0 && maxTaskStr) {
+      const maxD = new Date(maxTaskStr);
+      maxD.setHours(0, 0, 0, 0);
+      const diffFromMax = Math.ceil((maxD.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      const taskNumLabel = drivingTask?.stage_order
+        ? `Task #${drivingTask.stage_order}`
+        : drivingTask?.task_id
+        ? `Task #${drivingTask.task_id}`
+        : "Task";
+      const taskTitle = drivingTask?.task_details || "Extended milestone task";
+      const ownerPart = drivingTask?.owner_name ? ` • ${drivingTask.owner_name}` : "";
+      const hoverTitle = `Delayed by ${taskDelayDays} day${taskDelayDays === 1 ? "" : "s"} due to ${taskNumLabel}: "${taskTitle}"${ownerPart} (${drivingTask?.revised_deadline ? "Rev" : "Due"}: ${formatDateGlobal(maxTaskStr)} vs Ticket Target: ${formatDateGlobal(effectiveStr)})`;
+
+      if (diffFromMax >= 0) {
+        return {
+          badge: `Delayed by ${taskDelayDays}d`,
+          isOverdue: false,
+          isDelayed: true,
+          urgency: "delayed" as const,
+          hoverTitle,
+          maxTaskDate: maxTaskStr,
+          drivingTask,
+          delayedCount,
+          taskDelayDays,
+        };
+      }
+      return {
+        badge: `${taskDelayDays}d delayed • ${Math.abs(diffFromMax)}d overdue`,
+        isOverdue: true,
+        isDelayed: true,
+        urgency: "overdue" as const,
+        hoverTitle,
+        maxTaskDate: maxTaskStr,
+        drivingTask,
+        delayedCount,
+        taskDelayDays,
+      };
+    }
+
     const d = new Date(effectiveStr);
     d.setHours(0, 0, 0, 0);
     const diffTime = d.getTime() - today.getTime();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
-    if (status === "Completed") {
-      return { badge: "Completed", isOverdue: false, urgency: "completed" };
-    }
     if (diffDays < 0) {
       return {
         badge: `${Math.abs(diffDays)}d overdue`,
         isOverdue: true,
-        urgency: "overdue",
+        isDelayed: false,
+        urgency: "overdue" as const,
+        hoverTitle: undefined,
+        maxTaskDate: null,
+        drivingTask: null,
+        delayedCount: 0,
       };
     }
     if (diffDays === 0) {
-      return { badge: "Due today", isOverdue: false, urgency: "urgent" };
+      return {
+        badge: "Due today",
+        isOverdue: false,
+        isDelayed: false,
+        urgency: "urgent" as const,
+        hoverTitle: undefined,
+        maxTaskDate: null,
+        drivingTask: null,
+        delayedCount: 0,
+      };
     }
     if (diffDays <= 3) {
-      return { badge: `Due in ${diffDays}d`, isOverdue: false, urgency: "urgent" };
+      return {
+        badge: `Due in ${diffDays}d`,
+        isOverdue: false,
+        isDelayed: false,
+        urgency: "urgent" as const,
+        hoverTitle: undefined,
+        maxTaskDate: null,
+        drivingTask: null,
+        delayedCount: 0,
+      };
     }
     if (diffDays <= 7) {
-      return { badge: `Due in ${diffDays}d`, isOverdue: false, urgency: "soon" };
+      return {
+        badge: `Due in ${diffDays}d`,
+        isOverdue: false,
+        isDelayed: false,
+        urgency: "soon" as const,
+        hoverTitle: undefined,
+        maxTaskDate: null,
+        drivingTask: null,
+        delayedCount: 0,
+      };
     }
-    return { badge: `In ${diffDays}d`, isOverdue: false, urgency: "normal" };
+    return {
+      badge: `In ${diffDays}d`,
+      isOverdue: false,
+      isDelayed: false,
+      urgency: "normal" as const,
+      hoverTitle: undefined,
+      maxTaskDate: null,
+      drivingTask: null,
+      delayedCount: 0,
+    };
   };
 
   // Main Filtering & Sorting Logic
@@ -217,13 +344,17 @@ export default function NpdTicketsPage() {
 
         // 3. Deadline Presets
         if (deadlinePreset !== "all") {
-          if (!t.deadline) return false;
-          const d = new Date(t.deadline);
+          const info = getDeadlineInfo(t);
+          const effectiveStr = t.revised_deadline || t.deadline;
+          if (!effectiveStr) return false;
+          const d = new Date(effectiveStr);
           d.setHours(0, 0, 0, 0);
 
           if (deadlinePreset === "overdue") {
             if (t.status === "Completed" || t.status === "Rejected") return false;
-            if (d.getTime() >= today.getTime()) return false;
+            if (!info.isOverdue && !info.isDelayed) return false;
+          } else if (deadlinePreset === "delayed") {
+            if (!info.isDelayed) return false;
           } else if (deadlinePreset === "due_today") {
             if (d.getTime() !== today.getTime()) return false;
           } else if (deadlinePreset === "next_7_days") {
@@ -453,24 +584,28 @@ export default function NpdTicketsPage() {
             <p className="text-[10px] text-gray-400">Samples, BOM, Costing</p>
           </div>
 
-          {/* Card 4: Overdue Attention */}
+          {/* Card 4: Overdue / Delayed Attention */}
           <div
             onClick={() => setDeadlinePreset("overdue")}
             className={`p-4 rounded-2xl shadow-xs border transition-all cursor-pointer space-y-1 ${
               kpis.overdue > 0
                 ? "bg-rose-50/60 dark:bg-rose-950/20 border-rose-300 dark:border-rose-900"
+                : kpis.delayed > 0
+                ? "bg-amber-50/60 dark:bg-amber-950/20 border-amber-300 dark:border-amber-900"
                 : "bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-800"
             }`}
           >
             <div className="flex items-center justify-between text-rose-600 dark:text-rose-400">
-              <span className="text-[11px] font-bold uppercase tracking-wider">Overdue</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider">Overdue / Delayed</span>
               <AlertTriangle size={16} />
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-black text-rose-600 dark:text-rose-400">{kpis.overdue}</span>
-              <span className="text-[10px] text-rose-500 font-semibold">past target</span>
+              <span className="text-2xl font-black text-rose-600 dark:text-rose-400">{kpis.overdue + kpis.delayed}</span>
+              <span className="text-[10px] text-rose-500 font-semibold">
+                {kpis.overdue} overdue &bull; {kpis.delayed} delayed
+              </span>
             </div>
-            <p className="text-[10px] text-gray-400">Requires timeline escalation</p>
+            <p className="text-[10px] text-gray-400">Past target or task-extended</p>
           </div>
 
           {/* Card 5: Due Within 7 Days */}
@@ -561,7 +696,8 @@ export default function NpdTicketsPage() {
                     className="w-full pl-3 pr-8 py-2.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-800 text-xs md:text-sm font-semibold text-gray-800 dark:text-gray-200 outline-none focus:ring-2 focus:ring-indigo-500 appearance-none cursor-pointer"
                   >
                     <option value="all">📅 All Deadlines</option>
-                    <option value="overdue">⚠️ Overdue Only ({kpis.overdue})</option>
+                    <option value="overdue">⚠️ Overdue / Delayed ({kpis.overdue + kpis.delayed})</option>
+                    <option value="delayed">⏳ Delayed by Tasks ({kpis.delayed})</option>
                     <option value="due_today">⚡ Due Today</option>
                     <option value="next_7_days">🔥 Due Next 7 Days ({kpis.dueSoon})</option>
                     <option value="this_month">🗓️ Due This Month</option>
@@ -690,8 +826,9 @@ export default function NpdTicketsPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-gray-900 dark:text-gray-100 text-xs">
                   {filteredTickets.length > 0 ? (
-                    filteredTickets.map((ticket: any) => {
-                      const deadlineInfo = getDeadlineInfo(ticket.deadline, ticket.revised_deadline, ticket.status);
+                    filteredTickets.map((ticket: any, idx: number) => {
+                      const deadlineInfo = getDeadlineInfo(ticket);
+                      const isFirstRows = idx < 2;
                       return (
                         <tr
                           key={ticket.id}
@@ -743,7 +880,7 @@ export default function NpdTicketsPage() {
                             })()}
                           </td>
 
-                          {/* Target Deadline with Urgency Visuals */}
+                          {/* Target Deadline with Urgency & Task-Delay Visuals */}
                           <td className="px-5 py-4">
                             <div className="space-y-1">
                               <div className="flex items-center gap-1.5 text-xs font-bold text-gray-800 dark:text-gray-200">
@@ -755,19 +892,79 @@ export default function NpdTicketsPage() {
                                   Rev: {formatDateGlobal(ticket.revised_deadline)}
                                 </div>
                               )}
-                              <span
-                                className={`inline-block px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
-                                  deadlineInfo.urgency === "overdue"
-                                    ? "bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400 border-rose-300 dark:border-rose-800"
-                                    : deadlineInfo.urgency === "urgent"
-                                    ? "bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
-                                    : deadlineInfo.urgency === "soon"
-                                    ? "bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border-blue-200"
-                                    : "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-700"
-                                }`}
-                              >
-                                {deadlineInfo.badge}
-                              </span>
+                              {deadlineInfo.maxTaskDate && (
+                                <div className="text-[10px] font-bold text-orange-600 dark:text-orange-400">
+                                  Task Est: {formatDateGlobal(deadlineInfo.maxTaskDate)}
+                                </div>
+                              )}
+                              <div className="relative group/dl inline-block">
+                                <span
+                                  title={deadlineInfo.hoverTitle}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                                    deadlineInfo.urgency === "overdue"
+                                      ? "bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400 border-rose-300 dark:border-rose-800"
+                                      : deadlineInfo.urgency === "delayed"
+                                      ? "bg-orange-100 dark:bg-orange-950/50 text-orange-800 dark:text-orange-300 border-orange-300 dark:border-orange-800 cursor-help"
+                                      : deadlineInfo.urgency === "urgent"
+                                      ? "bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800"
+                                      : deadlineInfo.urgency === "soon"
+                                      ? "bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border-blue-200"
+                                      : "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-700"
+                                  }`}
+                                >
+                                  {deadlineInfo.badge}
+                                </span>
+
+                                {/* Rich Hover Tooltip explaining Task-Driven Delay */}
+                                {deadlineInfo.drivingTask && (
+                                  <div
+                                    className={`hidden group-hover/dl:block absolute left-0 ${
+                                      isFirstRows ? "top-full mt-1.5" : "bottom-full mb-1.5"
+                                    } z-50 w-72 p-3 rounded-xl bg-slate-900 dark:bg-slate-950 text-white text-[11px] shadow-xl border border-slate-700 pointer-events-none`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-700/80">
+                                      <span className="font-black text-orange-300 uppercase tracking-wider text-[10px]">
+                                        ⏳ Delayed by Task Extension
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-200 font-bold text-[10px]">
+                                        +{deadlineInfo.taskDelayDays}d
+                                      </span>
+                                    </div>
+                                    <p className="font-bold text-white leading-snug">
+                                      {deadlineInfo.drivingTask.stage_order
+                                        ? `Task #${deadlineInfo.drivingTask.stage_order}`
+                                        : `Task #${deadlineInfo.drivingTask.task_id}`}
+                                      : {deadlineInfo.drivingTask.task_details}
+                                    </p>
+                                    <div className="mt-1.5 space-y-0.5 text-[10px] text-slate-300">
+                                      <div>
+                                        Ticket Target:{" "}
+                                        <strong className="text-white">
+                                          {formatDateGlobal(ticket.revised_deadline || ticket.deadline)}
+                                        </strong>{" "}
+                                        &rarr; Task:{" "}
+                                        <strong className="text-orange-300">
+                                          {formatDateGlobal(deadlineInfo.maxTaskDate)}
+                                        </strong>
+                                      </div>
+                                      {deadlineInfo.drivingTask.owner_name && (
+                                        <div>
+                                          Owner:{" "}
+                                          <strong className="text-white">
+                                            {deadlineInfo.drivingTask.owner_name}
+                                          </strong>{" "}
+                                          &bull; {deadlineInfo.drivingTask.status}
+                                        </div>
+                                      )}
+                                      {deadlineInfo.delayedCount > 1 && (
+                                        <div className="text-slate-400 italic pt-0.5">
+                                          + {deadlineInfo.delayedCount - 1} other task(s) past target deadline
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
                             </div>
                           </td>
 
