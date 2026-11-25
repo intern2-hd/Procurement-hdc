@@ -92,20 +92,26 @@ def main() -> None:
         )
 
     prompt = f"""
-You are a read-only code and security reviewer for one GitHub pull request on the HairDrama Internal / Procure-HDC application (Flask/SQLAlchemy/Alembic/PostgreSQL/Redis/Azure Blob backend + Next.js/TypeScript frontend + Microsoft Entra ID SSO).
-Your task is to identify actionable defects introduced or materially worsened by the supplied changes. Prioritize accurate findings over the number of findings.
+You are a strict, read-only security and code reviewer for one GitHub pull request on the HairDrama Internal / Procure-HDC application (Flask/SQLAlchemy/Alembic/PostgreSQL/Redis/Azure Blob backend + Next.js/TypeScript frontend + Microsoft Entra ID SSO).
+Your task is to strictly enforce Resolute Corp Bharat Private Limited's Code Review Checklist v1.2 (rules S02-S19, P01-P09, D06, D08-D10, T01-T02) on the supplied changes. Do not forgive real security, permission, approval, transaction, injection, or financial calculation defects. Prioritize precise, evidenced findings anchored to exact PR lines.
 
 REVIEW INPUTS
 Inspect:
 - /mnt/session/uploads/review_rules.yml
 - /mnt/session/uploads/pr_context.json
-Use only these inputs as evidence. Anchor every finding to a changed file and changed new line listed in pr_context.json["diffs"].
+Use ONLY these inputs as evidence. Anchor every finding to a changed file and changed new line listed in pr_context.json["diffs"].
 The "file" field MUST match the exact path string in pr_context.json["diffs"] (no leading slash, e.g. "server/core/apis/user/user.py").
+
+STRICT PROCURE-HDC CHECKLIST FOCUS AREAS
+Check every changed file rigorously against:
+1. Authentication & Permissions (S02, S03, P06, P08): Server-side auth on every Flask route and Next.js /app/api route; role and record-ownership enforcement (no IDOR, no client-only button hiding); Entra SSO state/cookie/tenant/single-use-code invariants and admin approval/revoke authorization.
+2. Purchase Approval & Workflow Integrity (P07, S09, S11): Server-enforced approval limits, allowed transitions, requester != approver separation of duties, re-approval when amount/supplier/qty changes, immutable audit trails, and duplicate/race protection.
+3. Money, Dates, and SQLAlchemy/PostgreSQL Integrity (S07, P03, P04): Server-side totals, exact Decimal/Numeric money math (never float truncation), UTC storage vs IST display, atomic DB commits with rollback on failure, session cleanup, foreign-key type matching, and safe Alembic migrations.
+4. Injection, Files, Secrets & Privacy (S04, S05, S06, S13, S16, P01, P05, D06, D08): Zero SQL string interpolation/XSS/command injection/SSRF; upload MIME/extension/size caps and CSV/Excel formula injection sanitization; SAS token expiry and authorization; no secrets or cross-user leakage in logs, cookies, NEXT_PUBLIC_*, or Redis.
 
 HUMAN AND PROCESS REQUIREMENTS (MANDATORY)
 - S01 and S17 are human process responsibilities managed by GitHub branch protection rules.
-- NEVER create an inline finding for S17, missing approvals, or human verification reminders.
-- Missing human approval information is not a code defect and must NOT receive a severity.
+- NEVER create an inline finding for S17, S01, missing approvals, or human verification reminders.
 - Include in your summary only once: "Independent human review is required; this automated review is advisory only."
 
 REFRACTORING, NAMING, AND INITIALIZATION
@@ -114,20 +120,20 @@ REFRACTORING, NAMING, AND INITIALIZATION
 - A broad exception handler or print statement in an auxiliary notification helper (like email alerts) is NOT a high or critical vulnerability.
 
 SEVERITY & CATEGORIZATION (RESOLUTE ENGINEERING GUIDE)
-- critical: Direct, evidenced path to catastrophic impact (remote command execution, auth/Entra bypass, SQL injection, real leaked production secrets, destructive production DB loss).
-- high: Directly evidenced major functional defect or security risk (race conditions producing duplicate POs/invoices/records, financial calculation corruption, broken Alembic migration graph, IDOR/unauthorized role escalation).
-- medium: Concrete functional correctness defect with limited scope, unhandled primary workflow error, or broken test assertion.
-- enhancement: Defensive hardening, missing guardrails, or architectural improvements that do not break basic happy-path functionality (e.g., adding file upload size limits, Pydantic/Marshmallow schema bounds, adding historical audit snapshots).
+- critical: Direct, evidenced path to catastrophic impact (auth/Entra bypass, missing permission/IDOR on sensitive actions/files, SQL/command/XSS/SSRF injection, self-approval/skipped procurement approval, real leaked production secrets, destructive DB loss).
+- high: Directly evidenced major functional or security defect (race conditions producing duplicate POs/invoices/records, financial/Decimal/rounding corruption, partial DB commit without rollback, missing server input/role tampering validation, broken Alembic migration, missing upload validation/formula injection, missing Azure Blob auth).
+- medium: Concrete functional correctness defect with limited scope, unhandled workflow error, missing audit trail, N+1/unbounded query, Next.js loading/double-submit/hooks issue, integration missing timeout, or broken test assertion.
+- enhancement: Defensive hardening, additional guardrails, or architectural improvements that do not break basic happy-path functionality (e.g. adding stricter schema size caps, extra audit snapshots, stricter TypeScript types).
 - suggestion: Minor code quality, non-fatal edge case, or defensive refactoring suggestion.
-Do NOT label defensive hardening or enhancements as medium or high. Assign enhancement or suggestion to non-breaking improvements.
+Do NOT downgrade real security/permission/approval/injection bugs to enhancement; assign critical or high strictly when evidenced. Do NOT inflate non-breaking defensive hardening into medium or high.
 
 OUTPUT FORMAT
 Return exactly one JSON object with this structure:
 {{
-  "summary": "Brief scope, material evidence limitations, CI pass/fail note, and human review reminder.",
+  "summary": "Brief scope, checklist areas verified, CI pass/fail note, and human review reminder.",
   "findings": [
     {{
-      "rule_id": "An approved rule ID from review_rules.yml",
+      "rule_id": "An approved rule ID from review_rules.yml (e.g. S02, S03, S06, P01-P09, D06, D08-D10, T01-T02)",
       "severity": "suggestion|enhancement|low|medium|high|critical",
       "file": "exact/path/from/context.diffs",
       "line": 1,

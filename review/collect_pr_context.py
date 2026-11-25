@@ -342,6 +342,14 @@ for parent_path, parent_content, depth in related_queue:
 junit_suites = collect_junit_test_results()
 workflow_jobs = collect_workflow_jobs()
 
+static_analysis_findings = []
+ruff_report = Path("review/ci_results/ruff-security-report.json")
+if ruff_report.exists():
+    try:
+        static_analysis_findings = json.loads(ruff_report.read_text(encoding="utf-8"))
+    except Exception as exc:
+        static_analysis_findings = [{"parse_error": str(exc)}]
+
 context = {
     "pull_request": {
         "id": pr["number"],
@@ -367,7 +375,8 @@ context = {
         "run_id": run_id,
         "jobs": workflow_jobs,
         "junit_test_suites": junit_suites,
-        "test_evidence_source": "GitHub Actions Stage 1 & Stage 2 JUnit XML test suites plus live workflow jobs",
+        "static_analysis_findings": static_analysis_findings,
+        "test_evidence_source": "GitHub Actions Stage 1 & Stage 2 JUnit XML, Ruff security scan, and live workflow jobs",
     },
 }
 

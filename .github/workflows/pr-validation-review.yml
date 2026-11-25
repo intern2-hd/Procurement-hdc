@@ -19,7 +19,7 @@ permissions:
 env:
   REVIEW_MODE: "live"
   REVIEW_LIVE_ENABLED: "true"
-  REVIEW_RULES_VERSION: "v1.2"
+  REVIEW_RULES_VERSION: "v2.0"
   REVIEW_MAX_CONTEXT_BYTES: "12000000"
   REVIEW_ALLOWED_TARGET_BRANCHES: "dev,staging,main"
   CLAUDE_AGENT_ID: ${{ vars.CLAUDE_AGENT_ID || 'agent_01YNuE7qxrcuJPWZ1K1vyySr' }}
@@ -36,6 +36,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -49,7 +51,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends unixodbc-dev libpq-dev
 
-      - name: Install server dependencies and pytest
+      - name: Install server dependencies, pytest, and ruff
         env:
           OPENSSL_CONF: ${{ github.workspace }}/review/pip-tls12.cnf
         run: |
@@ -58,7 +60,20 @@ jobs:
             --prefer-binary \
             --timeout 60 \
             --retries 3 \
-            -r server/requirements.txt pytest
+            -r server/requirements.txt pytest ruff
+
+      - name: Run static security and correctness scan (ruff) on PR Python files
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p review/ci_results
+          CHANGED_PY=$(git diff --name-only --diff-filter=AM "origin/${GITHUB_BASE_REF}...HEAD" -- "server/*.py" "server/**/*.py" || true)
+          if [ -n "$CHANGED_PY" ]; then
+            echo "Scanning changed Python files:"
+            echo "$CHANGED_PY"
+            echo "$CHANGED_PY" | xargs python -m ruff check --select F,E9,B,S --output-format json > review/ci_results/ruff-security-report.json || true
+          else
+            echo "[]" > review/ci_results/ruff-security-report.json
+          fi
 
       - name: Run Stage 1 schema, model, route, and migration graph tests
         working-directory: server
@@ -75,12 +90,14 @@ jobs:
         run: |
           python -m pytest tests/test_app_schema.py -v --junitxml=../review/ci_results/stage1-schema-tests.xml
 
-      - name: Upload Stage 1 JUnit results
+      - name: Upload Stage 1 test and scan results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: stage1-test-results
-          path: review/ci_results/stage1-schema-tests.xml
+          path: |
+            review/ci_results/stage1-schema-tests.xml
+            review/ci_results/ruff-security-report.json
 
   integration_environment:
     name: "Stage 2 - Integrated Services, Migrations, Flask API & Next.js Build"
