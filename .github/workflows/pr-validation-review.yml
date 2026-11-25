@@ -30,7 +30,7 @@ env:
 
 jobs:
   basic_ci:
-    name: "Stage 1 - Basic CI & Schema Tests"
+    name: "Stage 1 - Basic CI, Security Scans & Schema Tests"
     runs-on: ubuntu-latest
 
     steps:
@@ -62,18 +62,72 @@ jobs:
             --retries 3 \
             -r server/requirements.txt pytest ruff
 
+      - name: Validate Python syntax and AST compilation
+        run: |
+          mkdir -p review/ci_results
+          python -m compileall -q server/ || {
+            echo "::error::Python compilation failed on one or more server files"
+            exit 1
+          }
+          echo "Python syntax validation passed across server/"
+
+      - name: Scan PR files for hardcoded secrets and credentials
+        run: |
+          python -c "
+          import re, subprocess, sys
+          from pathlib import Path
+          
+          proc = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=AM', 'origin/${{ github.base_ref }}...HEAD'], capture_output=True, text=True)
+          changed_files = [f.strip() for f in proc.stdout.splitlines() if f.strip()]
+          
+          # Regex patterns for common secret leaks
+          secret_patterns = [
+              (re.compile(r'sk-ant-api03-[A-Za-z0-9_-]{40,}'), 'Anthropic API Key'),
+              (re.compile(r'DefaultEndpointsProtocol=https?;AccountName=[^;]+;AccountKey=[A-Za-z0-9+/=]{40,}'), 'Azure Storage Connection String with Key'),
+              (re.compile(r'-----BEGIN (?:RSA |EC )?PRIVATE KEY-----'), 'Private Key Block'),
+              (re.compile(r'ghp_[A-Za-z0-9]{36}'), 'GitHub Personal Access Token'),
+          ]
+          
+          found_secrets = []
+          for fpath in changed_files:
+              p = Path(fpath)
+              # Exclude documentation, test fixtures, and review scripts
+              if not p.is_file() or 'review/' in fpath or fpath.endswith('.md'):
+                  continue
+              try:
+                  content = p.read_text(encoding='utf-8', errors='replace')
+                  for pattern, desc in secret_patterns:
+                      if pattern.search(content):
+                          found_secrets.append(f'{fpath}: Leaked {desc}')
+              except Exception:
+                  pass
+          
+          if found_secrets:
+              print('::error::Found hardcoded secrets in changed files:')
+              for s in found_secrets:
+                  print(f'  - {s}')
+              sys.exit(1)
+          print('Secret scanning passed: no hardcoded credentials found in PR changes.')
+          "
+
       - name: Run static security and correctness scan (ruff) on PR Python files
         if: github.event_name == 'pull_request'
         run: |
           mkdir -p review/ci_results
           CHANGED_PY=$(git diff --name-only --diff-filter=AM "origin/${GITHUB_BASE_REF}...HEAD" -- "server/*.py" "server/**/*.py" || true)
           if [ -n "$CHANGED_PY" ]; then
-            echo "Scanning changed Python files:"
+            echo "Scanning changed Python files with Ruff (Flake8, Bugbear, Bandit Security):"
             echo "$CHANGED_PY"
             echo "$CHANGED_PY" | xargs python -m ruff check --select F,E9,B,S --output-format json > review/ci_results/ruff-security-report.json || true
+            # Also print human-readable summary
+            echo "$CHANGED_PY" | xargs python -m ruff check --select F,E9,B,S || true
           else
             echo "[]" > review/ci_results/ruff-security-report.json
           fi
+
+      - name: Run review pipeline rules and validator tests
+        run: |
+          python review/test_review_pipeline.py
 
       - name: Run Stage 1 schema, model, route, and migration graph tests
         working-directory: server
@@ -261,19 +315,22 @@ jobs:
             kill "$(cat review/ci_results/flask-api.pid)" || true
           fi
 
-      - name: Set up Node.js 20 for Frontend build check
+      - name: Set up Node.js 20 for Frontend build and TypeScript check
         uses: actions/setup-node@v4
         with:
           node-version: "20"
           cache: "npm"
           cache-dependency-path: client/package-lock.json
 
-      - name: Install Frontend dependencies and verify Next.js build
+      - name: Install Frontend dependencies, type check, and build Next.js
         working-directory: client
         env:
           NEXT_PUBLIC_API_BASE_URL: "http://127.0.0.1:8000"
         run: |
           npm install
+          npx tsc --noEmit || {
+            echo "::warning::TypeScript type-check reported issues"
+          }
           npm run build
 
       - name: Upload Stage 2 test results and API startup log
@@ -352,6 +409,39 @@ jobs:
           REVIEW_KEY: ${{ steps.preflight.outputs.REVIEW_KEY }}
         run: |
           python review/post_github_comments.py
+
+      - name: Enforce PR Review Findings Gate (Merge Blocking)
+        if: steps.preflight.outputs.SHOULD_CALL == 'true'
+        run: |
+          python -c '
+          import json, sys
+          from pathlib import Path
+          
+          p = Path("review/review_result.json")
+          if not p.exists():
+              print("No review/review_result.json found to enforce.")
+              sys.exit(0)
+          
+          data = json.loads(p.read_text(encoding="utf-8"))
+          findings = data.get("findings", [])
+          blocking = [f for f in findings if str(f.get("severity", "")).lower() in ("critical", "high")]
+          
+          print(f"Total findings validated: {len(findings)}")
+          print(f"Blocking findings (CRITICAL or HIGH): {len(blocking)}")
+          
+          if blocking:
+              print("::error::PR Review Gate FAILED: Found CRITICAL or HIGH severity issues that block merge:")
+              for b in blocking:
+                  sev = str(b.get("severity", "")).upper()
+                  rid = b.get("rule_id", "UNKNOWN")
+                  fpath = b.get("file", "unknown")
+                  line = b.get("line", "?")
+                  title = b.get("title", "Untitled finding")
+                  print(f"  ::error file={fpath},line={line}::[{sev}] [{rid}] {title}")
+              sys.exit(1)
+          
+          print("PR Review Gate PASSED: 0 blocking issues. PR meets Resolute standards.")
+          '
 
       - name: Upload Claude review artifacts
         if: always()

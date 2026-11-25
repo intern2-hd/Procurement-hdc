@@ -78,6 +78,7 @@ def test_flask_app_models_and_routes_register():
 
 def test_marshmallow_schemas_instantiate():
     """Verify core Marshmallow schemas import and instantiate cleanly."""
+    import core.server  # noqa: F401
     from core.apis.dashboard.schemas import (
         InventoryDashboardSchema,
         InventoryScorecardResponseSchema,

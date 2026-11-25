@@ -26,11 +26,8 @@ headers = {
     "X-GitHub-Api-Version": "2022-11-28",
 }
 
-marker = (
-    f"<!-- claude-pr-review:{review_key} -->"
-    if review_key
-    else "<!-- claude-pr-review -->"
-)
+commit_marker = f"<!-- claude-pr-review:{head_sha} -->"
+run_marker = f"<!-- claude-pr-review:{head_sha}:{review_key} -->" if review_key else commit_marker
 
 issue_comments_url = f"{api_base}/repos/{repo}/issues/{pr_number}/comments"
 review_comments_url = f"{api_base}/repos/{repo}/pulls/{pr_number}/comments"
@@ -59,12 +56,13 @@ existing_review_comments = fetch_paginated(review_comments_url)
 
 
 def summary_already_posted() -> bool:
-    return any(marker in (c.get("body") or "") for c in existing_issue_comments)
+    return any(commit_marker in (c.get("body") or "") for c in existing_issue_comments)
 
 
 def inline_already_posted(file_path: str, line: int) -> bool:
     for c in existing_review_comments:
-        if marker in (c.get("body") or "") and c.get("path") == file_path and c.get("line") == line:
+        body = c.get("body") or ""
+        if commit_marker in body and c.get("path") == file_path and c.get("line") == line:
             return True
     return False
 
@@ -79,11 +77,16 @@ def post_issue_comment(body: str, label: str) -> None:
 summary = str(result.get("summary", "")).strip()
 findings = result.get("findings", [])
 
-# 1. Post top-level summary comment if not already posted
+# 1. Post top-level summary comment if not already posted for this commit
 if summary_already_posted():
-    print("Summary comment for this review key already exists. Skipping duplicate summary.")
+    print(f"Summary comment for commit {head_sha[:7]} already exists. Skipping duplicate summary.")
 else:
-    post_issue_comment(f"## Claude PR Review\n\n{summary}\n\n{marker}", "summary")
+    summary_body = (
+        f"## Claude PR Code Review (Commit: `{head_sha[:7]}`)\n\n"
+        f"{summary}\n\n"
+        f"{run_marker}"
+    )
+    post_issue_comment(summary_body, "summary")
 
 # 2. Post inline finding comments
 new_comments_posted = 0
@@ -94,21 +97,32 @@ for index, finding in enumerate(findings, start=1):
     line = int(finding["line"])
 
     if inline_already_posted(file_path, line):
-        print(f"Finding at {file_path}:{line} already exists. Skipping duplicate.")
+        print(f"Finding at {file_path}:{line} already exists for commit {head_sha[:7]}. Skipping duplicate.")
         continue
 
     severity_str = str(finding.get("severity", "medium")).upper()
     rule_id = str(finding.get("rule_id", "")).strip()
     title_str = str(finding.get("title", "")).strip()
-    explanation_str = str(finding.get("explanation", "")).strip()
+    confidence_str = str(finding.get("confidence", "confirmed")).replace("_", " ").title()
+
+    evidence_str = str(finding.get("evidence", finding.get("explanation", ""))).strip()
+    impact_str = str(finding.get("impact", "")).strip()
     recommendation_str = str(finding.get("recommendation", "")).strip()
 
-    body = (
-        f"**{severity_str} [{rule_id}]: {title_str}**\n\n"
-        f"{explanation_str}\n\n"
-        f"**Fix:** {recommendation_str}\n\n"
-        f"{marker}"
-    )
+    body_parts = [
+        f"**{severity_str} [{rule_id}]: {title_str}**",
+        f"*Confidence: {confidence_str}*",
+    ]
+
+    if evidence_str:
+        body_parts.append(f"**Evidence:**\n```\n{evidence_str}\n```")
+    if impact_str:
+        body_parts.append(f"**Impact:** {impact_str}")
+    if recommendation_str:
+        body_parts.append(f"**Remediation:**\n{recommendation_str}")
+
+    body_parts.append(run_marker)
+    body = "\n\n".join(body_parts)
 
     payload = {
         "body": body,
@@ -123,7 +137,6 @@ for index, finding in enumerate(findings, start=1):
         print(f"Posted GitHub inline comment: finding {index} ({file_path}:{line})")
         new_comments_posted += 1
     elif resp.status_code == 422:
-        # GitHub rejects inline comments if the diff line is outside visible hunk range; fall back safely.
         print(
             f"Warning: GitHub rejected inline placement for {file_path}:{line} (HTTP 422). "
             "Posting in fallback summary comment."
@@ -137,7 +150,7 @@ for index, finding in enumerate(findings, start=1):
 
 if fallback_notes:
     fallback_body = (
-        "## Additional Findings (Outside Inline Diff Placement)\n\n"
+        f"## Additional Findings (Outside Direct Diff Hunks - `{head_sha[:7]}`)\n\n"
         + "\n---\n".join(fallback_notes)
     )
     post_issue_comment(fallback_body, "fallback findings")
