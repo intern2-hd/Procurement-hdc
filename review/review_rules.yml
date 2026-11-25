@@ -1,0 +1,253 @@
+version: "1.2"
+repository: "procure-hdc"
+
+review_policy:
+  evidence_required: true
+  direct_changed_code_required_for_high_or_critical: true
+  missing_context_action: "no_finding_or_low_insufficient_evidence"
+  never_infer_from_absence:
+    - global middleware
+    - blueprint decorators outside changed file
+    - repository or service authorization unless shown
+    - deployment configuration
+    - test coverage not present in supplied CI evidence
+  line_reference:
+    must_match_changed_new_lines: true
+  human_process_rules:
+    ids: [S01, S17]
+    instruction: "S01 and S17 are human-only repository and peer approval requirements. Never create inline findings for them. Mention human review only once in PR summary."
+
+rules:
+  # Local test-code review rules
+  - id: T01
+    title: Verify test assertions detect incorrect results
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Inspect changed tests even when CI passes. Compare the expected value created
+      by setup with the actual value checked after the operation. Report only when an
+      assertion demonstrably accepts a specific incorrect value that violates the test intent.
+      Give a concrete incorrect value that passes the assertion.
+    required_evidence: [changed_assertion, expected_value_from_setup_or_contract, incorrect_result_accepted]
+
+  - id: T02
+    title: Verify test data isolation and cleanup ownership
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Trace identifiers from changed test setup into database writes, unique indexes,
+      lookups and cleanup. Report only when supplied code proves concurrent collision in
+      shared storage or destructive cleanup affecting other tests.
+    required_evidence: [changed_test_setup_or_cleanup, affected_write_or_lookup, isolation_or_uniqueness_evidence]
+
+  # Core security rules
+  - id: S02
+    title: Verify authentication
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: "Report only when changed code directly exposes or bypasses a protected route without authentication."
+    required_evidence: [changed_route_or_handler, authentication_path, insecure_execution_path]
+    cannot_conclude_from_absence: [global_middleware, blueprint_decorators, application_security_config]
+
+  - id: S03
+    title: Verify authorization and record access
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: "Report only when changed code directly permits unauthorized role actions or cross-tenant/cross-user access without an enforced check."
+    required_evidence: [changed_handler_or_service, authorization_input_or_check, insecure_execution_path]
+    cannot_conclude_from_absence: [repository_internals, service_internals, global_authorization]
+
+  - id: S04
+    title: Verify secrets and sensitive data are not exposed
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: "Report only when changed code directly leaks or hardcodes real production secrets, passwords, or private API keys. Do not report documented CI dummy values or test fixtures."
+    required_evidence: [changed_line, direct_secret_or_sensitive_value]
+
+  - id: S05
+    title: Verify server-side input validation
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Report only when changed request handling accepts an invalid, unbounded, or unvalidated field directly consumed by backend logic."
+    required_evidence: [changed_input_boundary, invalid_input_path, direct_effect]
+
+  - id: S06
+    title: Verify query and command injection safety
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: "Report only when changed code directly interpolates untrusted input into raw SQL (e.g. text()), shell command, or external request without parameterized binding."
+    required_evidence: [changed_sink, untrusted_input_source, unsafe_construction]
+
+  - id: S07
+    title: Verify financial amounts, quantities, and date handling
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: "Report when currency, invoice totals, or tax calculations lose precision through truncation or float drift, or when timezone shifts alter date-only values."
+    required_evidence: [changed_calculation_or_date, incorrect_type_or_shift, direct_financial_effect]
+
+  - id: S08
+    title: Verify safe error handling
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: low
+    instruction: >-
+      Report when changed error handling exposes internal secrets/stack traces to callers,
+      or silently swallows core transaction failures. Swallowing auxiliary notification errors
+      (like email logging) is low severity. Lazy initialization is not a defect.
+    required_evidence: [changed_exception_or_response_path, direct_exposure_or_suppression]
+
+  - id: S09
+    title: Verify audit trail
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Report when changed code performs critical procurement approvals, invoice bookings, stock adjustments, or access grants without recording user identity and timestamp."
+    required_evidence: [changed_approval_or_mutation_action, missing_audit_record]
+
+  - id: S10
+    title: Verify pagination and query volume limits
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Report when changed queries fetch unbounded collections without limits or pagination where dataset growth can exhaust memory."
+    required_evidence: [changed_query_path, unbounded_fetch_evidence]
+
+  - id: S11
+    title: Verify duplicate and concurrent update handling
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: "Report only when changed write logic directly permits duplicate insertion or silent overwrite of core business records (POs, invoices, stock adjustments, access requests)."
+    required_evidence: [changed_write_path, duplicate_or_concurrency_condition, direct_data_effect]
+
+  - id: S13
+    title: Verify secure transport and origin restrictions
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Report when changed configuration introduces insecure transport or weakens origin/CSRF protections."
+    required_evidence: [changed_transport_or_cors_setting, insecure_configuration]
+
+  - id: S16
+    title: Verify upload, import, and download safety
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: "Report only when changed file upload/import/download handling lacks required type checks, path-traversal prevention, size guardrails, or authorization."
+    required_evidence: [changed_file_boundary, untrusted_file_input, direct_risk]
+
+  - id: S19
+    title: Verify record cancellation and deletion integrity
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: "Report when deletion or cancellation orphans linked records, inventory, or required audit trails."
+    required_evidence: [changed_deletion_path, orphaned_data_or_history_loss]
+
+  # HairDrama / Procure-HDC domain-specific rules
+  - id: D01
+    title: Verify Flask and Marshmallow response safety
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Report when Flask endpoints serialize raw user/secret attributes (password hashes, internal tokens) instead of explicitly projecting safe fields."
+    required_evidence: [changed_endpoint_or_schema, leaked_model_field]
+
+  - id: D02
+    title: Verify Microsoft Entra ID and Access Request security
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: "Verify changed Entra auth/callback/exchange or access-request approval code preserves state/cookie binding, tenant ID validation, and role restrictions (e.g. preventing unauthorized access or unapproved sign-in)."
+    required_evidence: [changed_auth_or_access_path, security_invariant_broken]
+
+  - id: D03
+    title: Verify PostgreSQL, SQLAlchemy transaction, and Alembic migration safety
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: "Check changed SQLAlchemy transactions (missing commit/rollback on failure, detached instances) and Alembic migrations (broken down_revision, non-idempotent schema drops, missing foreign key/nullability safety)."
+    required_evidence: [changed_db_or_migration_code, correctness_or_data_loss_risk]
+
+  - id: D04
+    title: Verify SQLAlchemy query performance and connection pool hygiene
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Check changed endpoints for severe N+1 DB queries inside loops or long-held DB sessions across slow network/file I/O that can exhaust SQLAlchemy pool_size."
+    required_evidence: [changed_query_loop_or_session, pool_or_n_plus_1_impact]
+
+  - id: D05
+    title: Verify external integration safety (Vinculum, SMTP, Graph)
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Check changed outbound HTTP calls (Vinculum, Graph) for missing timeouts, silent failure masking on critical syncs, or inconsistent env var keys."
+    required_evidence: [changed_integration_call, missing_timeout_or_error_handling]
+
+  - id: D06
+    title: Verify Redis expiry, key isolation, and cluster compatibility
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Check changed Redis keys for missing TTLs, cross-user key collisions, or cluster-incompatible patterns."
+    required_evidence: [changed_redis_operation, key_or_ttl_issue]
+
+  - id: D07
+    title: Verify Next.js client security and frontend integrity
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: "Check changed TypeScript/Next.js files for unsafe dangerouslySetInnerHTML/XSS, leaking server secrets into client bundles, broken auth redirects, or unhandled API error states."
+    required_evidence: [changed_frontend_code, concrete_ui_or_security_defect]
+
+  - id: D08
+    title: Verify Azure Blob document privacy and SAS links
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: "Report when changed Azure Blob operations generate permanent/overly long SAS tokens, allow arbitrary blob-path traversal, or expose private documents without authorization."
+    required_evidence: [changed_blob_operation, missing_access_or_expiry_control]
+
+  # CI / Test evidence rules
+  - id: S14
+    title: Verify tests cover changed behavior
+    applies_to: [procure-hdc]
+    type: ci_evidence
+    severity: high
+    instruction: "Use only test results tied to the PR head SHA. Do not infer coverage or failure from unrelated runs."
+    required_evidence: [changed_behavior, same_commit_test_result]
+
+  - id: S15
+    title: Verify automatic checks passed
+    applies_to: [procure-hdc]
+    type: ci_evidence
+    severity: high
+    instruction: "Report failure only when supplied CI evidence for the PR head SHA explicitly failed."
+    required_evidence: [head_sha, pipeline_result]
+
+non_negotiable:
+  - never approve leaked secrets
+  - never approve bypassed authorization
+  - never approve destructive production database behavior
+  - never treat Claude output as merge approval
+  - never output S17 as an inline finding
+
+output:
+  format: json
+  required_fields:
+    - rule_id
+    - severity
+    - file
+    - line
+    - title
+    - explanation
+    - recommendation
