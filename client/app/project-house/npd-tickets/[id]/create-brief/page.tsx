@@ -5,16 +5,17 @@ import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { toast } from "sonner";
-import { ArrowLeft, Send, Save, CheckCircle, Clock, AlertCircle } from "lucide-react";
+import { ArrowLeft, Send, Save, CheckCircle, Clock, AlertCircle, Upload, Image as ImageIcon, XCircle, Eye } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
 import Link from "next/link";
 import useStore from "@/stores/authStore";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 
 const DELIVERABLES = [
   "Packaging Box", "Product Label", "Container Label", 
-  "Packaging Insert", "Website PDP Images", "Marketplace PDP Images",
+  "Website PDP Images", "Marketplace PDP Images",
   "Website PDP Written Content", "Marketplace Listing Content", "Amazon A+ Content",
   "Meta Description", "Banner", "Social Media Assets", "Other"
 ];
@@ -34,6 +35,7 @@ const schema = z.object({
   mandatory_info: z.string().optional(),
   design_direction: z.string().optional(),
   reference_links: z.string().optional(),
+  reference_images: z.array(z.any()).optional(),
   design_type: z.string().optional(),
   packaging_type: z.string().optional(),
   container_label_type: z.string().optional(),
@@ -62,6 +64,8 @@ export default function CreateCreativeBriefPage() {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDrafting, setIsDrafting] = useState(false);
+  const [isUploadingRefImages, setIsUploadingRefImages] = useState(false);
+  const [activePreviewImage, setActivePreviewImage] = useState<{ url: string; name?: string } | null>(null);
 
   // Fetch ticket details
   const { data: ticketRes, isLoading: isTicketLoading } = useQuery({
@@ -105,6 +109,7 @@ export default function CreateCreativeBriefPage() {
       mandatory_info: "",
       design_direction: "",
       reference_links: "",
+      reference_images: [],
       design_type: "",
       packaging_type: "",
       container_label_type: "",
@@ -150,6 +155,7 @@ export default function CreateCreativeBriefPage() {
         mandatory_info: existingBrief.mandatory_info || "",
         design_direction: existingBrief.design_direction || "",
         reference_links: existingBrief.reference_links || "",
+        reference_images: existingBrief.reference_images || [],
         design_type: existingBrief.design_type || "",
         packaging_type: existingBrief.packaging_type || "",
         container_label_type: existingBrief.container_label_type || "",
@@ -177,7 +183,7 @@ export default function CreateCreativeBriefPage() {
       product_info: !!(formValues.product_name && formValues.sku_code),
       target_audience: !!(formValues.target_audience || formValues.audience_insights),
       key_comm: !!(formValues.features_usp || formValues.mandatory_info),
-      creative_brief: !!(formValues.design_direction || formValues.reference_links || formValues.design_type),
+      creative_brief: !!(formValues.design_direction || formValues.reference_links || (formValues.reference_images && formValues.reference_images.length > 0) || formValues.design_type),
       packaging: !!(formValues.dimensions),
       pdp_req: !!(formValues.pdp_image_req || formValues.amazon_a_plus_req),
       written_content: !!(formValues.tone_of_voice || formValues.seo_keywords || formValues.meta_description),
@@ -201,6 +207,30 @@ export default function CreateCreativeBriefPage() {
     { id: "timelines", label: "11. Timelines" },
     { id: "additional_context", label: "12. Additional Context" },
   ];
+
+  const handleUploadRefImages = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setIsUploadingRefImages(true);
+    const toastId = toast.loading(`Uploading ${files.length} reference image(s)...`);
+    try {
+      const formData = new FormData();
+      for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+      }
+      const res = await NpdTicketServices.uploadCreativeBriefReferenceImage(ticketId, formData);
+      const uploaded = res?.files || (res?.url ? [{ url: res.url, name: "Reference Image" }] : []);
+      const current = formValues.reference_images || [];
+      setValue("reference_images", [...current, ...uploaded]);
+      toast.success(`Attached ${uploaded.length} reference image(s)!`, { id: toastId });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to upload reference image(s)", { id: toastId });
+    } finally {
+      setIsUploadingRefImages(false);
+      e.target.value = "";
+    }
+  };
 
   const handleSave = async (data: BriefFormType, isDraft: boolean) => {
     if (isDraft) setIsDrafting(true);
@@ -453,6 +483,76 @@ export default function CreateCreativeBriefPage() {
                     <textarea {...register("reference_links")} rows={3} placeholder="Paste links (Pinterest, Drive, etc.)" className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white text-sm outline-none resize-none" />
                   </div>
 
+                  {/* Reference Images Dropzone & Thumbnails */}
+                  <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-bold text-gray-700 dark:text-gray-300 flex items-center gap-1.5">
+                        <ImageIcon size={14} className="text-purple-500" />
+                        <span>Reference / Inspiration Images</span>
+                      </label>
+                      <span className="text-[10px] font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
+                        {formValues.reference_images?.length || 0} attached
+                      </span>
+                    </div>
+
+                    <div className="border-2 border-dashed border-gray-200 dark:border-gray-700 hover:border-purple-400 dark:hover:border-purple-600 rounded-xl p-3 bg-gray-50/50 dark:bg-gray-800/20 text-center transition-all">
+                      <div className="flex flex-col items-center justify-center gap-1">
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 font-medium">
+                          Upload visual mood references, benchmark photos, or sketches
+                        </p>
+                        <label className="cursor-pointer inline-flex items-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold shadow-xs active:scale-95 transition-all mt-1">
+                          <Upload size={12} />
+                          <span>{isUploadingRefImages ? "Uploading..." : "Attach Reference Images"}</span>
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/*"
+                            className="hidden"
+                            onChange={handleUploadRefImages}
+                            disabled={isUploadingRefImages}
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    {formValues.reference_images && formValues.reference_images.length > 0 && (
+                      <div className="flex items-center gap-2 flex-wrap pt-1 max-h-36 overflow-y-auto p-1.5 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-200 dark:border-gray-700">
+                        {formValues.reference_images.map((img: any, idx: number) => {
+                          const imgUrl = typeof img === "string" ? img : img?.url;
+                          const imgName = typeof img === "string" ? `Ref Image ${idx + 1}` : (img?.name || `Ref Image ${idx + 1}`);
+                          return (
+                            <div
+                              key={idx}
+                              className="relative group w-14 h-14 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0 shadow-xs"
+                            >
+                              <img
+                                src={imgUrl}
+                                alt={imgName}
+                                className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform"
+                                onClick={() => setActivePreviewImage({ url: imgUrl, name: imgName })}
+                                title="Click to view full preview"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const current = formValues.reference_images || [];
+                                  setValue(
+                                    "reference_images",
+                                    current.filter((_, i) => i !== idx)
+                                  );
+                                }}
+                                className="absolute top-0.5 right-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded-full p-0.5 opacity-90 hover:opacity-100 shadow-md transition-all"
+                                title="Remove image"
+                              >
+                                <XCircle size={12} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
                   <div className="space-y-1.5">
                     <label className="text-xs font-bold text-gray-700 dark:text-gray-300">Design Type</label>
                     <select {...register("design_type")} className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white text-sm outline-none">
@@ -679,6 +779,34 @@ export default function CreateCreativeBriefPage() {
           </div>
         </div>
       </div>
+
+      {/* Image Preview Modal */}
+      {activePreviewImage && (
+        <Dialog open={!!activePreviewImage} onOpenChange={(open) => !open && setActivePreviewImage(null)}>
+          <DialogContent className="max-w-3xl p-2 bg-black/95 border-gray-800 text-white overflow-hidden">
+            <div className="relative flex flex-col items-center">
+              <div className="w-full flex items-center justify-between p-3 border-b border-gray-800 text-xs">
+                <span className="font-bold truncate max-w-[80%]">{activePreviewImage.name || "Reference Image"}</span>
+                <a
+                  href={activePreviewImage.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-blue-400 hover:text-blue-300 underline font-semibold flex items-center gap-1"
+                >
+                  <Eye size={13} /> Open full size
+                </a>
+              </div>
+              <div className="p-4 max-h-[80vh] flex items-center justify-center overflow-auto">
+                <img
+                  src={activePreviewImage.url}
+                  alt={activePreviewImage.name || "Preview"}
+                  className="max-h-[72vh] max-w-full object-contain rounded-lg shadow-2xl"
+                />
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

@@ -729,7 +729,9 @@ def generate_exclusive_excel(user_id, user_role, file_id):
 
         # Currency normalization: Vinculum expects standard ISO currency codes (EUR, USD, INR, GBP)
         raw_currency = (file_record.currency or "USD").upper().strip()
-        normalized_currency = raw_currency if raw_currency in ["EUR", "USD", "INR", "GBP"] else "USD"
+        normalized_currency = (
+            raw_currency if raw_currency in ["EUR", "USD", "INR", "GBP"] else "USD"
+        )
 
         # 3. Excel Setup
         wb = Workbook()
@@ -1917,6 +1919,10 @@ def save_commercial_invoice_details(user_id, user_role, file_id):
             file_record.exchange_rate = (
                 float(val) if (val is not None and str(val).strip() != "") else None
             )
+        if "bill_email" in data and data.get("bill_email") is not None:
+            file_record.bill_email = str(data.get("bill_email")).strip()
+        elif "email" in data and data.get("email") is not None:
+            file_record.bill_email = str(data.get("email")).strip()
 
         # Invalidate the previously generated PDF url so we regenerate on next click
         file_record.commercial_invoice_pdf_url = None
@@ -1932,6 +1938,7 @@ def save_commercial_invoice_details(user_id, user_role, file_id):
                 "csb_type": file_record.csb_type,
                 "fedex_ewaybill_no": file_record.fedex_ewaybill_no,
                 "exchange_rate": file_record.exchange_rate,
+                "bill_email": file_record.bill_email,
             },
             200,
         )
@@ -1976,14 +1983,16 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 file_record.exchange_rate = (
                     float(val) if (val is not None and str(val).strip() != "") else None
                 )
+            if "bill_email" in data and data.get("bill_email") is not None:
+                file_record.bill_email = str(data.get("bill_email")).strip()
+            elif "email" in data and data.get("email") is not None:
+                file_record.bill_email = str(data.get("email")).strip()
             db.session.flush()
 
         ticket_id = file_record.ticket_id
         ticket = Ticket.query.get(ticket_id)
         channel_lower = (
-            ticket.channel.lower().strip()
-            if (ticket and ticket.channel)
-            else ""
+            ticket.channel.lower().strip() if (ticket and ticket.channel) else ""
         )
         is_exports_exclusive = channel_lower == "exports-exclusive"
         is_export_orders = channel_lower == "export-orders"
@@ -2152,6 +2161,12 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             Paragraph("SHIPPER'S TAX NUMBER: GST24AAGCH4798B1ZK", normal),
         ]
 
+        recipient_email = (
+            file_record.bill_email.strip()
+            if (file_record.bill_email and str(file_record.bill_email).strip())
+            else None
+        )
+
         if is_exports_exclusive:
             recipient_name = "Carolyn Butler"
             recipient_namee = "The Many Company"
@@ -2170,9 +2185,17 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                     f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}",
                     normal,
                 ),
-                Paragraph("Importer on Record: Hair Drama USA Inc.", normal),
-                Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
             ]
+            if recipient_email:
+                recipient_content.append(
+                    Paragraph(f"EMAIL: {recipient_email}", normal)
+                )
+            recipient_content.extend(
+                [
+                    Paragraph("Importer on Record: Hair Drama USA Inc.", normal),
+                    Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
+                ]
+            )
         else:
             # Build list of recipient names, strictly excluding "HAIR DRAMA FASHION FZCO"
             recipient_names = []
@@ -2207,6 +2230,10 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                     ),
                 ]
             )
+            if recipient_email:
+                recipient_content.append(
+                    Paragraph(f"EMAIL: {recipient_email}", normal)
+                )
 
         shipper_recipient_data = [[shipper_content, recipient_content]]
         shipper_recipient_table = Table(
@@ -2664,9 +2691,7 @@ def get_live_exchange_rate(user_id, user_role, base_currency):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@Export_Order_File_Processing.route(
-    "/commercial-invoices", methods=["GET"]
-)
+@Export_Order_File_Processing.route("/commercial-invoices", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_commercial_invoices(user_id, user_role):
@@ -2681,7 +2706,9 @@ def get_commercial_invoices(user_id, user_role):
         if channel and channel != "All":
             query = query.filter(Ticket.channel == channel)
         else:
-            query = query.filter(Ticket.channel.in_(["Export-orders", "Exports-Exclusive"]))
+            query = query.filter(
+                Ticket.channel.in_(["Export-orders", "Exports-Exclusive"])
+            )
 
         if month_str:
             try:
@@ -2690,8 +2717,11 @@ def get_commercial_invoices(user_id, user_role):
                     end_date = start_date.replace(year=start_date.year + 1, month=1)
                 else:
                     end_date = start_date.replace(month=start_date.month + 1)
-                
-                query = query.filter(ExportOrderFile.uploaded_at >= start_date, ExportOrderFile.uploaded_at < end_date)
+
+                query = query.filter(
+                    ExportOrderFile.uploaded_at >= start_date,
+                    ExportOrderFile.uploaded_at < end_date,
+                )
             except ValueError:
                 pass
 
@@ -2700,16 +2730,26 @@ def get_commercial_invoices(user_id, user_role):
 
         for file_record, ticket in results:
             if file_record.commercial_invoice_pdf_url:
-                response_data.append({
-                    "id": file_record.id,
-                    "ticket_id": ticket.project_id,
-                    "currency": (file_record.currency or ticket.currency or "USD").upper().strip(),
-                    "external_order_number": file_record.external_order_number,
-                    "commercial_invoice_number": file_record.commercial_invoice_number,
-                    "channel": ticket.channel,
-                    "uploaded_at": file_record.uploaded_at.strftime("%Y-%m-%d %H:%M:%S") if file_record.uploaded_at else None,
-                    "commercial_invoice_pdf_url": get_sas_url(file_record.commercial_invoice_pdf_url)
-                })
+                response_data.append(
+                    {
+                        "id": file_record.id,
+                        "ticket_id": ticket.project_id,
+                        "currency": (file_record.currency or ticket.currency or "USD")
+                        .upper()
+                        .strip(),
+                        "external_order_number": file_record.external_order_number,
+                        "commercial_invoice_number": file_record.commercial_invoice_number,
+                        "channel": ticket.channel,
+                        "uploaded_at": (
+                            file_record.uploaded_at.strftime("%Y-%m-%d %H:%M:%S")
+                            if file_record.uploaded_at
+                            else None
+                        ),
+                        "commercial_invoice_pdf_url": get_sas_url(
+                            file_record.commercial_invoice_pdf_url, as_attachment=True
+                        ),
+                    }
+                )
 
         return APIResponse.respond(response_data, 200)
     except Exception as e:

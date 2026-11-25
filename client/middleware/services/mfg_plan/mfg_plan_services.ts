@@ -149,12 +149,14 @@ export class ManufacturingPlanService {
 
     /**
      * Adjust Available Stock for a Product / SKU.
-     * Restricted to Role 7 (Dev) or User IDs 11 & 466.
+     * Restricted to Role 7 (Dev) or User IDs 11, 16 & 466.
      */
     public static adjustStock(data: {
         sku_id: number;
         new_stock: number;
         remarks?: string;
+        plan_id?: number;
+        action_source?: string;
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: "POST",
@@ -162,10 +164,43 @@ export class ManufacturingPlanService {
             body: data,
             errors: {
                 400: "Bad Request - Invalid Stock",
-                403: "Unauthorized - Role 7 or User 11/466 required",
+                403: "Unauthorized - Role 7 or User 11/16/466 required",
                 404: "Product Not Found",
                 500: "Internal Server Error",
             },
+        });
+    }
+
+    /**
+     * Get paginated Stock Adjustment History audit log.
+     */
+    public static getStockAdjustmentHistory(params?: {
+        sku_id?: number;
+        sku?: string;
+        plan_id?: number;
+        updated_by?: number;
+        search?: string;
+        page?: number;
+        limit?: number;
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/stock-adjustment-history",
+            query: params,
+        });
+    }
+
+    /**
+     * Get aggregated Stock Adjustment stats per SKU for dashboard.
+     */
+    public static getStockAdjustmentSummary(params?: {
+        search?: string;
+        limit?: number;
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/stock-adjustment-summary",
+            query: params,
         });
     }
 
@@ -205,13 +240,18 @@ export class ManufacturingPlanService {
   }
 
 public static updatePlanItems(
-    planId: number, 
-    data: { items: Array<{ item_id: number; raw_qty: number; remark?: string }> }
+    planId: number,
+    data: {
+        items: Array<
+            | { item_id: number; raw_qty: number; remark?: string }
+            | { sku_id: number; qty: number; ticket_id?: number; remark?: string }
+        >;
+    }
 ): CancelablePromise<any> {
     return __request(OpenAPI, {
         method: "PUT",
         // FIXED: Added backtick and closed the string correctly
-        url: `/worker/manufacturing-plan/update-plan-items/${planId}`, 
+        url: `/worker/manufacturing-plan/update-plan-items/${planId}`,
         body: data, // No need to spread if the backend expects { items: [...] }
         errors: {
             400: "Bad Request",
@@ -705,6 +745,19 @@ public static saveTallyVoucher(
             errors: {
                 400: "Bad Request",
                 404: "Not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static syncBatchBom(payload: { manifest_id?: number; dispatch_id?: number }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/sync-batch-bom",
+            body: payload,
+            errors: {
+                400: "Invalid request",
+                404: "Batch or manifest not found",
                 500: "Internal Server Error",
             },
         });

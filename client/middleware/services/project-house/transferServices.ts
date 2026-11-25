@@ -88,11 +88,24 @@ export class TransferServices {
     });
   }
 
-  public static receiveTransfer(transferId: number, skus: any[]): CancelablePromise<any> {
+  public static receiveTransfer(transferId: number, skus: any[], vinculumBatchId?: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PUT",
       url: `/project/transfer/${transferId}/receive`,
-      body: { skus },
+      body: { skus, vinculum_batch_id: vinculumBatchId },
+      errors: {
+        400: `Bad Request.`,
+        404: `Transfer not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static updateVinculumBatch(transferId: number, vinculumBatchId: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/transfer/${transferId}/vinculum-batch`,
+      body: { vinculum_batch_id: vinculumBatchId },
       errors: {
         400: `Bad Request.`,
         404: `Transfer not found.`,

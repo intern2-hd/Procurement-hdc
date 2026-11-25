@@ -54,6 +54,7 @@ from core.models.procurement.QC_Batch import (
     QCReviewImage,
 )
 from core.models.procurement.porter import Porter, PorterReceipt
+from core.models.procurement.service_invoice import ServiceInvoice
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 from core.models.warehouse.cycle_count import (
     ProductBinStock,
@@ -94,6 +95,9 @@ from core.models.Project.NPD_ticket import (
     NPDTaskRemark,
 )
 from core.models.Project.Creative_Brief import CreativeBrief
+from core.models.Project.NPD_costing import NPDCosting
+from core.models.Project.NPD_margin_calculator import NPDMarginCalculator
+from core.models.Project.Master_calculator_template import MasterCalculatorTemplate
 from core.models.Project.NPD_project import NPDProject
 
 # Planner Models
@@ -105,6 +109,8 @@ from core.models.planner.beauty_planner import (
 
 # Product & BOM Models
 from core.models.product.BOMMaterial import BOMMaterial
+from core.models.product.bom_history import BOMHistory
+from core.models.product.stock_adjustment_history import StockAdjustmentHistory
 
 
 # new production Qc part added/

@@ -212,6 +212,18 @@ This module empowers procurement follow-up executives to monitor delivery delays
 - **Seed Script:** `.venv\Scripts\python.exe scripts/seed_po_delivery_monitoring.py`
 - **Automated Tests:** `.venv\Scripts\python.exe -m unittest tests/test_po_split_logic.py`
 
+## Service Invoice Tracker
+
+Procurement users can upload service invoices with a manually entered vendor, purchase order, invoice file, payment due date, assignee, status, and optional comment. Selecting an invoice opens its editable assignment, status, purchase-booking, and payment details alongside its comments. Users can reassign an invoice while posting a comment.
+
+- **Route (Frontend):** `/procurement/service-invoice-tracker`
+- **API Base:** `/procurement/service-invoice`
+- **Supported files:** PDF and PNG, up to 25 MB
+- **Invoice fields:** vendor, purchase order, invoice file, payment due date, purchase booking voucher number, payment number, UTR, amount, and date
+- **Invoice statuses:** Invoice Uploaded, Purchase Booking Complete, and Payment Complete
+- **Invoice comments:** persistent per-invoice conversation; a comment can keep the current assignment, unassign the invoice, or assign it to another user
+- **Database migration:** `flask --app core/server.py db upgrade`
+
 ## License
 
 All rights reserved. This code is proprietary to Hair Drama Company.

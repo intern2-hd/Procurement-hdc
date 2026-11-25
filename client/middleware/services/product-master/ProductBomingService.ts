@@ -9,9 +9,14 @@ export type ProductBombingSku = {
   unit_of_measure: string;
   quantity: number;
   product_id: number;
+  component_id?: number;
   level?: number;
   image_url: string;
   type: string;
+  has_child_bom?: boolean;
+  is_procured?: boolean;
+  procurement_types?: string[];
+  previous_purchase_rate?: number | null;
 };
 export type BomComponentEdit = {
   id?: number; // Exists for updates, null/undefined for new components
@@ -108,6 +113,17 @@ export class ProductBomingService {
       url: `/product/bombing/approve/${productId}`,
       errors: {
         403: `No bombing found for this product.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static getBomHistory(productId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/product/bombing/history/${productId}`,
+      errors: {
+        403: `No bombing history found for this product.`,
         500: `Internal server error.`,
       },
     });

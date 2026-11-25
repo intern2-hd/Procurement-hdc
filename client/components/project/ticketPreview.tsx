@@ -83,7 +83,7 @@ interface SkuQty {
 }
 
 interface SkuCompletionQty {
-  assigned_qty: number;
+  assigned_qty?: number;
   sku_id: number;
   qty: number; // This represents the completion_qty
   bin?: string;
@@ -91,6 +91,13 @@ interface SkuCompletionQty {
   received_qty?: number; // NEW
   product_tally_voucher_no?: string | null;
   // is_final?: boolean;
+}
+
+interface OpenManufacturingPlan {
+  id: number;
+  plan_name: string;
+  plan_month: number;
+  plan_year: number;
 }
 
 import type { TicketPagination } from "@/app/project-house/Tickets/page";
@@ -283,8 +290,8 @@ export default function TicketPreview({
   // mfg plan states and all ../
 
   const [mode, setMode] = useState("existing"); // "existing" | "new"
-  const [plans, setPlans] = useState([]);
-  const [selectedPlanId, setSelectedPlanId] = useState(null);
+  const [plans, setPlans] = useState<OpenManufacturingPlan[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null);
 
   const [newPlanName, setNewPlanName] = useState("");
 
@@ -320,6 +327,9 @@ export default function TicketPreview({
     if (mode === "new" && !newPlanName.trim()) {
       return toast.error("Please enter a new plan name");
     }
+    if (viewTicketId === null) {
+      return toast.error("Ticket could not be identified");
+    }
 
     const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
     if (selectedSkusToSync.length === 0) {
@@ -329,7 +339,7 @@ export default function TicketPreview({
     setIsSubmitting(true);
 
     try {
-      const currentTicket = tickets.find(t => t.project_id === viewTicketId || t.ticket_id === viewTicketId);
+      const currentTicket = tickets.find((t) => t.project_id === viewTicketId);
       const ticketLocation = currentTicket?.location;
 
       const payload = {
@@ -340,7 +350,7 @@ export default function TicketPreview({
         items: selectedSkusToSync.map((s) => ({
           sku_id: s.sku_id,
           qty: s.qty,
-          ticket_id: viewTicketId, // ✅ IMPORTANT
+          ticket_id: viewTicketId,
           remark: `Synced from Ticket #${viewTicketId}`,
         })),
       };
@@ -397,6 +407,7 @@ export default function TicketPreview({
     ticketId: number,
     patch: Partial<TicketBifurcation>,
   ) => {
+    // Update the UI and lock the ticket after the save succeeds.
     setStatusTickets((prev) =>
       prev.map((t) => (t.project_id === ticketId ? { ...t, ...patch } : t)),
     );
@@ -569,6 +580,14 @@ export default function TicketPreview({
   const [whFilterView, setWhFilterView] = useState<"all" | "overdue" | "today" | "upcoming">("all");
   const [isCapturingMatrix, setIsCapturingMatrix] = useState(false);
   const matrixContainerRef = React.useRef<HTMLDivElement>(null);
+
+  // ✅ Bulk Channel SKU Planning Matrix (Blinkit / Amazon / Swiggy etc.)
+  const [bulkMatrixOpen, setBulkMatrixOpen] = useState(false);
+  const [bulkMatrixSearch, setBulkMatrixSearch] = useState("");
+  const [bulkMatrixSortBy, setBulkMatrixSortBy] = useState<"qty" | "sku">("qty");
+  const [bulkMatrixFilterView, setBulkMatrixFilterView] = useState<"all" | "overdue" | "today" | "upcoming">("all");
+  const [bulkMatrixChannel, setBulkMatrixChannel] = useState<string>("all");
+  const bulkMatrixContainerRef = React.useRef<HTMLDivElement>(null);
   const [logTicketId, setLogTicketId] = useState<number | null>(null);
 
   const [deadlineUpdating, setDeadlineUpdating] = useState<number | null>(null);
@@ -896,10 +915,10 @@ export default function TicketPreview({
   };
 
   const handleSaveCompletionSkus = async (payload: {
-    is_final: boolean;
+    is_final: boolean | null;
     tally_voucher_no?: string;
     completion_skus: SkuCompletionQty[];
-  }) => {
+  }): Promise<boolean> => {
     const assemblingTicket = statusTickets.find(
       (t) => t.project_id === selectedCompletionTicketId,
     );
@@ -946,10 +965,9 @@ export default function TicketPreview({
 
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
-        payload,
+        { ...payload, is_final: is_final ?? false },
       );
 
-      // 🔒 Update UI + lock ticket
       setStatusTickets((prev) =>
         prev.map((t) =>
           t.project_id === selectedCompletionTicketId
@@ -1561,7 +1579,10 @@ export default function TicketPreview({
       console.error("Excel download failed:", error);
     }
   };
-  const handleSaveSentSkus = async (payload) => {
+  const handleSaveSentSkus = async (payload: {
+    is_final: boolean | null;
+    sent_skus: { sku_id: number; sent_qty: number }[];
+  }) => {
     await TicketServices.updateTicketSentSkus(selectedCompletionTicketId, payload);
 
     setStatusTickets((prev) =>
@@ -1728,7 +1749,7 @@ export default function TicketPreview({
   };
 
   return (
-    <div className="max-w-[1400px] mx-auto px-6 py-8 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800">
+    <div className="w-full max-w-[1550px] mx-auto px-4 sm:px-6 py-8 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-800">
       {/* Header Section */}
       <div className="flex flex-col sm:flex-row justify-between items-center mb-8 gap-4">
         <h2 className="text-3xl font-bold tracking-tight text-center sm:text-left">
@@ -1784,9 +1805,9 @@ export default function TicketPreview({
           </Link>
         </div>
       </div>
-      <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
+      <div className="mb-6 flex items-center justify-between border-b border-gray-200 dark:border-gray-700 min-w-0">
         {!isClosedTab && (
-          <div className="flex space-x-3">
+          <div className="flex items-center space-x-1 sm:space-x-1.5 overflow-x-auto scrollbar-none min-w-0">
             {(
               [
                 "Bulk",
@@ -1813,10 +1834,10 @@ export default function TicketPreview({
                     )
                   }
                   className={`
-              py-2 px-4 text-sm font-medium transition-colors duration-200
+              py-2 px-3 sm:px-3.5 text-xs sm:text-sm font-medium transition-colors duration-200 whitespace-nowrap
               ${
                 activeFilter === filter.toLowerCase()
-                  ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
+                  ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400 font-semibold"
                   : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
               }
             `}
@@ -1828,15 +1849,29 @@ export default function TicketPreview({
                     : filter}{" "}
                   Tickets
                 </button>
-                {/* ✅ Planning Dashboard button — only next to WareHouse tab */}
-                {filter === "WareHouse" && (
+                {/* ✅ Planning Dashboard button — only when WareHouse tab is active */}
+                {filter === "WareHouse" && activeFilter === "warehouse" && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setWhDashOpen(true);
                     }}
                     title="Open Executive Warehouse SKU & Deadline Planning Matrix"
-                    className="self-center ml-2 my-1 inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-700 hover:from-indigo-500 hover:to-purple-600 text-white shadow-sm hover:shadow transition-all cursor-pointer border border-indigo-400/30"
+                    className="self-center ml-1 my-1 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-gradient-to-r from-indigo-600 via-indigo-700 to-purple-700 hover:from-indigo-500 hover:to-purple-600 text-white shadow-sm hover:shadow transition-all cursor-pointer border border-indigo-400/30 whitespace-nowrap"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Planning Matrix</span>
+                  </button>
+                )}
+                {/* ✅ Bulk Channel Planning Matrix button — only when Bulk tab is active */}
+                {filter === "Bulk" && activeFilter === "bulk" && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBulkMatrixOpen(true);
+                    }}
+                    title="Open Bulk Channel SKU Planning Matrix (Blinkit, Amazon, Swiggy etc.)"
+                    className="self-center ml-1 my-1 inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg bg-gradient-to-r from-orange-500 via-orange-600 to-red-600 hover:from-orange-400 hover:to-red-500 text-white shadow-sm hover:shadow transition-all cursor-pointer border border-orange-400/30 whitespace-nowrap"
                   >
                     <BarChart3 className="w-3.5 h-3.5" />
                     <span>Planning Matrix</span>
@@ -1846,11 +1881,10 @@ export default function TicketPreview({
             ))}
           </div>
         )}
-        <div className="flex-grow"></div>
-        <div className="flex items-center space-x-4">
+        <div className="flex items-center space-x-3 flex-shrink-0 pl-3 ml-auto">
           {/* ✅ Location Filter with Clear Option */}
           <div className="flex items-center bg-gray-50 dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-0.5 shadow-sm">
-            <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 mr-2 uppercase tracking-wider">
+            <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 mr-2 uppercase tracking-wider whitespace-nowrap">
               Location:
             </label>
             <select
@@ -1876,7 +1910,7 @@ export default function TicketPreview({
           {/* ✅ Per-page selector (closed tab only) */}
           {isClosedTab && onPerPageChange && (
             <div className="flex items-center bg-gray-50 dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-0.5 shadow-sm gap-2">
-              <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+              <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider whitespace-nowrap">
                 Per page:
               </label>
               <select
@@ -1892,7 +1926,7 @@ export default function TicketPreview({
             </div>
           )}
 
-          <div className="text-sm font-medium text-gray-500 dark:text-gray-400 py-2">
+          <div className="text-sm font-medium text-gray-500 dark:text-gray-400 whitespace-nowrap">
             Total Tickets: {isClosedTab && pagination ? pagination.total_items : filteredTickets.length}
           </div>
         </div>
@@ -2869,7 +2903,7 @@ export default function TicketPreview({
                           <div className="relative flex-1">
                             <select
                               value={selectedPlanId || ""}
-                              onChange={(e) => setSelectedPlanId(e.target.value)}
+                              onChange={(e) => setSelectedPlanId(Number(e.target.value) || null)}
                               className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 text-xs bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                             >
                               <option value="">-- Select Existing Plan to Link --</option>
@@ -4651,6 +4685,968 @@ export default function TicketPreview({
                       variant="default"
                       size="sm"
                       onClick={() => setWhDashOpen(false)}
+                      className="bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100 text-xs font-bold px-4"
+                    >
+                      Close Matrix
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* ═══════════════════════════════════════════════════════════════════════
+           ✅ BULK CHANNEL SKU PLANNING MATRIX (Blinkit / Amazon / Swiggy etc.)
+           Same structure as the Warehouse Planning Matrix but for Bulk tickets.
+           Pivot: SKU × Deadline, grouped by channel, with project name info.
+           ═══════════════════════════════════════════════════════════════════════ */}
+      <Dialog open={bulkMatrixOpen} onOpenChange={setBulkMatrixOpen}>
+        <DialogContent className="bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-[98vw] max-w-[1450px] max-h-[92vh] flex flex-col p-0 overflow-hidden [&>button]:text-slate-400 [&>button:hover]:text-white [&>button]:top-4 [&>button]:right-5 [&>button]:h-8 [&>button]:w-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:rounded-lg [&>button]:bg-white/10 [&>button:hover]:bg-white/20 [&>button]:border [&>button]:border-white/10 [&>button]:transition-all">
+          {(() => {
+            // ── 1. Collect Bulk open tickets ───────────────────────────────
+            const bulkTickets = statusTickets.filter(
+              (t) =>
+                (t.ticket_type === "Bulk" || t.ticket_type === "Bulk-packing") &&
+                ["Accepted", "Raised"].includes(t.status),
+            );
+
+            // ── 1b. Discover unique channels ──────────────────────────────
+            const channelSet = new Set<string>();
+            for (const t of bulkTickets) {
+              channelSet.add(t.channel || "Uncategorized");
+            }
+            const availableChannels = [...channelSet].sort();
+
+            // ── 1c. Filter by selected channel ───────────────────────────
+            const channelFiltered =
+              bulkMatrixChannel === "all"
+                ? bulkTickets
+                : bulkTickets.filter(
+                    (t) => (t.channel || "Uncategorized") === bulkMatrixChannel,
+                  );
+
+            // ── 2. Build pivot: skuId → deadline → { qty, completionQty, ticketIds, projectNames } ─
+            const pivot: Record<
+              number,
+              Record<
+                string,
+                { qty: number; completionQty: number; ticketIds: number[]; projectNames: string[] }
+              >
+            > = {};
+            const deadlineSet = new Set<string>();
+            const skuCompletion: Record<number, { planned: number; completed: number }> = {};
+
+            for (const ticket of channelFiltered) {
+              const effDeadline = ticket.revised_deadline
+                ? toISODate(ticket.revised_deadline)
+                : ticket.deadline_date
+                ? toISODate(ticket.deadline_date)
+                : "No Deadline";
+
+              deadlineSet.add(effDeadline);
+
+              for (const sku of ticket.skus) {
+                if (!pivot[sku.sku_id]) pivot[sku.sku_id] = {};
+                if (!pivot[sku.sku_id][effDeadline]) {
+                  pivot[sku.sku_id][effDeadline] = { qty: 0, completionQty: 0, ticketIds: [], projectNames: [] };
+                }
+                pivot[sku.sku_id][effDeadline].qty += sku.qty || 0;
+                pivot[sku.sku_id][effDeadline].completionQty += sku.completion_qty || 0;
+                if (!pivot[sku.sku_id][effDeadline].ticketIds.includes(ticket.project_id)) {
+                  pivot[sku.sku_id][effDeadline].ticketIds.push(ticket.project_id);
+                  pivot[sku.sku_id][effDeadline].projectNames.push(
+                    ticket.project_name || `#${ticket.project_id}`,
+                  );
+                }
+                if (!skuCompletion[sku.sku_id]) skuCompletion[sku.sku_id] = { planned: 0, completed: 0 };
+                skuCompletion[sku.sku_id].planned += sku.qty || 0;
+                skuCompletion[sku.sku_id].completed += sku.completion_qty || 0;
+              }
+            }
+
+            // ── 3. Sort deadline columns chronologically ──────────────────
+            const sortedDeadlines = [...deadlineSet].sort((a, b) => {
+              if (a === "No Deadline") return 1;
+              if (b === "No Deadline") return -1;
+              return new Date(a).getTime() - new Date(b).getTime();
+            });
+
+            const allSkuIds = Object.keys(pivot).map(Number);
+
+            // ── 4. Deadline column metadata ───────────────────────────────
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+
+            const getBulkDeadlineMeta = (dl: string) => {
+              if (dl === "No Deadline")
+                return { label: "No Deadline", dayName: "Unset", status: "none" as const, daysFromNow: Infinity };
+              const d = new Date(dl);
+              d.setHours(0, 0, 0, 0);
+              const diff = Math.round((d.getTime() - today.getTime()) / 86400000);
+              const status =
+                diff < 0
+                  ? ("overdue" as const)
+                  : diff === 0
+                  ? ("today" as const)
+                  : ("upcoming" as const);
+              const label = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short" });
+              const dayName = d.toLocaleDateString("en-IN", { weekday: "short" });
+              return { label, dayName, status, daysFromNow: diff };
+            };
+
+            // Totals
+            const deadlineTotals: Record<string, number> = {};
+            for (const dl of sortedDeadlines) {
+              deadlineTotals[dl] = allSkuIds.reduce((sum, sid) => sum + (pivot[sid]?.[dl]?.qty || 0), 0);
+            }
+            const grandTotal = Object.values(deadlineTotals).reduce((a, b) => a + b, 0);
+
+            const overdueQty = sortedDeadlines
+              .filter((dl) => getBulkDeadlineMeta(dl).status === "overdue")
+              .reduce((sum, dl) => sum + deadlineTotals[dl], 0);
+            const todayQty = sortedDeadlines
+              .filter((dl) => getBulkDeadlineMeta(dl).status === "today")
+              .reduce((sum, dl) => sum + deadlineTotals[dl], 0);
+            const upcomingQty = sortedDeadlines
+              .filter((dl) => getBulkDeadlineMeta(dl).status === "upcoming")
+              .reduce((sum, dl) => sum + deadlineTotals[dl], 0);
+
+            const overdueSkuCount = allSkuIds.filter((sid) =>
+              sortedDeadlines.some(
+                (dl) => getBulkDeadlineMeta(dl).status === "overdue" && (pivot[sid]?.[dl]?.qty || 0) > 0,
+              ),
+            ).length;
+            const todaySkuCount = allSkuIds.filter((sid) =>
+              sortedDeadlines.some(
+                (dl) => getBulkDeadlineMeta(dl).status === "today" && (pivot[sid]?.[dl]?.qty || 0) > 0,
+              ),
+            ).length;
+            const upcomingSkuCount = allSkuIds.filter((sid) =>
+              sortedDeadlines.some(
+                (dl) => getBulkDeadlineMeta(dl).status === "upcoming" && (pivot[sid]?.[dl]?.qty || 0) > 0,
+              ),
+            ).length;
+
+            // ── 5. Search & Filter & Sort ─────────────────────────────────
+            let filteredSkuIds = allSkuIds.filter((sid) => {
+              const product = allSkus.find((p) => p.id === sid);
+              const skuCode = (product?.sku || `SKU#${sid}`).toLowerCase();
+              const prodName = (product?.product_name || product?.category_name || "").toLowerCase();
+              const q = bulkMatrixSearch.trim().toLowerCase();
+              if (q && !skuCode.includes(q) && !prodName.includes(q)) return false;
+
+              if (bulkMatrixFilterView === "overdue") {
+                return sortedDeadlines.some(
+                  (dl) => getBulkDeadlineMeta(dl).status === "overdue" && (pivot[sid]?.[dl]?.qty || 0) > 0,
+                );
+              }
+              if (bulkMatrixFilterView === "today") {
+                return sortedDeadlines.some(
+                  (dl) => getBulkDeadlineMeta(dl).status === "today" && (pivot[sid]?.[dl]?.qty || 0) > 0,
+                );
+              }
+              if (bulkMatrixFilterView === "upcoming") {
+                return sortedDeadlines.some(
+                  (dl) => getBulkDeadlineMeta(dl).status === "upcoming" && (pivot[sid]?.[dl]?.qty || 0) > 0,
+                );
+              }
+              return true;
+            });
+
+            // Sort
+            filteredSkuIds.sort((a, b) => {
+              if (bulkMatrixSortBy === "qty") {
+                const totalA = sortedDeadlines.reduce((s, dl) => s + (pivot[a]?.[dl]?.qty || 0), 0);
+                const totalB = sortedDeadlines.reduce((s, dl) => s + (pivot[b]?.[dl]?.qty || 0), 0);
+                return totalB - totalA;
+              } else {
+                const skuA = allSkus.find((p) => p.id === a)?.sku || `SKU#${a}`;
+                const skuB = allSkus.find((p) => p.id === b)?.sku || `SKU#${b}`;
+                return skuA.localeCompare(skuB);
+              }
+            });
+
+            // CSV Export
+            const handleBulkExportCSV = () => {
+              try {
+                const headers = [
+                  "SKU Code",
+                  "Product Name",
+                  "UOM",
+                  ...sortedDeadlines.map((dl) => {
+                    if (dl === "No Deadline") return "No Deadline";
+                    const d = new Date(dl);
+                    return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+                  }),
+                  "Total Planned Qty",
+                ];
+
+                const rows = filteredSkuIds.map((sid) => {
+                  const p = allSkus.find((x) => x.id === sid);
+                  const skuCode = `"${(p?.sku || `SKU#${sid}`).replace(/"/g, '""')}"`;
+                  const name = `"${(p?.product_name || p?.category_name || "N/A").replace(/"/g, '""')}"`;
+                  const uom = `"${(p?.unit_of_measure || "PCS").replace(/"/g, '""')}"`;
+                  const cells = sortedDeadlines.map((dl) => pivot[sid]?.[dl]?.qty || 0);
+                  const rowTotal = sortedDeadlines.reduce((s, dl) => s + (pivot[sid]?.[dl]?.qty || 0), 0);
+                  return [skuCode, name, uom, ...cells, rowTotal].join(",");
+                });
+
+                const totalRow = [
+                  '"TOTAL CONSOLIDATED"',
+                  '""',
+                  '""',
+                  ...sortedDeadlines.map((dl) => deadlineTotals[dl] || 0),
+                  grandTotal,
+                ].join(",");
+
+                const csvContent =
+                  "data:text/csv;charset=utf-8,\uFEFF" +
+                  [headers.join(","), ...rows, totalRow].join("\r\n");
+                const encodedUri = encodeURI(csvContent);
+                const link = document.createElement("a");
+                link.setAttribute("href", encodedUri);
+                link.setAttribute(
+                  "download",
+                  `Bulk_Channel_Planning_Matrix_${bulkMatrixChannel === "all" ? "All" : bulkMatrixChannel}_${new Date().toISOString().slice(0, 10)}.csv`,
+                );
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                toast.success("Bulk channel matrix exported successfully");
+              } catch (e) {
+                toast.error("Failed to export matrix");
+              }
+            };
+
+            const channelLabel =
+              bulkMatrixChannel === "all" ? "All Channels" : bulkMatrixChannel;
+
+            return (
+              <div ref={bulkMatrixContainerRef} className="flex flex-col overflow-hidden" style={{ height: "min(92vh, 100%)" }}>
+                {/* ── Header ── */}
+                <div className="bg-slate-950 text-white px-5 py-3 relative border-b border-slate-800 flex-shrink-0">
+                  <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-orange-500 via-red-500 to-pink-400" />
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-orange-500/20 border border-orange-400/30 flex items-center justify-center flex-shrink-0">
+                        <BarChart3 className="w-4 h-4 text-orange-400" />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <DialogTitle className="text-sm font-bold tracking-tight text-white">
+                            Bulk Channel SKU Planning Matrix
+                          </DialogTitle>
+                          <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/30">
+                            Executive
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-400">
+                          Effective Deadline · {channelLabel} · Dispatch Schedule
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 mr-8">
+                      {/* KPI strip */}
+                      <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px]">
+                        <span className="text-slate-400">Total:</span>
+                        <span className="font-black text-white">{grandTotal.toLocaleString()}</span>
+                        <span className="w-px h-3 bg-slate-700" />
+                        {overdueQty > 0 && (
+                          <>
+                            <span className="font-black text-red-400">{overdueQty.toLocaleString()}</span>
+                            <span className="text-red-400/70">overdue</span>
+                            <span className="w-px h-3 bg-slate-700" />
+                          </>
+                        )}
+                        {todayQty > 0 && (
+                          <>
+                            <span className="font-black text-amber-400">{todayQty.toLocaleString()}</span>
+                            <span className="text-amber-400/70">today</span>
+                            <span className="w-px h-3 bg-slate-700" />
+                          </>
+                        )}
+                        <span className="font-black text-emerald-400">{upcomingQty.toLocaleString()}</span>
+                        <span className="text-emerald-400/70">upcoming</span>
+                        <span className="w-px h-3 bg-slate-700" />
+                        <span className="text-slate-400">
+                          {allSkuIds.length} SKUs · {channelFiltered.length} tickets
+                        </span>
+                      </div>
+
+                      <button
+                        onClick={handleBulkExportCSV}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-semibold transition-all cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" />
+                        Export
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* ── Toolbar ── */}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-800 text-xs flex-shrink-0 bg-white dark:bg-slate-950">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Channel selector */}
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <Building2 className="w-3.5 h-3.5 text-orange-500" />
+                      <select
+                        value={bulkMatrixChannel}
+                        onChange={(e) => setBulkMatrixChannel(e.target.value)}
+                        className="bg-white dark:bg-slate-900 border border-orange-200 dark:border-orange-800 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-slate-800 dark:text-slate-200 outline-none cursor-pointer focus:ring-1 focus:ring-orange-500"
+                      >
+                        <option value="all">All Channels ({bulkTickets.length})</option>
+                        {availableChannels.map((ch) => (
+                          <option key={ch} value={ch}>
+                            {ch} ({bulkTickets.filter((t) => (t.channel || "Uncategorized") === ch).length})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Overdue alert */}
+                    {overdueQty > 0 && (
+                      <button
+                        onClick={() =>
+                          setBulkMatrixFilterView(bulkMatrixFilterView === "overdue" ? "all" : "overdue")
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-[10px] font-bold hover:bg-red-100 transition-all"
+                      >
+                        <AlertTriangle className="w-3 h-3" />
+                        {overdueQty.toLocaleString()} overdue · {overdueSkuCount} SKUs
+                        <span className="ml-0.5 underline">
+                          {bulkMatrixFilterView === "overdue" ? "Show all" : "Filter"}
+                        </span>
+                      </button>
+                    )}
+
+                    {/* Search */}
+                    <div className="relative min-w-[220px]">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={bulkMatrixSearch}
+                        onChange={(e) => setBulkMatrixSearch(e.target.value)}
+                        placeholder="Search SKU code or title..."
+                        className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                      />
+                      {bulkMatrixSearch && (
+                        <button
+                          onClick={() => setBulkMatrixSearch("")}
+                          className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Filter Pills */}
+                    <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                      <button
+                        onClick={() => setBulkMatrixFilterView("all")}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                          bulkMatrixFilterView === "all"
+                            ? "bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs"
+                            : "text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                        }`}
+                      >
+                        All ({allSkuIds.length})
+                      </button>
+                      <button
+                        onClick={() => setBulkMatrixFilterView("overdue")}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                          bulkMatrixFilterView === "overdue"
+                            ? "bg-red-500 text-white shadow-xs"
+                            : "text-red-600 dark:text-red-400 hover:text-red-700"
+                        }`}
+                      >
+                        Overdue ({overdueSkuCount})
+                      </button>
+                      <button
+                        onClick={() => setBulkMatrixFilterView("today")}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                          bulkMatrixFilterView === "today"
+                            ? "bg-amber-500 text-white shadow-xs"
+                            : "text-amber-600 dark:text-amber-400 hover:text-amber-700"
+                        }`}
+                      >
+                        Today ({todaySkuCount})
+                      </button>
+                      <button
+                        onClick={() => setBulkMatrixFilterView("upcoming")}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer ${
+                          bulkMatrixFilterView === "upcoming"
+                            ? "bg-emerald-600 text-white shadow-xs"
+                            : "text-emerald-600 dark:text-emerald-400 hover:text-emerald-700"
+                        }`}
+                      >
+                        Upcoming ({upcomingSkuCount})
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 self-end sm:self-auto">
+                    <div className="flex items-center gap-1 text-[11px] text-slate-500">
+                      <ArrowUpDown className="w-3 h-3" />
+                      <span>Sort:</span>
+                      <select
+                        value={bulkMatrixSortBy}
+                        onChange={(e) => setBulkMatrixSortBy(e.target.value as "qty" | "sku")}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 outline-none cursor-pointer"
+                      >
+                        <option value="qty">Highest Qty (Pareto)</option>
+                        <option value="sku">SKU Code (A-Z)</option>
+                      </select>
+                    </div>
+
+                    <span className="text-[11px] text-slate-400 font-medium">
+                      Showing {filteredSkuIds.length} of {allSkuIds.length} SKUs
+                    </span>
+                  </div>
+                </div>
+
+                {/* ── Pivot Matrix Table ── */}
+                <div className="flex-1 min-h-0 overflow-auto p-4 bg-slate-50/50 dark:bg-slate-900/30 [scrollbar-width:thin] [scrollbar-color:theme(colors.slate.300)_transparent] dark:[scrollbar-color:theme(colors.slate.700)_transparent]">
+                  {filteredSkuIds.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-20 text-slate-400 gap-3">
+                      <div className="p-4 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm">
+                        <Package className="w-8 h-8 text-slate-400" />
+                      </div>
+                      <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
+                        No SKUs match the current filters
+                      </p>
+                      <button
+                        onClick={() => {
+                          setBulkMatrixSearch("");
+                          setBulkMatrixFilterView("all");
+                          setBulkMatrixChannel("all");
+                        }}
+                        className="text-xs text-orange-600 dark:text-orange-400 hover:underline font-medium"
+                      >
+                        Clear filters &amp; show all
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      className="border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs bg-white dark:bg-slate-950"
+                      style={{ minWidth: "max-content" }}
+                    >
+                      <table className="w-full border-collapse text-left text-xs min-w-max">
+                        <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
+                          <tr>
+                            {/* SKU Column Header */}
+                            <th className="sticky left-0 z-30 bg-slate-100 dark:bg-slate-900 px-3 py-3 text-left font-bold text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-800 min-w-[260px]">
+                              <div className="flex flex-col gap-0.5">
+                                <span className="uppercase text-[10px] tracking-wider text-slate-500 dark:text-slate-400 font-bold">
+                                  SKU &amp; Product Details
+                                </span>
+                                <span className="text-[9px] text-slate-400 dark:text-slate-500 font-normal normal-case">
+                                  Packed ✓ / Planned qty &middot; Project &amp; ticket info shown
+                                </span>
+                              </div>
+                            </th>
+
+                            {/* Deadline Columns */}
+                            {sortedDeadlines.map((dl) => {
+                              const meta = getBulkDeadlineMeta(dl);
+                              return (
+                                <th
+                                  key={dl}
+                                  className={`px-3 py-2.5 text-center border-r border-slate-200 dark:border-slate-800 min-w-[160px] transition-colors ${
+                                    meta.status === "overdue"
+                                      ? "bg-red-50/70 dark:bg-red-950/30 text-red-900 dark:text-red-200"
+                                      : meta.status === "today"
+                                      ? "bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200"
+                                      : meta.status === "upcoming"
+                                      ? "bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-200"
+                                      : "bg-slate-50 dark:bg-slate-900 text-slate-500"
+                                  }`}
+                                >
+                                  <div className="flex flex-col items-center gap-0.5">
+                                    <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                                      {meta.dayName}
+                                    </span>
+                                    <span className="text-xs font-black tracking-tight">{meta.label}</span>
+                                    {meta.status === "overdue" && (
+                                      <span className="text-[9px] font-bold text-red-700 dark:text-red-400 bg-red-100 dark:bg-red-900/60 px-1.5 py-0.2 rounded-full border border-red-200 dark:border-red-800">
+                                        {Math.abs(meta.daysFromNow)}d overdue
+                                      </span>
+                                    )}
+                                    {meta.status === "today" && (
+                                      <span className="text-[9px] font-black text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/60 px-1.5 py-0.2 rounded-full border border-amber-200 dark:border-amber-800">
+                                        TODAY
+                                      </span>
+                                    )}
+                                    {meta.status === "upcoming" && meta.daysFromNow !== Infinity && (
+                                      <span className="text-[9px] font-medium text-emerald-600 dark:text-emerald-400">
+                                        in {meta.daysFromNow}d
+                                      </span>
+                                    )}
+                                  </div>
+                                </th>
+                              );
+                            })}
+
+                            {/* Consolidated Total Header */}
+                            <th className="px-4 py-3 text-center font-black uppercase text-[10px] tracking-wider bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 min-w-[110px]">
+                              Consolidated Total
+                            </th>
+                          </tr>
+                        </thead>
+
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {filteredSkuIds.map((skuId) => {
+                            const product = allSkus.find((p) => p.id === skuId);
+                            const skuName = product?.sku || `SKU#${skuId}`;
+                            const skuTotal = sortedDeadlines.reduce(
+                              (sum, dl) => sum + (pivot[skuId]?.[dl]?.qty || 0),
+                              0,
+                            );
+                            const comp = skuCompletion[skuId];
+                            const compDone = comp?.completed || 0;
+                            const compPlanned = comp?.planned || skuTotal;
+                            const compPct =
+                              compPlanned > 0
+                                ? Math.min(100, Math.round((compDone / compPlanned) * 100))
+                                : 0;
+                            const isSetSku =
+                              skuName.toLowerCase().startsWith("set-") ||
+                              skuName.toLowerCase().startsWith("set ");
+
+                            return (
+                              <tr
+                                key={skuId}
+                                className="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors group"
+                              >
+                                {/* Sticky SKU cell */}
+                                <td className="sticky left-0 z-10 bg-white dark:bg-slate-950 group-hover:bg-slate-50 dark:group-hover:bg-slate-900/40 border-r border-slate-200 dark:border-slate-800 px-3 py-2.5 transition-colors min-w-[260px]">
+                                  <div className="flex items-start gap-2.5">
+                                    {product?.image_url ? (
+                                      <img
+                                        src={product.image_url}
+                                        alt={skuName}
+                                        className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700 flex-shrink-0 shadow-sm mt-0.5"
+                                      />
+                                    ) : (
+                                      <div
+                                        className={`w-9 h-9 rounded-lg border flex items-center justify-center text-[10px] font-black flex-shrink-0 mt-0.5 ${
+                                          isSetSku
+                                            ? "bg-violet-50 dark:bg-violet-950/40 border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300"
+                                            : "bg-orange-50 dark:bg-orange-950/40 border-orange-100 dark:border-orange-900 text-orange-600 dark:text-orange-400"
+                                        }`}
+                                      >
+                                        {isSetSku ? "SET" : skuName.slice(0, 2).toUpperCase()}
+                                      </div>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <p className="font-mono font-bold text-slate-900 dark:text-slate-100 text-xs tracking-tight">
+                                          {skuName}
+                                        </p>
+                                        {isSetSku && (
+                                          <span className="text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-900/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
+                                            SET
+                                          </span>
+                                        )}
+                                        {product?.unit_of_measure && (
+                                          <span className="text-[8px] font-semibold text-slate-400 bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">
+                                            {product.unit_of_measure}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[190px] mt-0.5">
+                                        {product?.name || "—"}
+                                      </p>
+                                      {/* Completion progress */}
+                                      {compPlanned > 0 && (
+                                        <div className="mt-1.5">
+                                          <div className="flex items-center justify-between mb-0.5">
+                                            <span
+                                              className={`text-[10px] font-bold ${
+                                                compPct >= 100
+                                                  ? "text-emerald-600 dark:text-emerald-400"
+                                                  : compPct >= 60
+                                                  ? "text-blue-600 dark:text-blue-400"
+                                                  : compPct >= 30
+                                                  ? "text-amber-600 dark:text-amber-400"
+                                                  : "text-red-600 dark:text-red-400"
+                                              }`}
+                                            >
+                                              {compDone.toLocaleString()}
+                                              <span className="text-slate-400 dark:text-slate-600 font-normal">
+                                                {" "}
+                                                / {compPlanned.toLocaleString()}
+                                              </span>
+                                            </span>
+                                            <span
+                                              className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${
+                                                compPct >= 100
+                                                  ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300"
+                                                  : compPct >= 60
+                                                  ? "bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300"
+                                                  : compPct >= 30
+                                                  ? "bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300"
+                                                  : "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300"
+                                              }`}
+                                            >
+                                              {compPct}%
+                                            </span>
+                                          </div>
+                                          <div className="w-full h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                            <div
+                                              className={`h-full rounded-full transition-all ${
+                                                compPct >= 100
+                                                  ? "bg-emerald-500"
+                                                  : compPct >= 60
+                                                  ? "bg-blue-500"
+                                                  : compPct >= 30
+                                                  ? "bg-amber-500"
+                                                  : "bg-red-500"
+                                              }`}
+                                              style={{ width: `${compPct}%` }}
+                                            />
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+
+                                {/* Deadline Qty Cells */}
+                                {sortedDeadlines.map((dl) => {
+                                  const cell = pivot[skuId]?.[dl];
+                                  const meta = getBulkDeadlineMeta(dl);
+
+                                  if (!cell || cell.qty === 0) {
+                                    return (
+                                      <td
+                                        key={dl}
+                                        className="border-r border-slate-100 dark:border-slate-800 px-3 py-2.5 text-center text-slate-300 dark:text-slate-700 text-xs"
+                                      >
+                                        ·
+                                      </td>
+                                    );
+                                  }
+
+                                  const cellCompPct =
+                                    cell.qty > 0
+                                      ? Math.min(100, Math.round((cell.completionQty / cell.qty) * 100))
+                                      : 0;
+
+                                  return (
+                                    <td
+                                      key={dl}
+                                      className={`border-r border-slate-100 dark:border-slate-800 px-3 py-2 text-center transition-colors ${
+                                        meta.status === "overdue"
+                                          ? "bg-red-50/40 dark:bg-red-950/15"
+                                          : meta.status === "today"
+                                          ? "bg-amber-50/40 dark:bg-amber-950/15"
+                                          : ""
+                                      }`}
+                                    >
+                                      <div className="flex flex-col items-center gap-0.5">
+                                        {/* Planned qty */}
+                                        <span
+                                          className={`text-sm font-black leading-tight ${
+                                            meta.status === "overdue"
+                                              ? "text-red-700 dark:text-red-400"
+                                              : meta.status === "today"
+                                              ? "text-amber-700 dark:text-amber-400"
+                                              : "text-slate-800 dark:text-slate-200"
+                                          }`}
+                                        >
+                                          {cell.qty.toLocaleString()}
+                                        </span>
+
+                                        {/* Completion */}
+                                        {cell.completionQty > 0 && (
+                                          <div className="w-full mt-0.5">
+                                            <div className="w-full h-1 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden mb-0.5">
+                                              <div
+                                                className={`h-full rounded-full ${
+                                                  cellCompPct >= 100
+                                                    ? "bg-emerald-500"
+                                                    : cellCompPct >= 60
+                                                    ? "bg-blue-500"
+                                                    : cellCompPct >= 30
+                                                    ? "bg-amber-500"
+                                                    : "bg-red-400"
+                                                }`}
+                                                style={{ width: `${cellCompPct}%` }}
+                                              />
+                                            </div>
+                                            <span
+                                              className={`text-[9px] font-bold ${
+                                                cellCompPct >= 100
+                                                  ? "text-emerald-600 dark:text-emerald-400"
+                                                  : cellCompPct >= 60
+                                                  ? "text-blue-600 dark:text-blue-400"
+                                                  : "text-slate-500 dark:text-slate-400"
+                                              }`}
+                                            >
+                                              ✓ {cell.completionQty.toLocaleString()}
+                                            </span>
+                                          </div>
+                                        )}
+
+                                        {/* Project name + ticket badge */}
+                                        {cell.ticketIds.length > 1 ? (
+                                          <TooltipProvider>
+                                            <Tooltip>
+                                              <TooltipTrigger asChild>
+                                                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-orange-600 dark:text-orange-400 border border-slate-200 dark:border-slate-700 cursor-help mt-0.5">
+                                                  {cell.ticketIds.length} orders
+                                                </span>
+                                              </TooltipTrigger>
+                                              <TooltipContent className="bg-slate-900 text-white text-xs p-2.5 rounded-lg shadow-xl border border-slate-700 max-w-[280px]">
+                                                <p className="font-bold border-b border-slate-700 pb-1 mb-1.5">
+                                                  Projects:
+                                                </p>
+                                                {cell.projectNames.map((pn, idx) => (
+                                                  <p key={idx} className="text-[10px] py-0.5">
+                                                    <span className="font-mono text-orange-300">#{cell.ticketIds[idx]}</span>{" "}
+                                                    <span className="text-slate-300">{pn}</span>
+                                                  </p>
+                                                ))}
+                                              </TooltipContent>
+                                            </Tooltip>
+                                          </TooltipProvider>
+                                        ) : (
+                                          <div className="flex flex-col items-center mt-0.5">
+                                            <span className="text-[9px] text-slate-400 font-mono">
+                                              #{cell.ticketIds[0]}
+                                            </span>
+                                            <span className="text-[8px] text-slate-400/80 truncate max-w-[130px]">
+                                              {cell.projectNames[0]}
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </td>
+                                  );
+                                })}
+
+                                {/* Row Total Cell */}
+                                <td className="px-3 py-2 text-center bg-orange-50/40 dark:bg-orange-950/20">
+                                  <span className="text-sm font-black text-orange-700 dark:text-orange-400">
+                                    {skuTotal.toLocaleString()}
+                                  </span>
+                                  {compDone > 0 && (
+                                    <div className="mt-0.5">
+                                      <div className="w-full h-1 rounded-full bg-orange-100 dark:bg-orange-900/40 overflow-hidden mb-0.5">
+                                        <div
+                                          className={`h-full rounded-full ${
+                                            compPct >= 100
+                                              ? "bg-emerald-500"
+                                              : compPct >= 60
+                                              ? "bg-blue-500"
+                                              : "bg-orange-400"
+                                          }`}
+                                          style={{ width: `${compPct}%` }}
+                                        />
+                                      </div>
+                                      <span className="text-[9px] font-bold text-orange-500 dark:text-orange-400">
+                                        {compDone.toLocaleString()} done · {compPct}%
+                                      </span>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+
+                          {/* ── Summary Totals Row ── */}
+                          {(() => {
+                            const deadlineCompTotals: Record<string, number> = {};
+                            for (const dl of sortedDeadlines) {
+                              deadlineCompTotals[dl] = filteredSkuIds.reduce(
+                                (sum, sid) => sum + (pivot[sid]?.[dl]?.completionQty || 0),
+                                0,
+                              );
+                            }
+                            const grandComp = Object.values(deadlineCompTotals).reduce(
+                              (a, b) => a + b,
+                              0,
+                            );
+                            const oPct =
+                              grandTotal > 0
+                                ? Math.min(100, Math.round((grandComp / grandTotal) * 100))
+                                : 0;
+                            const oBadge =
+                              oPct >= 100
+                                ? "bg-emerald-500/30 text-emerald-300"
+                                : oPct >= 60
+                                ? "bg-blue-500/30 text-blue-300"
+                                : oPct >= 30
+                                ? "bg-amber-500/30 text-amber-300"
+                                : "bg-red-500/30 text-red-300";
+                            const oBar =
+                              oPct >= 100
+                                ? "bg-emerald-400"
+                                : oPct >= 60
+                                ? "bg-blue-400"
+                                : oPct >= 30
+                                ? "bg-amber-400"
+                                : "bg-red-400";
+                            return (
+                              <tr className="sticky bottom-0 z-20 bg-slate-900 text-white font-black shadow-[0_-2px_10px_rgba(0,0,0,0.4)]">
+                                {/* Label cell */}
+                                <td className="sticky left-0 z-30 bg-slate-900 px-4 py-3 border-r border-slate-700">
+                                  <div className="flex flex-col gap-1">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-200">
+                                        Total Demand
+                                      </span>
+                                      <span className="text-[10px] text-slate-400 font-normal">
+                                        {filteredSkuIds.length} SKUs
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[10px] font-bold text-emerald-400">
+                                        ✓ {grandComp.toLocaleString()} packed
+                                      </span>
+                                      <span
+                                        className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${oBadge}`}
+                                      >
+                                        {oPct}%
+                                      </span>
+                                    </div>
+                                    <div className="w-full h-[3px] rounded-full bg-slate-700 overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${oBar}`}
+                                        style={{ width: `${oPct}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                </td>
+                                {/* Per-deadline cells */}
+                                {sortedDeadlines.map((dl) => {
+                                  const planned = deadlineTotals[dl] || 0;
+                                  const comp = deadlineCompTotals[dl] || 0;
+                                  const pct =
+                                    planned > 0
+                                      ? Math.min(100, Math.round((comp / planned) * 100))
+                                      : 0;
+                                  const meta = getBulkDeadlineMeta(dl);
+                                  const textCl =
+                                    meta.status === "overdue" && planned > 0
+                                      ? "text-red-400"
+                                      : meta.status === "today" && planned > 0
+                                      ? "text-amber-400"
+                                      : "text-slate-100";
+                                  const bgCl =
+                                    meta.status === "overdue" && planned > 0
+                                      ? "bg-red-950/40"
+                                      : meta.status === "today" && planned > 0
+                                      ? "bg-amber-950/40"
+                                      : "";
+                                  const compCl =
+                                    pct >= 100
+                                      ? "text-emerald-400"
+                                      : pct >= 60
+                                      ? "text-blue-400"
+                                      : pct >= 30
+                                      ? "text-amber-400"
+                                      : comp > 0
+                                      ? "text-red-400"
+                                      : "text-slate-600";
+                                  const barCl =
+                                    pct >= 100
+                                      ? "bg-emerald-400"
+                                      : pct >= 60
+                                      ? "bg-blue-400"
+                                      : pct >= 30
+                                      ? "bg-amber-400"
+                                      : "bg-red-400";
+                                  return (
+                                    <td
+                                      key={dl}
+                                      className={`px-3 py-2.5 text-center border-r border-slate-800 ${bgCl}`}
+                                    >
+                                      <div className="flex flex-col items-center gap-0.5">
+                                        <span className={`text-sm font-black ${textCl}`}>
+                                          {planned > 0 ? planned.toLocaleString() : "—"}
+                                        </span>
+                                        {planned > 0 && (
+                                          <>
+                                            <div className="w-full h-[3px] rounded-full bg-slate-700 overflow-hidden">
+                                              <div
+                                                className={`h-full rounded-full ${barCl}`}
+                                                style={{ width: `${pct}%` }}
+                                              />
+                                            </div>
+                                            <span className={`text-[9px] font-bold ${compCl}`}>
+                                              {comp > 0
+                                                ? `✓ ${comp.toLocaleString()} · ${pct}%`
+                                                : "—"}
+                                            </span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </td>
+                                  );
+                                })}
+                                {/* Grand total column */}
+                                <td className="px-4 py-3 text-center bg-orange-700">
+                                  <div className="flex flex-col items-center gap-0.5">
+                                    <span className="text-base font-black text-white">
+                                      {grandTotal.toLocaleString()}
+                                    </span>
+                                    <div className="w-full h-[3px] rounded-full bg-orange-500/40 overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${oBar}`}
+                                        style={{ width: `${oPct}%` }}
+                                      />
+                                    </div>
+                                    <span
+                                      className={`text-[9px] font-bold ${
+                                        oPct >= 100
+                                          ? "text-emerald-400"
+                                          : oPct >= 60
+                                          ? "text-blue-300"
+                                          : oPct >= 30
+                                          ? "text-amber-300"
+                                          : "text-red-300"
+                                      }`}
+                                    >
+                                      ✓ {grandComp.toLocaleString()} · {oPct}%
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })()}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* ── Footer ── */}
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex-shrink-0">
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />
+                    <span>
+                      Live intelligence from {channelFiltered.length} active {channelLabel} tickets · Priority Rule: Revised Deadline takes precedence over Original Deadline.
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleBulkExportCSV}
+                      className="text-xs font-semibold gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Export Spreadsheet
+                    </Button>
+                    <Button
+                      variant="default"
+                      size="sm"
+                      onClick={() => setBulkMatrixOpen(false)}
                       className="bg-slate-900 hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-100 text-xs font-bold px-4"
                     >
                       Close Matrix

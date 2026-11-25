@@ -277,7 +277,6 @@ function MaterialIssueAllocator({
     planItemId: number;
     skuCode: string;
   } | null>(null);
-  const [deleteFromMaster, setDeleteFromMaster] = useState(true);
   const [isDeletingComponent, setIsDeletingComponent] = useState(false);
 
   const handleConfirmDeleteComponent = async () => {
@@ -288,9 +287,9 @@ function MaterialIssueAllocator({
         plan.id,
         componentToDelete.planItemId,
         componentToDelete.sku,
-        deleteFromMaster
+        false
       );
-      toast.success(res.message || `Component ${componentToDelete.sku} removed from BOM ✓`);
+      toast.success(res.message || `Component ${componentToDelete.sku} removed from Job Work Plan ✓`);
       setComponentToDelete(null);
       setLocalEdits((prev) => {
         const next = { ...prev };
@@ -299,7 +298,7 @@ function MaterialIssueAllocator({
       });
       onSaved();
     } catch (err: any) {
-      toast.error(err?.message || "Failed to remove component from BOM");
+      toast.error(err?.message || "Failed to remove component from Job Work Plan");
     } finally {
       setIsDeletingComponent(false);
     }
@@ -379,6 +378,7 @@ function MaterialIssueAllocator({
   // BOM components for the selected item
   const selectedItem = plan.items.find((i) => i.id === selectedItemId);
   const isItemFinalIssued = selectedItem?.material_issue_status === "Final Issued";
+  const isSelectedItemReturnsConfirmed = Boolean(selectedItem?.is_returns_confirmed);
 
   // Get BOM materials relevant to the selected item's sku_id
   const selectedItemMaterials = useMemo(() => {
@@ -650,13 +650,14 @@ function MaterialIssueAllocator({
       });
 
       await JobWorkPlanService.confirmReturns(plan.id, {
-        note: `Raw material returns confirmed by ${getLocationConfig(plan.location).returnsPersons} for ${plan.plan_name}`,
+        plan_item_id: selectedItemId,
+        note: `Raw material returns confirmed by ${getLocationConfig(plan.location).returnsPersons} for ${selectedItem?.sku_code || plan.plan_name}`,
         issues: toSave,
       });
 
       const _lc = getLocationConfig(plan.location);
       toast.success(
-        `Raw material returns confirmed by ${_lc.returnsPersons} ✓. ${_lc.productionPerson} is now unlocked to add production entries.`
+        `Raw material returns confirmed for ${selectedItem?.sku_code || "SKU"} by ${_lc.returnsPersons} ✓. ${_lc.productionPerson} is now unlocked to add production entries.`
       );
       onSaved();
     } catch (e: any) {
@@ -849,6 +850,31 @@ function MaterialIssueAllocator({
                         >
                           {item.material_issue_status || "Pending"}
                         </span>
+                        {item.is_returns_confirmed ? (
+                          <span
+                            className={cn(
+                              "text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full border",
+                              isSelected
+                                ? "bg-emerald-500/25 text-emerald-300 border-emerald-400/50"
+                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            )}
+                            title={`Returns confirmed${item.returns_confirmed_at ? ` on ${new Date(item.returns_confirmed_at).toLocaleDateString()}` : ""}`}
+                          >
+                            Ret. Reconciled ✓
+                          </span>
+                        ) : (item.status === "Completed" || (item.completed_qty || 0) >= item.qty) ? (
+                          <span
+                            className={cn(
+                              "text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full border",
+                              isSelected
+                                ? "bg-amber-500/25 text-amber-300 border-amber-400/50"
+                                : "bg-amber-50 text-amber-700 border-amber-200"
+                            )}
+                            title="Inward completed; raw material returns pending"
+                          >
+                            Ret. Pending
+                          </span>
+                        ) : null}
                         <span
                           className={cn(
                             "text-[10px] font-bold flex items-center gap-0.5",
@@ -1023,13 +1049,13 @@ function MaterialIssueAllocator({
                 <div
                   className={cn(
                     "mx-5 mt-2 px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs border transition-all",
-                    plan.is_returns_confirmed
+                    isSelectedItemReturnsConfirmed
                       ? "bg-emerald-50 border-emerald-300 text-emerald-950"
                       : "bg-gradient-to-r from-amber-50 to-orange-50 border-amber-300 text-amber-950"
                   )}
                 >
                   <div className="flex items-center gap-2.5 font-bold">
-                    {plan.is_returns_confirmed ? (
+                    {isSelectedItemReturnsConfirmed ? (
                       <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                     ) : (
                       <RotateCcw className="w-5 h-5 text-amber-600 shrink-0" />
@@ -1037,19 +1063,19 @@ function MaterialIssueAllocator({
                     <div>
                       <span>
                         <strong>{getLocationConfig(plan.location).returnsPersons}:</strong>{" "}
-                        {plan.is_returns_confirmed
-                          ? `Raw Material Returns Confirmed & Reconciled ✓ (${getLocationConfig(plan.location).productionPerson} is unlocked for Tally production entry)`
-                          : `Enter Returned Material Qty (0 or > 0) & Tally Return Voucher below. Click Confirm Returns to unlock ${getLocationConfig(plan.location).productionPerson}.`}
+                        {isSelectedItemReturnsConfirmed
+                          ? `Raw Material Returns Confirmed & Reconciled for ${selectedItem?.sku_code} ✓ (${getLocationConfig(plan.location).productionPerson} is unlocked for Tally production entry)`
+                          : `Enter Returned Material Qty (0 or > 0) & Tally Return Voucher below for ${selectedItem?.sku_code}. Click Confirm Returns to unlock ${getLocationConfig(plan.location).productionPerson}.`}
                       </span>
-                      {plan.returns_confirmed_at && (
+                      {selectedItem?.returns_confirmed_at && (
                         <p className="text-[10px] font-medium text-emerald-700 mt-0.5">
-                          Confirmed on {new Date(plan.returns_confirmed_at).toLocaleString()}
+                          Confirmed on {new Date(selectedItem.returns_confirmed_at).toLocaleString()}
                         </p>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {plan.is_returns_confirmed ? (
+                    {isSelectedItemReturnsConfirmed ? (
                       <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black uppercase">
                         Returns Reconciled ✓
                       </Badge>
@@ -1511,20 +1537,15 @@ function MaterialIssueAllocator({
                         </div>
 
                         <p className="text-xs text-slate-600 font-medium">
-                          This will remove this raw material component from this Job Work plan, PR specification, and linked material issue records.
+                          This will remove this raw material component only from this Job Work plan and its linked material issue records.
                         </p>
 
-                        <label className="flex items-center gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer hover:bg-slate-100/60 transition-colors">
-                          <input
-                            type="checkbox"
-                            checked={deleteFromMaster}
-                            onChange={(e) => setDeleteFromMaster(e.target.checked)}
-                            className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 w-4 h-4 cursor-pointer"
-                          />
-                          <span className="text-xs font-bold text-slate-800">
-                            Also remove from Master Product BOM (BOMMaterial &amp; ProductBombing)
+                        <div className="flex items-center gap-2.5 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span className="text-xs font-bold text-emerald-800">
+                            Master Product BOM will remain completely untouched.
                           </span>
-                        </label>
+                        </div>
                       </div>
 
                       <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
@@ -3317,69 +3338,74 @@ function InwardFlowDashboard({
                         </div>
 
                         {/* Per-SKU Production Entry Voucher Input Box */}
-                        {isProductionEntryLocked ? (
-                          <div className="flex items-center gap-2.5 bg-amber-50 border border-amber-300 text-amber-950 px-3 py-1.5 rounded-xl shadow-2xs">
-                            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-                            <div className="text-left">
-                              <span className="text-[9px] font-black uppercase text-amber-800 block leading-none">
-                                Locked for {getLocationConfig(plan.location).productionPerson}
-                              </span>
-                              <span className="text-[10px] font-semibold text-amber-900 block mt-0.5">
-                                {getLocationConfig(plan.location).returnsPersons} must confirm final return material first
-                              </span>
+                        {(() => {
+                          const isRcptReturnsConfirmed = Boolean(matchingPlanItem?.is_returns_confirmed);
+                          const isRcptProductionLocked = isPlanFinalQtyCompleted && !isRcptReturnsConfirmed;
+
+                          return isRcptProductionLocked ? (
+                            <div className="flex items-center gap-2.5 bg-amber-50 border border-amber-300 text-amber-950 px-3 py-1.5 rounded-xl shadow-2xs">
+                              <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                              <div className="text-left">
+                                <span className="text-[9px] font-black uppercase text-amber-800 block leading-none">
+                                  Locked for {getLocationConfig(plan.location).productionPerson}
+                                </span>
+                                <span className="text-[10px] font-semibold text-amber-900 block mt-0.5">
+                                  {getLocationConfig(plan.location).returnsPersons} must confirm final return material for {rcpt.sku_code} first
+                                </span>
+                              </div>
+                              <Button
+                                size="sm"
+                                type="button"
+                                onClick={() => handleRequestReturnEmail(ge.id, rcpt.sku_code || undefined)}
+                                disabled={isRequestingEmail[String(ge.id)]}
+                                className="bg-amber-600 hover:bg-amber-700 text-white font-black text-[10px] uppercase tracking-wider rounded-lg h-7 px-2.5 flex items-center gap-1 shadow-2xs transition-all shrink-0 ml-1 active:scale-95"
+                                title={`Click to trigger an email to ${getLocationConfig(plan.location).returnsPersons} requesting return material entry`}
+                              >
+                                {isRequestingEmail[String(ge.id)] ? (
+                                  <RefreshCcw className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Mail className="w-3 h-3" />
+                                )}
+                                <span>{isRequestingEmail[String(ge.id)] ? "Sending..." : `Notify ${getLocationConfig(plan.location).returnsPersons} (Email)`}</span>
+                              </Button>
                             </div>
-                            <Button
-                              size="sm"
-                              type="button"
-                              onClick={() => handleRequestReturnEmail(ge.id, rcpt.sku_code || undefined)}
-                              disabled={isRequestingEmail[String(ge.id)]}
-                              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-[10px] uppercase tracking-wider rounded-lg h-7 px-2.5 flex items-center gap-1 shadow-2xs transition-all shrink-0 ml-1 active:scale-95"
-                              title={`Click to trigger an email to ${getLocationConfig(plan.location).returnsPersons} requesting return material entry`}
-                            >
-                              {isRequestingEmail[String(ge.id)] ? (
-                                <RefreshCcw className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Mail className="w-3 h-3" />
-                              )}
-                              <span>{isRequestingEmail[String(ge.id)] ? "Sending..." : `Notify ${getLocationConfig(plan.location).returnsPersons} (Email)`}</span>
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs">
-                            <Receipt className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                            <div className="flex flex-col">
-                              <span className="text-[9px] font-black uppercase text-slate-400 leading-none mb-0.5">
-                                Tally Voucher
-                              </span>
-                              <input
-                                type="text"
-                                value={skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? ""}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setSkuVoucherInputs((prev) => ({ ...prev, [String(rcpt.id)]: val }));
-                                }}
-                                placeholder="e.g. JW-PROD-001"
-                                className="text-xs font-black text-slate-800 bg-transparent border-none outline-none focus:ring-0 p-0 w-28 sm:w-36 placeholder:font-normal placeholder:text-slate-300"
-                              />
+                          ) : (
+                            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs">
+                              <Receipt className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              <div className="flex flex-col">
+                                <span className="text-[9px] font-black uppercase text-slate-400 leading-none mb-0.5">
+                                  Tally Voucher
+                                </span>
+                                <input
+                                  type="text"
+                                  value={skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSkuVoucherInputs((prev) => ({ ...prev, [String(rcpt.id)]: val }));
+                                  }}
+                                  placeholder="e.g. JW-PROD-001"
+                                  className="text-xs font-black text-slate-800 bg-transparent border-none outline-none focus:ring-0 p-0 w-28 sm:w-36 placeholder:font-normal placeholder:text-slate-300"
+                                />
+                              </div>
+                              <Button
+                                size="sm"
+                                onClick={() => handleSaveSkuVoucher(rcpt)}
+                                disabled={
+                                  savingSkuVoucher[String(rcpt.id)] ||
+                                  !(skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? "").trim()
+                                }
+                                className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[10px] uppercase tracking-wider rounded-lg transition-all flex items-center gap-1 shadow-2xs"
+                              >
+                                {savingSkuVoucher[String(rcpt.id)] ? (
+                                  <RefreshCcw className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Save className="w-3 h-3" />
+                                )}
+                                <span>Save</span>
+                              </Button>
                             </div>
-                            <Button
-                              size="sm"
-                              onClick={() => handleSaveSkuVoucher(rcpt)}
-                              disabled={
-                                savingSkuVoucher[String(rcpt.id)] ||
-                                !(skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? "").trim()
-                              }
-                              className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[10px] uppercase tracking-wider rounded-lg transition-all flex items-center gap-1 shadow-2xs"
-                            >
-                              {savingSkuVoucher[String(rcpt.id)] ? (
-                                <RefreshCcw className="w-3 h-3 animate-spin" />
-                              ) : (
-                                <Save className="w-3 h-3" />
-                              )}
-                              <span>Save</span>
-                            </Button>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {remainingQty > 0 && !isItemSettled && matchingPlanItem && (
                           <Button

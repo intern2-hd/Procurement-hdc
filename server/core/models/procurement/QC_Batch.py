@@ -60,6 +60,7 @@ class QCBatchItem(db.Model):
     is_vinculum_updated = db.Column(db.Boolean, default=False)
     vinculum_updated_at = db.Column(db.DateTime, nullable=True)
     vinculum_qty_added = db.Column(db.Integer,nullable=True,default=0)
+    vinculum_adj_key = db.Column(db.String(100), nullable=True)
 
     item_remarks = db.Column(db.Text, nullable=True)
 

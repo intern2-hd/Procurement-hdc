@@ -67,10 +67,22 @@ export interface PlannerDispatch {
 
 export class PlannerService {
   // --- Drops ---
-  public static getDrops(): CancelablePromise<{ drops: PlannerDrop[] }> {
+  public static getDrops(
+    forceSync: boolean = false,
+  ): CancelablePromise<{ drops: PlannerDrop[] }> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/planner/drops",
+      url: `/planner/drops${forceSync ? "?force_sync=true" : ""}`,
+    });
+  }
+
+  public static syncPlanner(): CancelablePromise<{
+    status: string;
+    message: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/planner/sync",
     });
   }
 

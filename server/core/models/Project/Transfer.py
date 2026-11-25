@@ -26,6 +26,11 @@ class Transfer(db.Model):
 
     is_final = db.Column(db.Boolean, default=False, nullable=False)
     remarks = db.Column(db.String(1000), nullable=True)
+
+    # Vinculum Stock Adjustment Tracking
+    vinculum_batch_id = db.Column(db.String(100), nullable=True)
+    vinculum_updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    vinculum_updated_by = db.Column(db.String(150), nullable=True)
     
     # Relationships
     creator = db.relationship("User", foreign_keys=[created_by])

@@ -73,6 +73,12 @@ class ProductSchema(ma.SQLAlchemySchema):
     mrp = ma.auto_field()
     cop = ma.auto_field()
     landing_price = ma.auto_field()
+    purchase_unit_rate = ma.auto_field()
+    purchase_gst_pct = ma.auto_field()
+    shipping_unit_rate = ma.auto_field()
+    shipping_gst_pct = ma.auto_field()
+    labor_unit_rate = ma.auto_field()
+    labor_gst_pct = ma.auto_field()
     cogs = ma.auto_field()
     asp = ma.auto_field()
 

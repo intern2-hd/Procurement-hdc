@@ -170,13 +170,13 @@ def send_shortage_email(user_id, user_role):
 def adjust_product_stock(user_id, user_role):
     """
     Adjust product available stock.
-    Restricted to dev role 7, user_id 11, or user_id 466.
+    Restricted to dev role 7, user_id 11, user_id 16, or user_id 466.
     """
     try:
-        # Authorization check: role 7 (dev/superadmin) or user_id 11 or user_id 466
-        if user_role != 7 and user_id not in [11, 466]:
+        # Authorization check: role 7 (dev/superadmin) or user_id 11, 16, 466
+        if user_role != 7 and user_id not in [11, 16, 466]:
             return APIResponse.respond(
-                {"error": "Unauthorized: Only Role 7 or User IDs 11 and 466 can adjust stock."},
+                {"error": "Unauthorized: Only Role 7 or User IDs 11, 16, and 466 can adjust stock."},
                 403,
             )
 
@@ -184,6 +184,8 @@ def adjust_product_stock(user_id, user_role):
         sku_id = data.get("sku_id") or data.get("product_id")
         new_stock = data.get("new_stock")
         remarks = data.get("remarks", "")
+        plan_id = data.get("plan_id")
+        action_source = data.get("action_source", "Manufacturing Plan")
 
         if sku_id is None or new_stock is None:
             return APIResponse.respond(
@@ -205,9 +207,24 @@ def adjust_product_stock(user_id, user_role):
         if not product:
             return APIResponse.respond({"error": "Product not found"}, 404)
 
-        old_stock = product.available_stock or 0
+        old_stock = int(product.available_stock or 0)
         product.available_stock = new_stock_val
-        product.stock_updated_at = helpers.get_ist_now()
+        now_ts = helpers.get_ist_now_aware()
+        product.stock_updated_at = now_ts
+
+        # Record audit history in stock_adjustment_history
+        from core.libs.stock_history import record_stock_adjustment
+        history_entry = record_stock_adjustment(
+            sku_id=product.id,
+            previous_stock=old_stock,
+            new_stock=new_stock_val,
+            updated_by=user_id,
+            plan_id=plan_id,
+            action_source=action_source,
+            remarks=remarks,
+            sku=product.sku,
+            product_name=product.name,
+        )
 
         db.session.commit()
 
@@ -219,6 +236,7 @@ def adjust_product_stock(user_id, user_role):
                 "product_name": product.name,
                 "old_stock": old_stock,
                 "new_stock": new_stock_val,
+                "history_id": history_entry.id,
                 "updated_at": product.stock_updated_at.isoformat() if product.stock_updated_at else None,
             },
             200,
@@ -226,6 +244,195 @@ def adjust_product_stock(user_id, user_role):
 
     except Exception as e:
         db.session.rollback()
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+@Manufacturing_Plan_Routes.route("/stock-adjustment-history", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_stock_adjustment_history(user_id, user_role):
+    """
+    Get paginated stock adjustment history audit log.
+    Filters: sku_id, sku, plan_id, updated_by, search, page, limit
+    """
+    try:
+        from core.models.product.stock_adjustment_history import StockAdjustmentHistory
+        sku_id = request.args.get("sku_id", type=int)
+        sku = request.args.get("sku", type=str)
+        plan_id = request.args.get("plan_id", type=int)
+        updated_by = request.args.get("updated_by", type=int)
+        search = request.args.get("search", type=str)
+        page = request.args.get("page", 1, type=int)
+        limit = request.args.get("limit", 50, type=int)
+
+        query = db.session.query(StockAdjustmentHistory).outerjoin(
+            User, StockAdjustmentHistory.updated_by == User.id
+        )
+
+        if sku_id:
+            query = query.filter(StockAdjustmentHistory.sku_id == sku_id)
+        if sku:
+            query = query.filter(StockAdjustmentHistory.sku.ilike(f"%{sku}%"))
+        if plan_id:
+            query = query.filter(StockAdjustmentHistory.plan_id == plan_id)
+        if updated_by:
+            query = query.filter(StockAdjustmentHistory.updated_by == updated_by)
+        if search:
+            query = query.filter(
+                db.or_(
+                    StockAdjustmentHistory.sku.ilike(f"%{search}%"),
+                    StockAdjustmentHistory.product_name.ilike(f"%{search}%"),
+                    StockAdjustmentHistory.plan_name.ilike(f"%{search}%"),
+                    StockAdjustmentHistory.remarks.ilike(f"%{search}%"),
+                )
+            )
+
+        total = query.count()
+        records = (
+            query.order_by(StockAdjustmentHistory.updated_at.desc())
+            .offset((page - 1) * limit)
+            .limit(limit)
+            .all()
+        )
+
+        items = []
+        for r in records:
+            user_obj = r.user
+            user_display = (
+                user_obj.name.strip()
+                if user_obj and getattr(user_obj, "name", None)
+                else (user_obj.email if user_obj else "System")
+            )
+            items.append({
+                "id": r.id,
+                "sku_id": r.sku_id,
+                "sku": r.sku,
+                "product_name": r.product_name,
+                "previous_stock": r.previous_stock,
+                "new_stock": r.new_stock,
+                "difference": r.difference,
+                "plan_id": r.plan_id,
+                "plan_name": r.plan_name,
+                "action_source": r.action_source,
+                "remarks": r.remarks,
+                "updated_by": r.updated_by,
+                "updated_by_name": user_display or (user_obj.email if user_obj else None),
+                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+            })
+
+        return APIResponse.respond(
+            {
+                "items": items,
+                "total": total,
+                "page": page,
+                "limit": limit,
+                "total_pages": (total + limit - 1) // limit if limit else 1,
+            },
+            200,
+        )
+    except Exception as e:
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+@Manufacturing_Plan_Routes.route("/stock-adjustment-summary", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_stock_adjustment_summary(user_id, user_role):
+    """
+    Get aggregated stock adjustment stats per SKU for dashboard.
+    Returns: SKU, live_stock, image_url, adjustment_count, total_difference,
+             last_adjustment_qty, last_previous_stock, last_new_stock, last_updated_at, last_updated_by
+    """
+    try:
+        from core.models.product.stock_adjustment_history import StockAdjustmentHistory
+        from core.models.product.product import Product
+        search = request.args.get("search", type=str)
+        limit = request.args.get("limit", 150, type=int)
+
+        # High-level KPIs
+        total_adjustments = db.session.query(db.func.count(StockAdjustmentHistory.id)).scalar() or 0
+        total_skus = db.session.query(db.func.count(db.func.distinct(StockAdjustmentHistory.sku_id))).scalar() or 0
+        total_net_diff = db.session.query(db.func.sum(StockAdjustmentHistory.difference)).scalar() or 0
+
+        subquery = (
+            db.session.query(
+                StockAdjustmentHistory.sku_id,
+                StockAdjustmentHistory.sku,
+                StockAdjustmentHistory.product_name,
+                db.func.count(StockAdjustmentHistory.id).label("adjustment_count"),
+                db.func.sum(StockAdjustmentHistory.difference).label("total_difference"),
+                db.func.max(StockAdjustmentHistory.updated_at).label("last_updated_at"),
+            )
+            .group_by(
+                StockAdjustmentHistory.sku_id,
+                StockAdjustmentHistory.sku,
+                StockAdjustmentHistory.product_name,
+            )
+        )
+
+        if search:
+            subquery = subquery.filter(
+                db.or_(
+                    StockAdjustmentHistory.sku.ilike(f"%{search}%"),
+                    StockAdjustmentHistory.product_name.ilike(f"%{search}%"),
+                )
+            )
+
+        summary_rows = subquery.order_by(db.desc("last_updated_at"), db.desc("adjustment_count")).limit(limit).all()
+
+        sku_ids = [r.sku_id for r in summary_rows]
+        products_map = {}
+        if sku_ids:
+            prods = Product.query.filter(Product.id.in_(sku_ids)).all()
+            products_map = {p.id: p for p in prods}
+
+        results = []
+        for row in summary_rows:
+            latest_adj = (
+                StockAdjustmentHistory.query.filter_by(sku_id=row.sku_id)
+                .order_by(StockAdjustmentHistory.updated_at.desc())
+                .first()
+            )
+            user_obj = latest_adj.user if latest_adj else None
+            user_display = (
+                user_obj.name.strip()
+                if user_obj and getattr(user_obj, "name", None)
+                else (user_obj.email if user_obj else "System")
+            )
+            prod = products_map.get(row.sku_id)
+            live_stock = prod.available_stock if prod and prod.available_stock is not None else (latest_adj.new_stock if latest_adj else 0)
+            image_url = prod.image_url if prod else None
+
+            results.append({
+                "sku_id": row.sku_id,
+                "sku": row.sku,
+                "product_name": row.product_name or (prod.name if prod else ""),
+                "image_url": image_url,
+                "live_stock": live_stock,
+                "adjustment_count": row.adjustment_count,
+                "total_difference": int(row.total_difference or 0),
+                "last_adjustment_qty": latest_adj.difference if latest_adj else 0,
+                "last_previous_stock": latest_adj.previous_stock if latest_adj else 0,
+                "last_new_stock": latest_adj.new_stock if latest_adj else 0,
+                "last_updated_at": row.last_updated_at.isoformat() if row.last_updated_at else None,
+                "last_updated_by": user_display or (user_obj.email if user_obj else "Unknown"),
+                "last_remarks": latest_adj.remarks if latest_adj else None,
+                "last_plan_id": latest_adj.plan_id if latest_adj else None,
+                "last_plan_name": latest_adj.plan_name if latest_adj else None,
+                "last_action_source": latest_adj.action_source if latest_adj else None,
+            })
+
+        return APIResponse.respond({
+            "summary": results,
+            "total_skus": len(results),
+            "kpis": {
+                "total_adjustments": total_adjustments,
+                "unique_skus_adjusted": total_skus,
+                "total_net_difference": int(total_net_diff or 0),
+            }
+        }, 200)
+
+    except Exception as e:
         traceback.print_exc()
         return APIResponse.respond({"error": str(e)}, 500)
 
@@ -1584,6 +1791,34 @@ def create_production_dispatch(user_id, user_role):
         if not plan_id or not items_to_process:
             return APIResponse.respond({"error": "Missing Plan ID or Items list"}, 400)
 
+        # Check if plan is a Repair & Maintenance plan
+        main_plan = ManufacturingPlan.query.get(plan_id)
+        batch_type = (data.get("batch_type") or "").strip().lower()
+        is_repair_plan = False
+
+        if "repair" in batch_type or "maint" in batch_type or "r&m" in batch_type:
+            is_repair_plan = True
+        elif main_plan and main_plan.plan_name and ("repair" in main_plan.plan_name.lower() or "r&m" in main_plan.plan_name.lower()):
+            is_repair_plan = True
+        elif plan_id:
+            from core.models.Project.Ticket import Ticket
+            has_repair_ticket = (
+                db.session.query(ManufacturingTicketLink.id)
+                .join(Ticket, ManufacturingTicketLink.ticket_id == Ticket.project_id)
+                .filter(
+                    ManufacturingTicketLink.plan_id == plan_id,
+                    db.or_(
+                        Ticket.ticket_type == "Repair-Maintenance",
+                        Ticket.ticket_type == "Repair & Maintenance",
+                        Ticket.ticket_type.ilike("%repair%"),
+                        Ticket.ticket_type.ilike("%maint%"),
+                    ),
+                )
+                .first()
+            )
+            if has_repair_ticket:
+                is_repair_plan = True
+
         # ─────────────────────────────────────────────────────────────────────
         # 🔒 SFG BATCH LOCK VALIDATION (tally_entry_complete gate)
         #
@@ -1592,6 +1827,9 @@ def create_production_dispatch(user_id, user_role):
         # ManufacturingTicketLink in this plan. All violations across ALL
         # selected FG SKUs are collected and returned in one 409 response
         # so the user sees the full pre-flight report at once.
+        #
+        # ⚠️ Bypassed for Repair & Maintenance plans since reworked/repaired
+        # goods do not require new SFG component batches or Tally entries.
         # ─────────────────────────────────────────────────────────────────────
         from core.models.product.BOMMaterial import BOMMaterial
         from core.models.product.product import TypeEnum
@@ -1600,137 +1838,138 @@ def create_production_dispatch(user_id, user_role):
         locked_fg_ids = set()
         clean_fg_ids = set()
 
-        # --- OPTIMIZED PRE-FETCH ---
-        payload_sku_ids = [item.get("sku_id") for item in items_to_process if item.get("sku_id") and not item.get("is_sfg", False)]
-        
-        if payload_sku_ids:
-            monthly_items_dict = {
-                mi.sku_id: mi for mi in ManufacturingPlanItem.query.filter(
-                    ManufacturingPlanItem.plan_id == plan_id,
-                    ManufacturingPlanItem.sku_id.in_(payload_sku_ids)
-                ).all()
-            }
+        if not is_repair_plan:
+            # --- OPTIMIZED PRE-FETCH ---
+            payload_sku_ids = [item.get("sku_id") for item in items_to_process if item.get("sku_id") and not item.get("is_sfg", False)]
             
-            all_sfg_boms = db.session.query(BOMMaterial).join(Product, Product.id == BOMMaterial.component_id).filter(
-                BOMMaterial.parent_id.in_(payload_sku_ids),
-                Product.type == TypeEnum.semi_finished
-            ).all()
-            
-            # Pre-fetch Products for parent SKUs and SFG components
-            all_product_ids = set(payload_sku_ids)
-            sfg_component_ids_set = set()
-            bom_map = {}
-            
-            for bom in all_sfg_boms:
-                bom_map.setdefault(bom.parent_id, []).append(bom)
-                sfg_component_ids_set.add(bom.component_id)
-                all_product_ids.add(bom.component_id)
+            if payload_sku_ids:
+                monthly_items_dict = {
+                    mi.sku_id: mi for mi in ManufacturingPlanItem.query.filter(
+                        ManufacturingPlanItem.plan_id == plan_id,
+                        ManufacturingPlanItem.sku_id.in_(payload_sku_ids)
+                    ).all()
+                }
                 
-            sfg_component_ids = list(sfg_component_ids_set)
-            all_products_dict = {p.id: p for p in Product.query.filter(Product.id.in_(list(all_product_ids))).all()}
-            
-            # Pre-fetch SFG links & statuses
-            tally_done_sfg_ids = set()
-            batched_sfg_ids = set()
-            sfg_link_map = {}
-            if sfg_component_ids:
-                tally_done_sfg_ids = set(
-                    row[0] for row in db.session.query(ManufacturingTicketLink.sku_id).filter(
+                all_sfg_boms = db.session.query(BOMMaterial).join(Product, Product.id == BOMMaterial.component_id).filter(
+                    BOMMaterial.parent_id.in_(payload_sku_ids),
+                    Product.type == TypeEnum.semi_finished
+                ).all()
+                
+                # Pre-fetch Products for parent SKUs and SFG components
+                all_product_ids = set(payload_sku_ids)
+                sfg_component_ids_set = set()
+                bom_map = {}
+                
+                for bom in all_sfg_boms:
+                    bom_map.setdefault(bom.parent_id, []).append(bom)
+                    sfg_component_ids_set.add(bom.component_id)
+                    all_product_ids.add(bom.component_id)
+                    
+                sfg_component_ids = list(sfg_component_ids_set)
+                all_products_dict = {p.id: p for p in Product.query.filter(Product.id.in_(list(all_product_ids))).all()}
+                
+                # Pre-fetch SFG links & statuses
+                tally_done_sfg_ids = set()
+                batched_sfg_ids = set()
+                sfg_link_map = {}
+                if sfg_component_ids:
+                    tally_done_sfg_ids = set(
+                        row[0] for row in db.session.query(ManufacturingTicketLink.sku_id).filter(
+                            ManufacturingTicketLink.plan_id == plan_id,
+                            ManufacturingTicketLink.sku_id.in_(sfg_component_ids),
+                            ManufacturingTicketLink.tally_entry_complete == True
+                        ).distinct().all()
+                    )
+                    batched_sfg_ids = set(
+                        row[0] for row in db.session.query(DispatchManifest.product_id)
+                        .join(ProductionDispatch, ProductionDispatch.id == DispatchManifest.dispatch_id)
+                        .filter(
+                            ProductionDispatch.plan_id == plan_id,
+                            DispatchManifest.product_id.in_(sfg_component_ids)
+                        ).distinct().all()
+                    )
+                    sfg_links = db.session.query(ManufacturingTicketLink).filter(
                         ManufacturingTicketLink.plan_id == plan_id,
-                        ManufacturingTicketLink.sku_id.in_(sfg_component_ids),
-                        ManufacturingTicketLink.tally_entry_complete == True
-                    ).distinct().all()
-                )
-                batched_sfg_ids = set(
-                    row[0] for row in db.session.query(DispatchManifest.product_id)
-                    .join(ProductionDispatch, ProductionDispatch.id == DispatchManifest.dispatch_id)
-                    .filter(
-                        ProductionDispatch.plan_id == plan_id,
-                        DispatchManifest.product_id.in_(sfg_component_ids)
-                    ).distinct().all()
-                )
-                sfg_links = db.session.query(ManufacturingTicketLink).filter(
-                    ManufacturingTicketLink.plan_id == plan_id,
-                    ManufacturingTicketLink.sku_id.in_(sfg_component_ids)
-                ).all()
-                sfg_link_map = _build_best_link_map(sfg_links)
+                        ManufacturingTicketLink.sku_id.in_(sfg_component_ids)
+                    ).all()
+                    sfg_link_map = _build_best_link_map(sfg_links)
 
-            # Validating each SKU
-            for sku_id in payload_sku_ids:
-                if sku_id not in monthly_items_dict:
-                    continue
+                # Validating each SKU
+                for sku_id in payload_sku_ids:
+                    if sku_id not in monthly_items_dict:
+                        continue
 
-                sfg_bom_items = bom_map.get(sku_id, [])
-                if not sfg_bom_items:
-                    clean_fg_ids.add(sku_id)
-                    continue
-                    
-                parent_product = all_products_dict.get(sku_id)
-                fg_sku_code = parent_product.sku if parent_product else str(sku_id)
-                
-                fg_has_violation = False
-                for bom in sfg_bom_items:
-                    component = all_products_dict.get(bom.component_id)
-                    sfg_stock = int(component.available_stock or 0) if component else 0
-                    tally_done = bom.component_id in tally_done_sfg_ids
-                    has_batch = bom.component_id in batched_sfg_ids
-                    
-                    if sfg_stock > 0 or tally_done:
+                    sfg_bom_items = bom_map.get(sku_id, [])
+                    if not sfg_bom_items:
+                        clean_fg_ids.add(sku_id)
                         continue
                         
-                    link = sfg_link_map.get(bom.component_id)
+                    parent_product = all_products_dict.get(sku_id)
+                    fg_sku_code = parent_product.sku if parent_product else str(sku_id)
                     
-                    if not has_batch:
-                        lock_reason = "no_batch"
-                    else:
-                        if link:
-                            if not link.is_material_issued:
-                                lock_reason = "raw_material_pending"
-                            elif not link.is_production_complete:
-                                lock_reason = "production_pending"
-                            elif not link.is_extra_material_submitted:
-                                lock_reason = "extra_material_pending"
+                    fg_has_violation = False
+                    for bom in sfg_bom_items:
+                        component = all_products_dict.get(bom.component_id)
+                        sfg_stock = int(component.available_stock or 0) if component else 0
+                        tally_done = bom.component_id in tally_done_sfg_ids
+                        has_batch = bom.component_id in batched_sfg_ids
+                        
+                        if sfg_stock > 0 or tally_done:
+                            continue
+                            
+                        link = sfg_link_map.get(bom.component_id)
+                        
+                        if not has_batch:
+                            lock_reason = "no_batch"
+                        else:
+                            if link:
+                                if not link.is_material_issued:
+                                    lock_reason = "raw_material_pending"
+                                elif not link.is_production_complete:
+                                    lock_reason = "production_pending"
+                                elif not link.is_extra_material_submitted:
+                                    lock_reason = "extra_material_pending"
+                                else:
+                                    lock_reason = "tally_pending"
                             else:
                                 lock_reason = "tally_pending"
-                        else:
-                            lock_reason = "tally_pending"
 
-                    lock_violations.append({
-                        "fg_sku": fg_sku_code,
-                        "fg_sku_id": sku_id,
-                        "sfg_sku": component.sku if component else str(bom.component_id),
-                        "sfg_sku_id": bom.component_id,
-                        "sfg_name": component.name if component else "Unknown",
-                        "available_stock": sfg_stock,
-                        "lock_reason": lock_reason,
-                    })
-                    fg_has_violation = True
+                        lock_violations.append({
+                            "fg_sku": fg_sku_code,
+                            "fg_sku_id": sku_id,
+                            "sfg_sku": component.sku if component else str(bom.component_id),
+                            "sfg_sku_id": bom.component_id,
+                            "sfg_name": component.name if component else "Unknown",
+                            "available_stock": sfg_stock,
+                            "lock_reason": lock_reason,
+                        })
+                        fg_has_violation = True
 
-                if fg_has_violation:
-                    locked_fg_ids.add(sku_id)
-                else:
-                    clean_fg_ids.add(sku_id)
+                    if fg_has_violation:
+                        locked_fg_ids.add(sku_id)
+                    else:
+                        clean_fg_ids.add(sku_id)
 
-        if lock_violations:
-            # Build per-FG summary for the pre-flight dialog
-            fg_summary = {}
-            for v in lock_violations:
-                fg_summary.setdefault(v["fg_sku"], []).append(v)
+            if lock_violations:
+                # Build per-FG summary for the pre-flight dialog
+                fg_summary = {}
+                for v in lock_violations:
+                    fg_summary.setdefault(v["fg_sku"], []).append(v)
 
-            violation_summary = "; ".join(
-                f"{fg}: {', '.join(v['sfg_sku'] for v in issues)} ({[v['lock_reason'] for v in issues]})"
-                for fg, issues in fg_summary.items()
-            )
-            return APIResponse.respond(
-                {
-                    "error": "SFG_BATCH_LOCK",
-                    "message": f"Pre-flight check failed for {len(locked_fg_ids)} SKU(s). {violation_summary}",
-                    "violations": lock_violations,
-                    "locked_fg_ids": list(locked_fg_ids),
-                    "ready_fg_ids": list(clean_fg_ids),
-                },
-                409,
-            )
+                violation_summary = "; ".join(
+                    f"{fg}: {', '.join(v['sfg_sku'] for v in issues)} ({[v['lock_reason'] for v in issues]})"
+                    for fg, issues in fg_summary.items()
+                )
+                return APIResponse.respond(
+                    {
+                        "error": "SFG_BATCH_LOCK",
+                        "message": f"Pre-flight check failed for {len(locked_fg_ids)} SKU(s). {violation_summary}",
+                        "violations": lock_violations,
+                        "locked_fg_ids": list(locked_fg_ids),
+                        "ready_fg_ids": list(clean_fg_ids),
+                    },
+                    409,
+                )
         # ─────────────────────────────────────────────────────────────────────
 
         # 1. Update the Parent Manufacturing Plan Status
@@ -2599,6 +2838,277 @@ def scan_and_issue_material(user_id, user_role):
 
         traceback.print_exc()  # Helps see the exact line of failure in logs
         return HDCoError.server_error(error=str(e))
+
+
+@Manufacturing_Plan_Routes.route("/sync-batch-bom", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 8, 7, 3, 4])
+def sync_batch_bom(user_id, user_role):
+    """
+    Synchronizes the live Bill of Materials (BOM) data with the batch allocations.
+    Updates BOM targets (theoretical_req_qty), adds newly introduced components,
+    and removes or zeros out deleted components.
+
+    Accepts:
+    - manifest_id: To sync a specific SKU manifest
+    - dispatch_id: To sync all SKUs in a daily batch / dispatch
+    """
+    try:
+        data = request.get_json() or {}
+        manifest_id = data.get("manifest_id")
+        dispatch_id = data.get("dispatch_id")
+
+        if not manifest_id and not dispatch_id:
+            return APIResponse.respond(
+                {"error": "Either manifest_id or dispatch_id is required."}, 400
+            )
+
+        manifests_to_process = []
+        if manifest_id:
+            manifest = db.session.get(DispatchManifest, int(manifest_id))
+            if not manifest:
+                return APIResponse.respond({"error": f"Manifest ID {manifest_id} not found."}, 404)
+            manifests_to_process.append(manifest)
+        elif dispatch_id:
+            dispatch = db.session.get(ProductionDispatch, int(dispatch_id))
+            if not dispatch:
+                return APIResponse.respond({"error": f"Dispatch ID {dispatch_id} not found."}, 404)
+            manifests_to_process = DispatchManifest.query.filter_by(dispatch_id=int(dispatch_id)).all()
+            if not manifests_to_process:
+                return APIResponse.respond({"error": "No SKU manifests found in this batch."}, 404)
+
+        total_updated = 0
+        total_added = 0
+        total_removed = 0
+        sku_reports = []
+
+        for manifest in manifests_to_process:
+            if manifest.status == "issued_completed":
+                sku_reports.append({
+                    "manifest_id": manifest.id,
+                    "sku": manifest.product.sku if manifest.product else f"ID {manifest.product_id}",
+                    "status": "skipped_locked",
+                    "message": "Manifest issuance is locked/completed."
+                })
+                continue
+
+            product_id = manifest.product_id
+            planned_qty = float(manifest.planned_qty or 0.0)
+            product = manifest.product or db.session.get(Product, product_id)
+            sku_label = product.sku if product else f"ID {product_id}"
+
+            # 1. Fetch Live BOM entries
+            # Primary: BOMMaterial table
+            live_boms = (
+                BOMMaterial.query.filter_by(parent_id=product_id)
+                .options(joinedload(BOMMaterial.component))
+                .all()
+            )
+
+            # Fallback: ManufacturingPlanMRA if BOMMaterial not yet configured
+            live_bom_dict = {}
+            if live_boms:
+                for b in live_boms:
+                    if not b.component:
+                        continue
+                    live_bom_dict[b.component_id] = {
+                        "component_id": b.component_id,
+                        "qty_per_unit": float(b.qty_per_unit or 0.0),
+                        "sku": b.component.sku,
+                        "name": b.component.name,
+                        "uom": b.uom or b.component.unit_of_measure or "Nos",
+                    }
+            else:
+                # Check MRA table
+                plan_id = manifest.dispatch_header.plan_id if manifest.dispatch_header else None
+                if plan_id:
+                    monthly_item = ManufacturingPlanItem.query.filter_by(
+                        plan_id=plan_id, sku_id=product_id
+                    ).first()
+                    divisor = (
+                        float(monthly_item.batch_adjusted_qty)
+                        if (monthly_item and monthly_item.batch_adjusted_qty and monthly_item.batch_adjusted_qty > 0)
+                        else 1.0
+                    )
+                    mras = (
+                        ManufacturingPlanMRA.query.filter_by(
+                            plan_id=plan_id, parent_product_id=product_id
+                        )
+                        .options(joinedload(ManufacturingPlanMRA.component))
+                        .all()
+                    )
+                    for mra in mras:
+                        if not mra.component:
+                            continue
+                        per_unit = float(mra.required_qty or 0.0) / divisor
+                        live_bom_dict[mra.component_id] = {
+                            "component_id": mra.component_id,
+                            "qty_per_unit": per_unit,
+                            "sku": mra.component.sku,
+                            "name": mra.component.name,
+                            "uom": mra.excel_uom or mra.component.unit_of_measure or "Nos",
+                        }
+
+            if not live_bom_dict:
+                sku_reports.append({
+                    "manifest_id": manifest.id,
+                    "sku": sku_label,
+                    "status": "no_bom_found",
+                    "message": "No active BOM or MRA items found for this SKU."
+                })
+                continue
+
+            # 2. Existing lines for this manifest
+            existing_lines = MaterialIssueLine.query.filter_by(manifest_id=manifest.id).all()
+            existing_by_comp = {}
+            for l in existing_lines:
+                existing_by_comp.setdefault(l.component_id, []).append(l)
+
+            sku_updated = []
+            sku_added = []
+            sku_removed = []
+
+            # 3A. Match & Update existing or add newly introduced components
+            for comp_id, bom_info in live_bom_dict.items():
+                expected_target = round(bom_info["qty_per_unit"] * planned_qty, 4)
+                if comp_id in existing_by_comp:
+                    lines = existing_by_comp[comp_id]
+                    primary_line = lines[0]
+                    curr_target = float(primary_line.theoretical_req_qty or 0.0)
+                    if abs(curr_target - expected_target) > 0.0001:
+                        primary_line.theoretical_req_qty = expected_target
+                        primary_line.parent_id = product_id
+                        actual = (primary_line.issued_qty or 0.0) - (primary_line.returned_qty or 0.0)
+                        primary_line.actual_consumption = actual
+                        primary_line.wastage_variance = actual - expected_target
+                        primary_line.last_updated_at = helpers.get_ist_now()
+                        sku_updated.append({
+                            "component_sku": bom_info["sku"],
+                            "component_name": bom_info["name"],
+                            "old_target": curr_target,
+                            "new_target": expected_target,
+                        })
+                        total_updated += 1
+                else:
+                    # New component added in live BOM
+                    new_line = MaterialIssueLine(
+                        manifest_id=manifest.id,
+                        parent_id=product_id,
+                        component_id=comp_id,
+                        theoretical_req_qty=expected_target,
+                        issued_qty=0.0,
+                        returned_qty=0.0,
+                        actual_consumption=0.0,
+                        wastage_variance=-expected_target,
+                        extra_issued_qty=0.0,
+                        extra_returned_qty=0.0,
+                        line_status="allocated",
+                        added_by=user_id,
+                        added_at=helpers.get_ist_now(),
+                    )
+                    db.session.add(new_line)
+                    sku_added.append({
+                        "component_sku": bom_info["sku"],
+                        "component_name": bom_info["name"],
+                        "target_qty": expected_target,
+                    })
+                    total_added += 1
+
+            # 3B. Identify removed components
+            for comp_id, lines in existing_by_comp.items():
+                if comp_id not in live_bom_dict:
+                    for line in lines:
+                        # Safety: If this line was specifically marked as a classified WIP child, preserve it
+                        if line.parent_id and line.parent_id != product_id and line.line_status == "classified":
+                            continue
+
+                        # Don't delete lines explicitly scanned on the fly
+                        if line.line_status in ["scanned", "classified"]:
+                            continue
+
+                        has_activity = (
+                            (line.issued_qty and line.issued_qty > 0)
+                            or (line.returned_qty and line.returned_qty > 0)
+                            or (line.extra_issued_qty and line.extra_issued_qty > 0)
+                            or (line.extra_returned_qty and line.extra_returned_qty > 0)
+                            or line.tally_issue_voucher_no
+                            or line.tally_return_voucher_no
+                        )
+                        c_sku = line.component.sku if line.component else f"ID {comp_id}"
+                        c_name = line.component.name if line.component else "Unknown"
+
+                        if not has_activity:
+                            db.session.delete(line)
+                            sku_removed.append({
+                                "component_sku": c_sku,
+                                "component_name": c_name,
+                                "action": "deleted",
+                            })
+                            total_removed += 1
+                        else:
+                            # Retain row for physical audit and vouchers, but reset target to 0
+                            old_tgt = float(line.theoretical_req_qty or 0.0)
+                            line.theoretical_req_qty = 0.0
+                            actual = (line.issued_qty or 0.0) - (line.returned_qty or 0.0)
+                            line.actual_consumption = actual
+                            line.wastage_variance = actual
+                            line.last_updated_at = helpers.get_ist_now()
+                            sku_removed.append({
+                                "component_sku": c_sku,
+                                "component_name": c_name,
+                                "old_target": old_tgt,
+                                "new_target": 0.0,
+                                "action": "target_zeroed",
+                            })
+                            total_removed += 1
+
+            # Audit logging on manifest
+            log_parts = []
+            if sku_updated:
+                log_parts.append(f"{len(sku_updated)} target(s) updated")
+            if sku_added:
+                log_parts.append(f"{len(sku_added)} component(s) added")
+            if sku_removed:
+                log_parts.append(f"{len(sku_removed)} component(s) removed/zeroed")
+
+            if log_parts:
+                manifest.add_log(f"BOM Synced: {', '.join(log_parts)}")
+
+            sku_reports.append({
+                "manifest_id": manifest.id,
+                "sku": sku_label,
+                "status": "synced",
+                "updated": sku_updated,
+                "added": sku_added,
+                "removed": sku_removed,
+                "changes_count": len(sku_updated) + len(sku_added) + len(sku_removed),
+            })
+
+        db.session.commit()
+
+        total_changes = total_updated + total_added + total_removed
+        return APIResponse.respond(
+            {
+                "message": (
+                    f"BOM synchronization completed: {total_updated} target(s) updated, {total_added} added, {total_removed} removed."
+                    if total_changes > 0
+                    else "All components are already in sync with the live BOM."
+                ),
+                "total_changes": total_changes,
+                "total_updated": total_updated,
+                "total_added": total_added,
+                "total_removed": total_removed,
+                "sku_reports": sku_reports,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
 
 
 @Manufacturing_Plan_Routes.route(
@@ -3589,6 +4099,7 @@ class BOMApprovalService:
                 b.component_id: b
                 for b in BOMMaterial.query.filter_by(parent_id=link.sku_id).all()
             }
+            bifurcate_history_events = []
 
             for item in direct_materials:
                 comp_id = item["component_id"]
@@ -3607,6 +4118,24 @@ class BOMApprovalService:
                 qty = item.get("qty_per_piece", 1)
 
                 if existing_entry:
+                    old_qty = existing_entry.qty_per_unit
+                    old_lvl = existing_entry.level
+                    old_uom = existing_entry.uom
+                    new_uom = item.get("uom") or old_uom
+
+                    if old_qty != qty or old_lvl != lvl or old_uom != new_uom:
+                        bifurcate_history_events.append({
+                            "parent_id": link.sku_id,
+                            "component_id": comp_id,
+                            "action": "UPDATED",
+                            "action_source": "Manufacturing Plan BOM Bifurcation",
+                            "context_id": f"TicketLink #{ticket_link_id}",
+                            "performed_by": user_id,
+                            "old_data": {"qty_per_unit": old_qty, "uom": old_uom, "level": old_lvl},
+                            "new_data": {"qty_per_unit": qty, "uom": new_uom, "level": lvl},
+                            "remarks": "Direct material updated via BOM Bifurcation",
+                        })
+
                     existing_entry.qty_per_unit = qty
                     existing_entry.level = lvl
                     if item.get("uom"):
@@ -3624,6 +4153,16 @@ class BOMApprovalService:
                         created_at=helpers.get_ist_now(),
                     )
                     db.session.add(new_bom_item)
+                    bifurcate_history_events.append({
+                        "parent_id": link.sku_id,
+                        "component_id": comp_id,
+                        "action": "CREATED",
+                        "action_source": "Manufacturing Plan BOM Bifurcation",
+                        "context_id": f"TicketLink #{ticket_link_id}",
+                        "performed_by": user_id,
+                        "new_data": {"qty_per_unit": qty, "uom": item.get("uom"), "level": lvl},
+                        "remarks": "Direct material added via BOM Bifurcation",
+                    })
 
             for wip in hierarchy:
                 wip_comp_id = wip["component_id"]
@@ -3642,6 +4181,24 @@ class BOMApprovalService:
                 wip_qty = wip.get("qty_per_unit", 1)
 
                 if existing_wip_entry:
+                    old_w_qty = existing_wip_entry.qty_per_unit
+                    old_w_lvl = existing_wip_entry.level
+                    old_w_uom = existing_wip_entry.uom
+                    new_w_uom = wip.get("uom") or old_w_uom
+
+                    if old_w_qty != wip_qty or old_w_lvl != wip_lvl or old_w_uom != new_w_uom:
+                        bifurcate_history_events.append({
+                            "parent_id": link.sku_id,
+                            "component_id": wip_comp_id,
+                            "action": "UPDATED",
+                            "action_source": "Manufacturing Plan BOM Bifurcation",
+                            "context_id": f"TicketLink #{ticket_link_id}",
+                            "performed_by": user_id,
+                            "old_data": {"qty_per_unit": old_w_qty, "uom": old_w_uom, "level": old_w_lvl},
+                            "new_data": {"qty_per_unit": wip_qty, "uom": new_w_uom, "level": wip_lvl},
+                            "remarks": "WIP component updated via BOM Bifurcation",
+                        })
+
                     existing_wip_entry.qty_per_unit = wip_qty
                     existing_wip_entry.level = wip_lvl
                     if wip.get("uom"):
@@ -3659,6 +4216,16 @@ class BOMApprovalService:
                         created_at=helpers.get_ist_now(),
                     )
                     db.session.add(new_wip_link)
+                    bifurcate_history_events.append({
+                        "parent_id": link.sku_id,
+                        "component_id": wip_comp_id,
+                        "action": "CREATED",
+                        "action_source": "Manufacturing Plan BOM Bifurcation",
+                        "context_id": f"TicketLink #{ticket_link_id}",
+                        "performed_by": user_id,
+                        "new_data": {"qty_per_unit": wip_qty, "uom": wip.get("uom"), "level": wip_lvl},
+                        "remarks": "WIP component added via BOM Bifurcation",
+                    })
 
                 children_payload = wip.get("children", [])
                 if children_payload:
@@ -3682,6 +4249,24 @@ class BOMApprovalService:
                             child_lvl = 1
 
                         if existing_child:
+                            old_c_qty = existing_child.qty_per_unit
+                            old_c_lvl = existing_child.level
+                            old_c_uom = existing_child.uom
+                            new_c_uom = child.get("uom") or old_c_uom
+
+                            if old_c_qty != child_qty or old_c_lvl != child_lvl or old_c_uom != new_c_uom:
+                                bifurcate_history_events.append({
+                                    "parent_id": wip["component_id"],
+                                    "component_id": child_comp_id,
+                                    "action": "UPDATED",
+                                    "action_source": "Manufacturing Plan BOM Bifurcation",
+                                    "context_id": f"TicketLink #{ticket_link_id}",
+                                    "performed_by": user_id,
+                                    "old_data": {"qty_per_unit": old_c_qty, "uom": old_c_uom, "level": old_c_lvl},
+                                    "new_data": {"qty_per_unit": child_qty, "uom": new_c_uom, "level": child_lvl},
+                                    "remarks": "WIP child material updated via BOM Bifurcation",
+                                })
+
                             existing_child.qty_per_unit = child_qty
                             existing_child.level = child_lvl
                             if child.get("uom"):
@@ -3699,14 +4284,28 @@ class BOMApprovalService:
                                 created_at=helpers.get_ist_now(),
                             )
                             db.session.add(child_bom)
+                            bifurcate_history_events.append({
+                                "parent_id": wip["component_id"],
+                                "component_id": child_comp_id,
+                                "action": "CREATED",
+                                "action_source": "Manufacturing Plan BOM Bifurcation",
+                                "context_id": f"TicketLink #{ticket_link_id}",
+                                "performed_by": user_id,
+                                "new_data": {"qty_per_unit": child_qty, "uom": child.get("uom"), "level": child_lvl},
+                                "remarks": "WIP child material added via BOM Bifurcation",
+                            })
 
                 # Approve WIP Product
                 wip_product = db.session.get(Product, wip["component_id"])
                 if wip_product:
                     wip_product.is_bom_approved = True
                     wip_product.bom_approved_by = user_id
-                    wip_product.bom_approved_at = helpers.get_ist_now()
+                    wip_product.bom_approved_at = helpers.get_ist_now_aware()
                     wip_product.has_bom = True
+
+            if bifurcate_history_events:
+                from core.libs.bom_history import record_bom_events_bulk
+                record_bom_events_bulk(bifurcate_history_events)
 
             # --- PART B: UPDATE BATCH BIFURCATION (Physical Reality) ---
             # Find the main manifest to link any manually added material lines

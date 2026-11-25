@@ -26,14 +26,35 @@ from core.models.procurement.po_delivery_monitoring import (
 
 po_monitoring_bp = Blueprint("po_monitoring_bp", __name__)
 
+# Allowed PO/MR Types for PO Delivery Timeline Monitoring
+# 1: Raw Material, 2: Finished Goods, 3: Job Work, 4: Packaging Material
+ALLOWED_MR_TYPE_IDS = [1, 2, 3, 4]
+
 
 def _trigger_planner_sync_safe():
     try:
-        from core.apis.planner.beauty_planner import sync_po_deliveries_to_planner
+        from core.apis.planner.beauty_planner import (
+            invalidate_planner_cache,
+            sync_po_deliveries_to_planner,
+        )
 
+        invalidate_planner_cache()
         sync_po_deliveries_to_planner()
+        try:
+            from core import cache
+
+            if cache:
+                cache.set("planner_po_synced", True, timeout=300)
+        except Exception:
+            pass
     except Exception as e:
         print(f"Warning: Failed to sync PO deliveries to planner: {e}")
+        try:
+            from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+            invalidate_planner_cache()
+        except Exception:
+            pass
 
 
 def parse_strict_dmy(date_str):
@@ -271,6 +292,7 @@ def get_control_tower_metrics():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .order_by(MRDeliveryTimeline.delivery_date.asc())
             .all()
         )
@@ -529,12 +551,14 @@ def get_control_tower_metrics():
         unscheduled_pos_count = (
             db.session.query(MR.id)
             .filter(MR.po_number.in_(open_opr_pos_subquery))
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .filter(~MR.id.in_(timelines_mrid_subquery))
             .count()
         )
         all_unscheduled_pos_count = (
             db.session.query(MR.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .filter(~MR.id.in_(timelines_mrid_subquery))
             .count()
         )
@@ -589,6 +613,7 @@ def list_delivery_schedules():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
         )
 
         if vendor_filter and vendor_filter.lower() != "all":
@@ -714,12 +739,28 @@ def list_delivery_schedules():
             ge_sku_rec = ge_sku_map.get(po_clean, {}).get(dt.skuid, 0.0)
             final_received_qty = max(info["received_qty"], ge_sku_rec)
 
-            ge_nos = getattr(dt, "gate_entry_no", None) or ", ".join(filter(None, [g.get("gate_entry_no") for g in ge_list]))
-            ge_statuses = ", ".join(filter(None, list(set(g.get("status") for g in ge_list if g.get("status")))))
-            if getattr(dt, "status", None) in ["Inward Received", "Closed", "QC Pending"]:
+            ge_nos = getattr(dt, "gate_entry_no", None) or ", ".join(
+                filter(None, [g.get("gate_entry_no") for g in ge_list])
+            )
+            ge_statuses = ", ".join(
+                filter(
+                    None, list(set(g.get("status") for g in ge_list if g.get("status")))
+                )
+            )
+            if getattr(dt, "status", None) in [
+                "Inward Received",
+                "Closed",
+                "QC Pending",
+            ]:
                 ge_statuses = dt.status
-            ge_dates = ", ".join(filter(None, [g.get("in_time") for g in ge_list if g.get("in_time")]))
-            grn_nos = ", ".join(filter(None, [g.get("grn_number") for g in ge_list if g.get("grn_number")]))
+            ge_dates = ", ".join(
+                filter(None, [g.get("in_time") for g in ge_list if g.get("in_time")])
+            )
+            grn_nos = ", ".join(
+                filter(
+                    None, [g.get("grn_number") for g in ge_list if g.get("grn_number")]
+                )
+            )
 
             # Check direct columns on dt, fallback to audit agg
             dt_act_disp = (
@@ -1092,13 +1133,30 @@ def get_po_deliveries_for_inward():
 
         from core.models.procurement.job_work import JobWork
         from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.sku_bifurcation import SkuBifurcation
+
+        sb_rates = {}
+        sbs = SkuBifurcation.query.filter_by(mrid=mr.id).all()
+        for sb in sbs:
+            if sb.rate:
+                sb_rates[sb.skuid] = float(sb.rate)
 
         jw_rates = {}
         pr_links = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
         for p in pr_links:
             jws = JobWork.query.filter_by(prid=p.prid).all()
             for j in jws:
-                jw_rates[j.skuid] = float(j.Vendor_rate or 0)
+                if j.Vendor_rate:
+                    jw_rates[j.skuid] = float(j.Vendor_rate)
+
+        opo_rates = {}
+        if mr.po_number:
+            from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+            opos = OpenPurchaseOrder.query.filter_by(order_number=mr.po_number).all()
+            for opo in opos:
+                if opo.rate:
+                    item_key = (opo.item_name or "").strip().lower()
+                    opo_rates[item_key] = float(opo.rate)
 
         skuid_list = [t.skuid for t in timelines]
         prods = Product.query.filter(Product.id.in_(skuid_list)).all()
@@ -1135,7 +1193,15 @@ def get_po_deliveries_for_inward():
                     "items": [],
                 }
             prod = prod_map.get(dt.skuid)
-            rate = jw_rates.get(dt.skuid, 0.0)
+            sku_clean = (prod.sku or "").strip().lower() if prod else ""
+            name_clean = (prod.name or "").strip().lower() if prod else ""
+            rate = (
+                jw_rates.get(dt.skuid)
+                or sb_rates.get(dt.skuid)
+                or opo_rates.get(sku_clean)
+                or opo_rates.get(name_clean)
+                or 0.0
+            )
             deliveries_map[dl]["items"].append(
                 {
                     "timeline_id": dt.id,
@@ -1146,7 +1212,7 @@ def get_po_deliveries_for_inward():
                     "planned_qty": float(dt.quantity or 0),
                     "rate": rate,
                     "uom": prod.unit_of_measure if prod else "PCS",
-                    "is_job_work": True,
+                    "is_job_work": bool(dt.skuid in jw_rates),
                 }
             )
 
@@ -1672,6 +1738,7 @@ def export_csv():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .order_by(MRDeliveryTimeline.delivery_date.asc())
             .all()
         )
@@ -1847,6 +1914,7 @@ def list_unscheduled_pos():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .filter(~MR.id.in_(timelines_mrid_subquery))
         )
 
@@ -1968,6 +2036,7 @@ def get_po_timeline_status_map():
                 MR.id,
             )
             .join(MRDeliveryTimeline, MR.id == MRDeliveryTimeline.mrid)
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .group_by(MR.po_number, MR.id)
             .all()
         )
@@ -2295,6 +2364,7 @@ def update_delivery_milestone_date():
         )
         db.session.add(audit)
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -2755,6 +2825,7 @@ def edit_delivery_reallocate():
         )
         db.session.add(audit)
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -2920,6 +2991,7 @@ def sync_open_pos_to_deliveries_core(actor="Dev"):
             created_timelines_count += mr_timelines_created
 
     db.session.commit()
+    _trigger_planner_sync_safe()
 
     return {
         "synced_pos_count": len(synced_pos),

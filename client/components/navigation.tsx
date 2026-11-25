@@ -29,6 +29,7 @@ import {
   warehouseNavLinks,
   issueNavLinks,
   plannersNavLinks,
+  masterTemplateNavLinks,
 } from "@/config/permissions";
 // import { io } from "socket.io-client"; // SocketIO logic should move to NotificationDialog
 
@@ -116,6 +117,8 @@ export function Navigation() {
     contextualNavLinks = issueNavLinks;
   } else if (pathname.startsWith("/planners")) {
     contextualNavLinks = plannersNavLinks;
+  } else if (pathname.startsWith("/master-template")) {
+    contextualNavLinks = masterTemplateNavLinks;
   }
 
   const renderNavbar = (links: NavLink[], isMobile: boolean = false) => {

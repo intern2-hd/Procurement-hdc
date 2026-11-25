@@ -385,11 +385,18 @@ def upload_amazon_pdf(user_id, user_role, file_id):
 
         items = AmazonFBAFileItem.query.filter_by(file_id=file_id).all()
 
+        pincode_val = extracted.get("ship_pincode")
+        address_raw_val = extracted.get("address_raw") or (ticket.customer_address if ticket else None)
+        if not pincode_val and address_raw_val:
+            pin_m = re.search(r"\b(\d{6})\b", str(address_raw_val))
+            if pin_m:
+                pincode_val = pin_m.group(1)
+
         for item in items:
-            item.ship_address = extracted.get("address_raw")
-            item.ship_pincode = extracted.get("ship_pincode")
+            item.ship_address = address_raw_val
+            item.ship_pincode = pincode_val
             item.ship_state = ship_state_name or extracted.get("ship_state")
-            item.ship_city = ticket.shipped_to_city
+            item.ship_city = ticket.shipped_to_city or extracted.get("ship_city")
             item.gst_no = extracted.get("gst_no")
             item.net_amount = extracted.get("net_amount")
             if state_code:
@@ -467,7 +474,147 @@ def generate_amazon_excel(user_id, user_role, file_id):
         if not items:
             return APIResponse.respond({"message": "No items found"}, 400)
 
-        # 3. Excel creation
+        from core.models.Project.States import State
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
+        # Helper to parse and split long Amazon addresses across Address 1 & Address 2
+        def parse_amazon_address(address_raw: str):
+            if not address_raw:
+                return ("", "")
+
+            remove_texts = [
+                "Amazon Seller Services Pvt. Ltd.",
+                "Amazon Seller Services Private Limited",
+                "AMAZON SELLER SERVICES PVT. LTD.",
+            ]
+            cleaned = address_raw
+            for text in remove_texts:
+                cleaned = cleaned.replace(text, "")
+
+            cleaned = re.sub(r"[\r\n]+", ", ", cleaned)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,")
+
+            if len(cleaned) <= 90:
+                return (cleaned, "")
+
+            # Split near character 85 on a comma or space
+            split_idx = cleaned[:90].rfind(",")
+            if split_idx == -1:
+                split_idx = cleaned[:90].rfind(" ")
+            if split_idx == -1:
+                split_idx = 85
+
+            addr1 = cleaned[:split_idx].strip(" ,")
+            addr2 = cleaned[split_idx:].strip(" ,")[:95]
+            return (addr1, addr2)
+
+        def clean_state_name(raw_state: str, ticket_obj):
+            if ticket_obj and ticket_obj.shipped_to_state_id:
+                st = State.query.get(ticket_obj.shipped_to_state_id)
+                if st and st.state_name:
+                    return st.state_name
+            if not raw_state:
+                return ""
+            cleaned = re.sub(r"^\d+\s*[-:]\s*", "", raw_state)
+            cleaned = re.sub(r"\(\d+\)", "", cleaned)
+            return cleaned.strip().title()
+
+        def clean_pincode(raw_pin):
+            if not raw_pin:
+                return ""
+            m = re.search(r"\b(\d{6})\b", str(raw_pin))
+            return m.group(1) if m else str(raw_pin).strip()[:6]
+
+        from core.models.Project.States import State
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
+        first_item = items[0]
+
+        # Resolve header-level shipping details with fallbacks
+        raw_address = (
+            (first_item.ship_address or "").strip()
+            or ((ticket.customer_address or "").strip() if ticket else "")
+        )
+        resolved_addr1, resolved_addr2 = parse_amazon_address(raw_address)
+        resolved_ship_state = clean_state_name(first_item.ship_state, ticket)
+        resolved_ship_pincode = clean_pincode(first_item.ship_pincode)
+        if not resolved_ship_pincode and raw_address:
+            m_pin = re.search(r"\b(\d{6})\b", raw_address)
+            if m_pin:
+                resolved_ship_pincode = m_pin.group(1)
+
+        resolved_ship_city = (
+            (first_item.ship_city or "").strip().title()
+            or ((ticket.shipped_to_city or "").strip().title() if ticket else "")
+        )
+
+        # Customer code (from item or default 999999 for Amazon in Vinculum)
+        customer_code = (first_item.amzon_customer_code or "").strip() or "999999"
+
+        # External Order Number / Shipment ID
+        order_no = str(
+            file.fba_shipment_id
+            or first_item.external_order_number
+            or f"AMZ-{file.ticket_id}"
+        ).strip()
+
+        # =========================================================================
+        # 3. Comprehensive Validation of Required Fields
+        # If any mandatory field is empty/invalid, DO NOT generate Excel
+        # =========================================================================
+        errors = []
+
+        if not file.uploaded_pdf_url:
+            errors.append("Delivery Challan PDF is not uploaded (Please upload Delivery Challan PDF first).")
+
+        if not order_no:
+            errors.append("External Order Number / Shipment ID is required and empty.")
+
+        if not customer_code:
+            errors.append("Customer Code is required and empty.")
+
+        if not resolved_addr1:
+            errors.append("Ship Address 1 is required and empty (Please check or re-upload Delivery Challan PDF with valid address).")
+
+        if not resolved_ship_city:
+            errors.append("Ship City is required and empty.")
+
+        if not resolved_ship_state:
+            errors.append("Ship State is required and empty.")
+
+        if not resolved_ship_pincode or len(resolved_ship_pincode) != 6:
+            errors.append("Ship Pincode is required and must be a valid 6-digit postal code.")
+
+        # Validate line items
+        for idx, it in enumerate(items, start=1):
+            prod = Product.query.get(it.sku_id) if it.sku_id else None
+            it_sku = (prod.sku if prod else it.sku or "").strip()
+
+            if not it_sku:
+                errors.append(f"Row {idx}: SKU is required and empty.")
+
+            it_qty = it.shipped_qty
+            if it_qty is None or it_qty <= 0:
+                errors.append(f"Row {idx} ({it_sku or 'Item'}): Order Qty is required and must be greater than 0.")
+
+            if it.unit_cost is None or it.unit_cost <= 0:
+                errors.append(f"Row {idx} ({it_sku or 'Item'}): Unit Cost is required and must be greater than 0.")
+
+        if errors:
+            formatted_msg = "Cannot generate Excel: The following required fields are missing or empty:\n• " + "\n• ".join(errors)
+            return APIResponse.respond(
+                {
+                    "message": formatted_msg,
+                    "errors": errors,
+                },
+                400,
+            )
+
+        # =========================================================================
+        # 4. Excel creation
+        # =========================================================================
         wb = Workbook()
         ws = wb.active
         ws.title = "Order Data"
@@ -534,83 +681,27 @@ def generate_amazon_excel(user_id, user_role, file_id):
 
         order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        # Customer code is 999999 by default for Amazon in Vinculum
-        customer_code = "999999"
-
-        from core.models.Project.States import State
-        from core.models.Project.Ticket import Ticket
-        ticket = Ticket.query.get(ticket_id)
-
-        # Helper to parse and split long Amazon addresses across Address 1 & Address 2
-        def parse_amazon_address(address_raw: str):
-            if not address_raw:
-                return ("", "")
-
-            remove_texts = [
-                "Amazon Seller Services Pvt. Ltd.",
-                "Amazon Seller Services Private Limited",
-                "AMAZON SELLER SERVICES PVT. LTD.",
-            ]
-            cleaned = address_raw
-            for text in remove_texts:
-                cleaned = cleaned.replace(text, "")
-
-            cleaned = re.sub(r"[\r\n]+", ", ", cleaned)
-            cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,")
-
-            if len(cleaned) <= 90:
-                return (cleaned, "")
-
-            # Split near character 85 on a comma or space
-            split_idx = cleaned[:90].rfind(",")
-            if split_idx == -1:
-                split_idx = cleaned[:90].rfind(" ")
-            if split_idx == -1:
-                split_idx = 85
-
-            addr1 = cleaned[:split_idx].strip(" ,")
-            addr2 = cleaned[split_idx:].strip(" ,")[:95]
-            return (addr1, addr2)
-
-        def clean_state_name(raw_state: str, ticket_obj):
-            if ticket_obj and ticket_obj.shipped_to_state_id:
-                st = State.query.get(ticket_obj.shipped_to_state_id)
-                if st and st.state_name:
-                    return st.state_name
-            if not raw_state:
-                return ""
-            cleaned = re.sub(r"^\d+\s*[-:]\s*", "", raw_state)
-            cleaned = re.sub(r"\(\d+\)", "", cleaned)
-            return cleaned.strip().title()
-
-        def clean_pincode(raw_pin):
-            if not raw_pin:
-                return ""
-            m = re.search(r"\b(\d{6})\b", str(raw_pin))
-            return m.group(1) if m else str(raw_pin).strip()[:6]
-
-        # 4. Write rows
+        # 5. Write validated rows
         for item in items:
             product = Product.query.get(item.sku_id) if item.sku_id else None
             sku = (product.sku if product else item.sku or "").strip()
 
-            order_no = str(
-                file.fba_shipment_id
-                or item.external_order_number
-                or f"AMZ-{file.ticket_id}"
-            ).strip()
+            unit_cost = item.unit_cost
 
-            # Match Blinkit unit_cost behavior (leave blank if 0/None so Vinculum uses catalog price)
-            unit_cost = (
-                item.unit_cost
-                if (item.unit_cost is not None and item.unit_cost > 0)
-                else ""
+            # Per-item address override if present, else fallback to resolved
+            item_raw_addr = (item.ship_address or "").strip()
+            if item_raw_addr:
+                item_addr1, item_addr2 = parse_amazon_address(item_raw_addr)
+            else:
+                item_addr1, item_addr2 = resolved_addr1, resolved_addr2
+
+            item_ship_state = clean_state_name(item.ship_state, ticket) or resolved_ship_state
+            item_ship_pincode = clean_pincode(item.ship_pincode) or resolved_ship_pincode
+            item_ship_city = (
+                (item.ship_city or "").strip().title()
+                or ((ticket.shipped_to_city or "").strip().title() if ticket else "")
+                or resolved_ship_city
             )
-
-            addr1, addr2 = parse_amazon_address(item.ship_address or "")
-            ship_state = clean_state_name(item.ship_state, ticket)
-            ship_pincode = clean_pincode(item.ship_pincode)
-            ship_city = (item.ship_city or (ticket.shipped_to_city if ticket else "") or "").strip().title()
 
             ws.append(
                 [
@@ -625,14 +716,14 @@ def generate_amazon_excel(user_id, user_role, file_id):
                     "",  # 8 Discount Amt
                     "",  # 9 Address Type
                     "Amazon Seller Services Pvt. Ltd.",  # 10 Ship To Name
-                    addr1,  # 11 Ship Address 1
-                    addr2,  # 12 Ship Address 2
+                    item_addr1,  # 11 Ship Address 1
+                    item_addr2,  # 12 Ship Address 2
                     "9974406267",  # 13 Ship Phone1
                     "manali@hairdramacompany.com",  # 14 Ship Email1
                     "India",  # 15 Ship Country
-                    ship_state,  # 16 Ship State
-                    ship_city,  # 17 Ship City
-                    ship_pincode,  # 18 Ship Pincode
+                    item_ship_state,  # 16 Ship State
+                    item_ship_city,  # 17 Ship City
+                    item_ship_pincode,  # 18 Ship Pincode
                     "YES",  # 19 Bill Address Same as Ship Address Flag
                     "",  # 20 Bill To Name
                     "",  # 21 Bill To Address 1

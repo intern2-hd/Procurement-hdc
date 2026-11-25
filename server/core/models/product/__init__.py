@@ -9,3 +9,5 @@ from .daily_metrics import ProductDailyMetrics
 from .main_product_type import MainProductType
 from .category_sequence import CategorySequence
 from .approval_event import ProductApprovalEvent
+from .bom_history import BOMHistory
+from .stock_adjustment_history import StockAdjustmentHistory

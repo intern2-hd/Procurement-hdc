@@ -532,6 +532,7 @@ def _batch_compute_jobwork_status(mr_objects):
 
     # Step 1: Get the Job Work type ID (uses schema-level cache if already fetched)
     from core.apis.procurement.schemas import MRLightSchema
+
     job_work_type_id = MRLightSchema._get_job_work_type_id()
 
     if not job_work_type_id:
@@ -571,11 +572,11 @@ def _batch_compute_jobwork_status(mr_objects):
 
     # Step 3: Batch-fetch all JobWorkPlan + items for all relevant PRs in ONE query
     from sqlalchemy.orm import selectinload as _sil
+
     plans = []
     if all_pr_ids:
         plans = (
-            JobWorkPlan.query
-            .options(_sil(JobWorkPlan.items))
+            JobWorkPlan.query.options(_sil(JobWorkPlan.items))
             .filter(JobWorkPlan.pr_id.in_(all_pr_ids))
             .all()
         )
@@ -1277,6 +1278,13 @@ def create(user_id, user_role):
         # Invalidate the cache for MR lists
         cache.delete("all_mrs")
         cache.delete("new_mrs")
+        if delivery_timeline_data:
+            try:
+                from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+                invalidate_planner_cache()
+            except Exception:
+                pass
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
 
@@ -1456,6 +1464,12 @@ def edit(user_id, user_role):
                             quantity=float(item.get("quantity") or 0),
                         )
                     )
+            try:
+                from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+                invalidate_planner_cache()
+            except Exception:
+                pass
 
         if payment_timeline_data is not None:
             # Validate Payment Timeline total against Total PO Amount
@@ -1750,7 +1764,11 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                             except Exception:
                                 img_url = prod.image_url
                         bif = SkuBifurcation.get_by_mrid_skuid(mrid, prod.id)
-                        rate = float(bif.rate if bif and bif.rate is not None else (jw.Vendor_rate or 0))
+                        rate = float(
+                            bif.rate
+                            if bif and bif.rate is not None
+                            else (jw.Vendor_rate or 0)
+                        )
                         tax = float(bif.tax if bif and bif.tax is not None else 0)
                         skus.append(
                             {
@@ -1781,7 +1799,11 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                                 except Exception:
                                     img_url = prod.image_url
                             bif = SkuBifurcation.get_by_mrid_skuid(mrid, prod.id)
-                            rate = float(bif.rate if bif and bif.rate is not None else (item.vendor_rate or 0))
+                            rate = float(
+                                bif.rate
+                                if bif and bif.rate is not None
+                                else (item.vendor_rate or 0)
+                            )
                             tax = float(bif.tax if bif and bif.tax is not None else 0)
                             skus.append(
                                 {
@@ -1879,7 +1901,9 @@ def vendor_coordinator_review(user_id, user_role, mrid):
             mr.logistic_mode_of_transport = str(mode_val).strip() if mode_val else None
         if bearer_val is not None:
             raw_b = str(bearer_val).strip().upper() if bearer_val else None
-            mr.logistic_cost_bearer = raw_b if raw_b in ["VENDOR", "COMPANY", "SPLIT"] else None
+            mr.logistic_cost_bearer = (
+                raw_b if raw_b in ["VENDOR", "COMPANY", "SPLIT"] else None
+            )
         if vendor_pct_val is not None:
             mr.logistic_vendor_percentage = (
                 float(vendor_pct_val)
@@ -2049,6 +2073,13 @@ def vendor_coordinator_review(user_id, user_role, mrid):
         cache.delete("all_mrs")
         cache.delete("new_mrs")
         cache.delete(f"mr_{mrid}")
+        if delivery_items:
+            try:
+                from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+                invalidate_planner_cache()
+            except Exception:
+                pass
 
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
@@ -3432,6 +3463,12 @@ def delete(user_id, user_role, mrid):
         cache.delete("all_mrs")
         cache.delete("new_mrs")
         cache.delete(f"mr_{mrid}")
+        try:
+            from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+            invalidate_planner_cache()
+        except Exception:
+            pass
 
         return APIResponse.respond(
             {"message": f"MR with {mrid} is deleted successfully."}, 200
@@ -3933,9 +3970,7 @@ def _run_accepted_terms_pipeline(mrid_bg):
 
             mr_bg = MR.get_by_id(mrid_bg)
             if not mr_bg:
-                logging.error(
-                    f"[TermsAccept] MR {mrid_bg} not found in background."
-                )
+                logging.error(f"[TermsAccept] MR {mrid_bg} not found in background.")
                 return
 
             if not mr_bg.po_drive_id:
@@ -3946,9 +3981,7 @@ def _run_accepted_terms_pipeline(mrid_bg):
 
             q_terms_bg = QualityReturnTerms.get_by_mrid(mrid_bg)
             if not q_terms_bg:
-                logging.error(
-                    f"[TermsAccept] No q_terms found for MR {mrid_bg}."
-                )
+                logging.error(f"[TermsAccept] No q_terms found for MR {mrid_bg}.")
                 return
 
             vendor_bg = User.get_by_id(mr_bg.vendor_code)
@@ -3959,9 +3992,7 @@ def _run_accepted_terms_pipeline(mrid_bg):
                 else None
             )
             vendor_email_bg = vendor_bg.email if vendor_bg else None
-            owner_email_bg = (
-                User.get_by_id(mr_bg.owner).email if mr_bg.owner else None
-            )
+            owner_email_bg = User.get_by_id(mr_bg.owner).email if mr_bg.owner else None
 
             # Build comprehensive context for the terms page
             from core.models.procurement.sku_bifurcation import (
@@ -3985,25 +4016,15 @@ def _run_accepted_terms_pipeline(mrid_bg):
                 sku_bifs = SkuBifurcation.get_by_mrid(mrid_bg)
                 if sku_bifs:
                     sku_ids = [s.skuid for s in sku_bifs]
-                    products = Product.query.filter(
-                        Product.id.in_(sku_ids)
-                    ).all()
+                    products = Product.query.filter(Product.id.in_(sku_ids)).all()
                     prod_map = {p.id: p for p in products}
                     for sb in sku_bifs:
                         prod = prod_map.get(sb.skuid)
-                        rate_val = (
-                            float(sb.rate) if sb.rate is not None else 0.0
-                        )
-                        qty_val = (
-                            float(sb.qty) if sb.qty is not None else 0.0
-                        )
-                        tax_val = (
-                            float(sb.tax) if sb.tax is not None else 0.0
-                        )
+                        rate_val = float(sb.rate) if sb.rate is not None else 0.0
+                        qty_val = float(sb.qty) if sb.qty is not None else 0.0
+                        tax_val = float(sb.tax) if sb.tax is not None else 0.0
                         amt_before = round(rate_val * qty_val, 2)
-                        amt_after = round(
-                            amt_before * (1 + (tax_val / 100.0)), 2
-                        )
+                        amt_after = round(amt_before * (1 + (tax_val / 100.0)), 2)
                         uom_val = (
                             (
                                 getattr(prod, "unit_of_measure", None)
@@ -4016,15 +4037,9 @@ def _run_accepted_terms_pipeline(mrid_bg):
                         skus_data_bg.append(
                             {
                                 "skuid": sb.skuid,
-                                "sku": (
-                                    prod.sku if prod else f"SKU-{sb.skuid}"
-                                ),
+                                "sku": (prod.sku if prod else f"SKU-{sb.skuid}"),
                                 "name": getattr(prod, "name", None)
-                                or (
-                                    prod.sku
-                                    if prod
-                                    else f"Product {sb.skuid}"
-                                ),
+                                or (prod.sku if prod else f"Product {sb.skuid}"),
                                 "qty": qty_val,
                                 "rate": rate_val,
                                 "tax": tax_val,
@@ -4044,44 +4059,29 @@ def _run_accepted_terms_pipeline(mrid_bg):
             try:
                 timelines = MRDeliveryTimeline.get_by_mrid(mrid_bg) or []
                 for tl in timelines:
-                    tl_prod = (
-                        prod_map.get(tl.skuid)
-                        if tl.skuid in prod_map
-                        else None
-                    )
+                    tl_prod = prod_map.get(tl.skuid) if tl.skuid in prod_map else None
                     delivery_timelines_data.append(
                         {
                             "id": tl.id,
-                            "delivery_label": tl.delivery_label
-                            or "Delivery",
+                            "delivery_label": tl.delivery_label or "Delivery",
                             "delivery_date": (
                                 tl.delivery_date.strftime("%b %d, %Y")
                                 if tl.delivery_date
                                 else None
                             ),
                             "quantity": (
-                                float(tl.quantity)
-                                if tl.quantity is not None
-                                else 0.0
+                                float(tl.quantity) if tl.quantity is not None else 0.0
                             ),
                             "skuid": tl.skuid,
-                            "sku": (
-                                tl_prod.sku
-                                if tl_prod
-                                else f"SKU-{tl.skuid}"
-                            ),
+                            "sku": (tl_prod.sku if tl_prod else f"SKU-{tl.skuid}"),
                         }
                     )
-                valid_dates = [
-                    t.delivery_date for t in timelines if t.delivery_date
-                ]
+                valid_dates = [t.delivery_date for t in timelines if t.delivery_date]
                 if valid_dates:
                     min_date = min(valid_dates)
                     max_date = max(valid_dates)
                     if min_date == max_date:
-                        delivery_date_display = min_date.strftime(
-                            "%b %d, %Y"
-                        )
+                        delivery_date_display = min_date.strftime("%b %d, %Y")
                     else:
                         delivery_date_display = f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')}"
             except Exception as dt_err:
@@ -4091,12 +4091,10 @@ def _run_accepted_terms_pipeline(mrid_bg):
 
             if not delivery_date_display:
                 if getattr(mr_bg, "po_due_date", None):
-                    delivery_date_display = mr_bg.po_due_date.strftime(
-                        "%b %d, %Y"
-                    )
+                    delivery_date_display = mr_bg.po_due_date.strftime("%b %d, %Y")
                 elif getattr(mr_bg, "revised_po_due_date", None):
-                    delivery_date_display = (
-                        mr_bg.revised_po_due_date.strftime("%b %d, %Y")
+                    delivery_date_display = mr_bg.revised_po_due_date.strftime(
+                        "%b %d, %Y"
                     )
                 else:
                     delivery_date_display = "To be scheduled"
@@ -4114,11 +4112,7 @@ def _run_accepted_terms_pipeline(mrid_bg):
                             if pt.payment_date
                             else None
                         ),
-                        "amount": (
-                            float(pt.amount)
-                            if pt.amount is not None
-                            else 0.0
-                        ),
+                        "amount": (float(pt.amount) if pt.amount is not None else 0.0),
                         "credit_days": pt.credit_days,
                         "linked_delivery_label": pt.linked_delivery_label,
                     }
@@ -4136,15 +4130,10 @@ def _run_accepted_terms_pipeline(mrid_bg):
                     {
                         "id": ec.id,
                         "remarks": ec.remarks or "Extra Charge",
-                        "amount": (
-                            float(ec.amount)
-                            if ec.amount is not None
-                            else 0.0
-                        ),
+                        "amount": (float(ec.amount) if ec.amount is not None else 0.0),
                         "tax": float(ec.tax) if ec.tax is not None else 0.0,
                         "amount_after_tax": round(
-                            float(ec.amount)
-                            * (1 + (float(ec.tax) / 100.0)),
+                            float(ec.amount) * (1 + (float(ec.tax) / 100.0)),
                             2,
                         ),
                     }
@@ -4166,19 +4155,11 @@ def _run_accepted_terms_pipeline(mrid_bg):
                     {
                         "id": adv.id,
                         "unit_type": (
-                            str(adv.unit_type)
-                            if adv.unit_type
-                            else "Amount"
+                            str(adv.unit_type) if adv.unit_type else "Amount"
                         ),
-                        "value": (
-                            float(adv.value)
-                            if adv.value is not None
-                            else 0.0
-                        ),
+                        "value": (float(adv.value) if adv.value is not None else 0.0),
                         "due_date": (
-                            adv.due_date.strftime("%b %d, %Y")
-                            if adv.due_date
-                            else None
+                            adv.due_date.strftime("%b %d, %Y") if adv.due_date else None
                         ),
                         "calculated_amount": (
                             float(adv.calculated_amount)
@@ -4209,16 +4190,12 @@ def _run_accepted_terms_pipeline(mrid_bg):
                 "advances": advances_data,
                 "payment_terms": mr_bg.payment_terms or "Standard",
                 "total_amount": (
-                    float(mr_bg.total_amount)
-                    if mr_bg.total_amount is not None
-                    else 0.0
+                    float(mr_bg.total_amount) if mr_bg.total_amount is not None else 0.0
                 ),
                 "logistic_mode_of_transport": getattr(
                     mr_bg, "logistic_mode_of_transport", None
                 ),
-                "logistic_cost_bearer": getattr(
-                    mr_bg, "logistic_cost_bearer", None
-                ),
+                "logistic_cost_bearer": getattr(mr_bg, "logistic_cost_bearer", None),
                 "logistic_vendor_percentage": getattr(
                     mr_bg, "logistic_vendor_percentage", None
                 ),
@@ -4228,9 +4205,7 @@ def _run_accepted_terms_pipeline(mrid_bg):
             }
 
             # 1. Generate terms PNG(s)
-            logging.info(
-                f"[TermsAccept] Generating terms images for MR {mrid_bg}..."
-            )
+            logging.info(f"[TermsAccept] Generating terms images for MR {mrid_bg}...")
             image_paths = generate_terms_images(
                 q_terms_bg,
                 mr_bg,
@@ -4241,9 +4216,7 @@ def _run_accepted_terms_pipeline(mrid_bg):
             temp_files.extend(image_paths)
 
             # 2. Merge with original PO PDF
-            logging.info(
-                f"[TermsAccept] Building merged PDF for MR {mrid_bg}..."
-            )
+            logging.info(f"[TermsAccept] Building merged PDF for MR {mrid_bg}...")
             merged_pdf_path = build_accepted_terms_pdf(
                 mr_bg.po_drive_id,
                 image_paths,
@@ -4253,15 +4226,11 @@ def _run_accepted_terms_pipeline(mrid_bg):
 
             # 3. Upload merged PDF to Azure
             safe_po = (
-                (mr_bg.po_number or str(mrid_bg))
-                .replace("/", "_")
-                .replace("\\", "_")
+                (mr_bg.po_number or str(mrid_bg)).replace("/", "_").replace("\\", "_")
             )
             blob_name = f"mr/po_files/{safe_po}_accepted_terms.pdf"
             upload_file(blob_name, merged_pdf_path)
-            logging.info(
-                f"[TermsAccept] Merged PDF uploaded to Azure: {blob_name}"
-            )
+            logging.info(f"[TermsAccept] Merged PDF uploaded to Azure: {blob_name}")
 
             # 4. Save blob path to mr.accepted_terms_drive_id
             db.session.execute(
@@ -4276,9 +4245,7 @@ def _run_accepted_terms_pipeline(mrid_bg):
             )
 
             # 5. Generate public SAS URL for WhatsApp
-            public_sas = az_sas(
-                blob_name, expiry_hours=24 * 365
-            )  # 1-year URL
+            public_sas = az_sas(blob_name, expiry_hours=24 * 365)  # 1-year URL
 
             # 6. Send merged PDF via WhatsApp
             if vendor_phone_bg:
@@ -4321,8 +4288,6 @@ def _run_accepted_terms_pipeline(mrid_bg):
                     os.remove(fpath)
             except OSError:
                 pass
-
-
 
 
 @mr_resources.route(
@@ -4440,16 +4405,24 @@ def approve_terms_on_behalf(user_id, user_role, mrid):
         approver_name = (
             "Bhavin Solanki"
             if user_id == 270
-            else "Abhishek Chawda"
-            if user_id == 294
-            else "Veerendra Kumar"
-            if user_id == 16
-            else f"Dev/Admin (User #{user_id})"
+            else (
+                "Abhishek Chawda"
+                if user_id == 294
+                else (
+                    "Veerendra Kumar"
+                    if user_id == 16
+                    else f"Dev/Admin (User #{user_id})"
+                )
+            )
         )
 
         req_data = request.get_json() or {}
-        custom_remarks = (req_data.get("remarks") or req_data.get("vendor_remarks") or "").strip()
-        q_terms.vendor_remarks = custom_remarks or f"Approved on behalf of vendor by {approver_name}"
+        custom_remarks = (
+            req_data.get("remarks") or req_data.get("vendor_remarks") or ""
+        ).strip()
+        q_terms.vendor_remarks = (
+            custom_remarks or f"Approved on behalf of vendor by {approver_name}"
+        )
 
         db.session.commit()
 
@@ -4595,9 +4568,7 @@ def get_jobwork_material_status(user_id, user_role, mrid):
                     "plan_name": p.plan_name,
                     "pr_id": p.pr_id,
                     "status": (
-                        p.status.value
-                        if hasattr(p.status, "value")
-                        else str(p.status)
+                        p.status.value if hasattr(p.status, "value") else str(p.status)
                     ),
                     "location": p.location,
                     "all_material_final_issued": p_all_final,
@@ -4702,9 +4673,11 @@ def request_jobwork_material_email(user_id, user_role, mrid):
         sender_name = (
             "Abhishek Chawda"
             if user_id == 294
-            else "Bhavin Solanki"
-            if user_id == 270
-            else (sender.name if sender and sender.name else f"User #{user_id}")
+            else (
+                "Bhavin Solanki"
+                if user_id == 270
+                else (sender.name if sender and sender.name else f"User #{user_id}")
+            )
         )
         sender_email = sender.email if sender and sender.email else None
 
@@ -4733,9 +4706,7 @@ def request_jobwork_material_email(user_id, user_role, mrid):
                     "plan_name": p.plan_name,
                     "pr_id": p.pr_id,
                     "status": (
-                        p.status.value
-                        if hasattr(p.status, "value")
-                        else str(p.status)
+                        p.status.value if hasattr(p.status, "value") else str(p.status)
                     ),
                     "location": p.location,
                     "items": p_items,
@@ -4799,4 +4770,3 @@ def request_jobwork_material_email(user_id, user_role, mrid):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-
