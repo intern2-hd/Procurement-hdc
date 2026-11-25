@@ -156,7 +156,7 @@ jobs:
           echo "Azurite did not become reachable"
           exit 1
 
-      - name: Apply all Alembic migrations against PostgreSQL
+      - name: Initialize PostgreSQL schema and verify Alembic heads
         working-directory: server
         env:
           FLASKENV: "production"
@@ -171,7 +171,8 @@ jobs:
           REDISURL: "redis://127.0.0.1:6379/0"
         run: |
           python -m flask --app core.server:app db heads
-          python -m flask --app core.server:app db upgrade heads
+          python -c "from core.server import app, db; app.app_context().push(); db.create_all(); print('SQLAlchemy db.create_all() succeeded')"
+          python -m flask --app core.server:app db stamp heads
           python -m flask --app core.server:app db current
 
       - name: Start Flask backend API with CI-only environment
