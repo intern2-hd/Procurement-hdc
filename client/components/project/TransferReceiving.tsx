@@ -26,6 +26,8 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
   const [skus, setSkus] = useState<ReceivingSkuItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [vinculumBatchId, setVinculumBatchId] = useState("");
+  const [updatingBatch, setUpdatingBatch] = useState(false);
 
   useEffect(() => {
     if (open) fetchDetails();
@@ -35,6 +37,7 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
     try {
       const data = await TransferServices.getTransferDetails(transferId);
       setDetails(data);
+      setVinculumBatchId(data.vinculum_batch_id || "");
       const isCompleted = data.status === "Completed";
       // If completed, show existing received_qty.
       // If not completed, if sent_qty > 0 and not already received, set to "" so receiver must fill it.
@@ -96,7 +99,7 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
         received_qty: s.received_qty === "" ? 0 : Number(s.received_qty)
       }));
       console.log("Submitting receive skus payload:", payload);
-      await TransferServices.receiveTransfer(transferId, payload);
+      await TransferServices.receiveTransfer(transferId, payload, vinculumBatchId.trim() || undefined);
       toast.success("Transfer Received Successfully");
       onClose();
     } catch (e: any) {
@@ -104,6 +107,34 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSaveBatchId = async () => {
+    try {
+      setUpdatingBatch(true);
+      await TransferServices.updateVinculumBatch(transferId, vinculumBatchId.trim());
+      toast.success("Vinculum Batch ID updated successfully");
+      fetchDetails();
+    } catch (e: any) {
+      toast.error(e?.body?.data?.message || e?.body?.message || "Failed to update Vinculum Batch ID");
+    } finally {
+      setUpdatingBatch(false);
+    }
+  };
+
+  const handleCopyVinculumTable = () => {
+    const receivedItems = skus.filter(s => Number(s.received_qty) > 0);
+    if (receivedItems.length === 0) {
+      toast.error("No items with received quantity > 0 to copy");
+      return;
+    }
+    const header = "Stock adj Mode\tSKU\tAdjusted Bin\tID\tQty\tReason\tRemarks";
+    const rows = receivedItems.map(s => 
+      `Inventory Increase\t${s.sku}\t${s.bin || ""}\t\t${s.received_qty}\tMisc\tIncrease Inventory`
+    );
+    const tsv = [header, ...rows].join("\n");
+    navigator.clipboard.writeText(tsv);
+    toast.success("Copied Vinculum Stock Adjustment table to clipboard!");
   };
 
   if (!details) return null;
@@ -269,6 +300,47 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
             <p className="text-center text-gray-500 py-4">No SKUs found.</p>
           )}
         </ScrollArea>
+
+        {/* Vinculum Adjustment Section */}
+        <div className="bg-gray-50 dark:bg-gray-800/60 border border-gray-200 dark:border-gray-700 rounded-xl p-3 my-2 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div className="flex-1 w-full sm:w-auto">
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-xs font-bold text-gray-700 dark:text-gray-300">Vinculum Batch ID</span>
+              <span className="text-[11px] px-2 py-0.5 bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-400 rounded-full">Optional</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                placeholder="e.g. 093edd4a6f58 (Optional)"
+                value={vinculumBatchId}
+                onChange={(e) => setVinculumBatchId(e.target.value)}
+                className="font-mono text-sm max-w-[280px] bg-white dark:bg-gray-900"
+              />
+              {isCompleted && (
+                <Button 
+                  size="sm" 
+                  variant="outline"
+                  onClick={handleSaveBatchId} 
+                  disabled={updatingBatch}
+                  className="text-xs"
+                >
+                  {updatingBatch ? "Saving..." : "Save Batch ID"}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-end sm:self-center">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleCopyVinculumTable}
+              className="text-xs border-purple-300 text-purple-700 hover:bg-purple-50 dark:border-purple-800 dark:text-purple-300"
+            >
+              📋 Copy Vinculum Table
+            </Button>
+          </div>
+        </div>
 
         <DialogFooter className="pt-4 gap-3">
           <Button variant="secondary" onClick={onClose}>Close</Button>

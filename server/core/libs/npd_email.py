@@ -9,8 +9,8 @@ from core.models.Project.Notification_ticket import TicketNotification
 
 logger = logging.getLogger(__name__)
 
-# Email Configuration
-NPD_MAIL_MODE = os.getenv("NPD_MAIL_MODE", "TEST").upper()
+# Email Configuration (LIVE: sends to real recipients; TEST: redirects to utsav@hairdramacompany.com)
+NPD_MAIL_MODE = os.getenv("NPD_MAIL_MODE", "LIVE").upper()
 TEST_RECIPIENT = "utsav@hairdramacompany.com"
 PORTAL_BASE_URL = os.getenv("PORTAL_URL", "https://procure.hairdrama.in").rstrip("/")
 
@@ -228,10 +228,10 @@ def notify_stage1_ticket_approved(ticket, approver):
                 "Ticket ID": f"#{ticket.id}",
                 "Product / Project": ticket.project_name,
                 "Approved By": f"{approver_name} ({approver.email if approver else ''})",
-                "Next Step": "Upload Moodboard Images & Design References",
+                "Next Step": "Upload Moodboard Assets & Fill Creative Brief (Stage 2)",
             },
             action_url=ticket_url,
-            action_label="Upload Moodboard Now",
+            action_label="Complete Stage 2 Now",
         )
         dispatch_email(subject, html, [ticket.owner.email])
 
@@ -284,31 +284,31 @@ def notify_stage2_moodboard_uploaded(ticket, uploader, file_name, approver_email
                 recipient_id=u.id,
                 sender_id=uploader.id if uploader else None,
                 event_type="NPD_MOODBOARD_APPROVAL_REQUIRED",
-                title=f"Moodboard Awaiting Approval: Ticket #{ticket.id}",
-                message=f"Moodboard file '{file_name}' uploaded for '{ticket.project_name}'. Stage 2 approval needed.",
+                title=f"Stage 2 Review: Ticket #{ticket.id}",
+                message=f"Moodboard asset '{file_name}' uploaded for '{ticket.project_name}'. Stage 2 approval needed.",
                 npd_ticket_id=ticket.id,
             )
 
-    subject = f"Review Required: Moodboard Uploaded for NPD Ticket #{ticket.id}"
+    subject = f"Review Required: Moodboard & Brief for NPD Ticket #{ticket.id}"
     html = _render_email_template(
-        header_title=f"NPD Ticket #{ticket.id} Moodboard",
-        badge_text="Stage 2: Moodboard Review",
+        header_title=f"NPD Ticket #{ticket.id} Moodboard & Brief",
+        badge_text="Stage 2: Moodboard & Brief Review",
         badge_color="#4f46e5",
-        intro_text=f"Moodboard design assets have been uploaded by <strong>{uploader_name}</strong> for <strong>{ticket.project_name}</strong>. Please review and approve the moodboard.",
+        intro_text=f"Moodboard assets have been updated by <strong>{uploader_name}</strong> for <strong>{ticket.project_name}</strong>. Please review the moodboard and creative brief for Stage 2 signoff.",
         details_dict={
             "Ticket ID": f"#{ticket.id}",
             "Product / Project": ticket.project_name,
-            "Latest Attachment": file_name,
+            "Latest Asset": file_name,
             "Uploaded By": f"{uploader_name} ({uploader.email if uploader else ''})",
         },
         action_url=ticket_url,
-        action_label="Review Moodboard",
+        action_label="Review Moodboard & Brief",
     )
     dispatch_email(subject, html, approver_emails)
 
 
 def notify_stage2_moodboard_approved(ticket, approver):
-    """Notifies ticket owner that Stage 2 (moodboard) is approved and they can proceed to Creative Brief & Tasks."""
+    """Notifies ticket owner that Stage 2 (moodboard & creative brief) is approved."""
     ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
     approver_name = (approver.name or approver.email) if approver else "Approver"
 
@@ -316,18 +316,18 @@ def notify_stage2_moodboard_approved(ticket, approver):
         recipient_id=ticket.owner_id,
         sender_id=approver.id if approver else None,
         event_type="NPD_MOODBOARD_APPROVED",
-        title=f"Moodboard Approved for Ticket #{ticket.id}",
-        message=f"Moodboard for '{ticket.project_name}' approved by {approver_name}. Proceed to Creative Brief & Track Progress.",
+        title=f"Stage 2 Approved for Ticket #{ticket.id}",
+        message=f"Moodboard and Creative Brief for '{ticket.project_name}' approved by {approver_name}. Proceed to Stage 3 Task Execution.",
         npd_ticket_id=ticket.id,
     )
 
     if ticket.owner and ticket.owner.email:
-        subject = f"Approved: Moodboard for NPD Ticket #{ticket.id} - Proceed to Stage 3"
+        subject = f"Approved: Stage 2 (Moodboard & Brief) for NPD Ticket #{ticket.id}"
         html = _render_email_template(
-            header_title=f"Moodboard Approved (Stage 2)",
+            header_title=f"Stage 2 Approved (Moodboard & Brief)",
             badge_text="Stage 2 Approved: In-Progress",
             badge_color="#10b981",
-            intro_text=f"The moodboard for <strong>{ticket.project_name}</strong> has been approved by <strong>{approver_name}</strong>. You may now complete the Creative Brief and track milestone tasks.",
+            intro_text=f"The Moodboard and Creative Brief for <strong>{ticket.project_name}</strong> have been approved by <strong>{approver_name}</strong>. The ticket is now in Stage 3 for task execution and SKU creation.",
             details_dict={
                 "Ticket ID": f"#{ticket.id}",
                 "Product / Project": ticket.project_name,
@@ -473,3 +473,248 @@ def notify_task_escalated(task, escalated_by=None):
             action_label="Resolve Task Now",
         )
         dispatch_email(subject, html, recipients)
+
+
+# -------------------------------------------------------------
+# STAGE 3: MARGIN CALCULATOR APPROVAL WORKFLOW NOTIFICATIONS
+# -------------------------------------------------------------
+
+def notify_margin_calculator_submitted(ticket, margin_calc, submitter, submission_notes=None):
+    """
+    Sends email to Vivek Sir and Utsav when a user submits a channel margin calculator for review/approval.
+    """
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    submitter_name = (submitter.name or submitter.email) if submitter else "Team Member"
+    submitter_email = submitter.email if submitter else ""
+
+    recipients = ["vivek.pawar@hairdramacompany.com", "utsav@hairdramacompany.com"]
+    if submitter_email and submitter_email not in recipients:
+        recipients.append(submitter_email)
+
+    # In-app notification for ticket owner
+    create_in_app_notification(
+        recipient_id=ticket.owner_id,
+        sender_id=submitter.id if submitter else None,
+        event_type="NPD_MARGIN_SUBMITTED",
+        title=f"Margin Calculator Submitted: Ticket #{ticket.id}",
+        message=f"Channel margin calculations submitted by {submitter_name} for review & approval by Vivek Sir.",
+        npd_ticket_id=ticket.id,
+    )
+
+    # Build channel summary snippet
+    calc_list = margin_calc.calculators or []
+    channel_names = ", ".join([c.get("name") or "Channel" for c in calc_list]) if calc_list else "Channel Margins"
+
+    subject = f"Review Required: Margin Calculator Submitted for NPD Ticket #{ticket.id} ({ticket.project_name})"
+    html = _render_email_template(
+        header_title="NPD Margin Calculator Review Request",
+        badge_text="Status: Pending Approval",
+        badge_color="#f59e0b",
+        intro_text=f"<strong>{submitter_name}</strong> has completed channel margin calculations for <strong>{ticket.project_name}</strong> and requested your review & sign-off.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Submitted By": f"{submitter_name} ({submitter_email})",
+            "Configured Channels": f"{len(calc_list)} ({channel_names})",
+            "Submission Remarks": submission_notes or "Ready for approval",
+            "Target Approver": "Vivek Pawar (vivek.pawar@hairdramacompany.com)",
+        },
+        action_url=ticket_url,
+        action_label="Review & Approve Margins",
+    )
+    dispatch_email(subject, html, recipients)
+
+
+def notify_margin_calculator_approved(ticket, margin_calc, approver, approval_remarks=None):
+    """
+    Sends email confirmation when Vivek Sir approves the channel margin calculations.
+    """
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Vivek Pawar"
+    approver_email = approver.email if approver else "vivek.pawar@hairdramacompany.com"
+
+    recipients = ["vivek.pawar@hairdramacompany.com", "utsav@hairdramacompany.com"]
+    if margin_calc.submitter and margin_calc.submitter.email and margin_calc.submitter.email not in recipients:
+        recipients.append(margin_calc.submitter.email)
+    if ticket.owner and ticket.owner.email and ticket.owner.email not in recipients:
+        recipients.append(ticket.owner.email)
+
+    create_in_app_notification(
+        recipient_id=margin_calc.submitted_by or ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_MARGIN_APPROVED",
+        title=f"✅ Margin Calculator Approved: Ticket #{ticket.id}",
+        message=f"Channel margin calculations for '{ticket.project_name}' approved by {approver_name}.",
+        npd_ticket_id=ticket.id,
+    )
+
+    subject = f"✅ Approved: Margin Calculator Signed Off for Ticket #{ticket.id} ({ticket.project_name})"
+    html = _render_email_template(
+        header_title="NPD Margin Calculator Approved",
+        badge_text="Status: APPROVED & FINALIZED",
+        badge_color="#10b981",
+        intro_text=f"The channel margin calculations for <strong>{ticket.project_name}</strong> have been formally approved by <strong>{approver_name}</strong>.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Approved By": f"{approver_name} ({approver_email})",
+            "Approval Remarks": approval_remarks or "Approved as final margin structure",
+            "Approved At": helpers.get_ist_now().strftime("%d-%b-%Y %I:%M %p"),
+        },
+        action_url=ticket_url,
+        action_label="View Final Approved Margins",
+    )
+    dispatch_email(subject, html, recipients)
+
+
+def notify_margin_calculator_rejected(ticket, margin_calc, approver, rejection_remarks=None):
+    """
+    Sends email when changes/revisions are requested for the margin calculations.
+    """
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Approver"
+
+    recipients = ["utsav@hairdramacompany.com"]
+    if margin_calc.submitter and margin_calc.submitter.email and margin_calc.submitter.email not in recipients:
+        recipients.append(margin_calc.submitter.email)
+    if ticket.owner and ticket.owner.email and ticket.owner.email not in recipients:
+        recipients.append(ticket.owner.email)
+
+    create_in_app_notification(
+        recipient_id=margin_calc.submitted_by or ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_MARGIN_REJECTED",
+        title=f"Revision Requested: Margin Calculator for Ticket #{ticket.id}",
+        message=f"Margins for '{ticket.project_name}' returned for revision by {approver_name}. Notes: {rejection_remarks or 'Review inputs'}",
+        npd_ticket_id=ticket.id,
+    )
+
+    subject = f"Revision Needed: Margin Calculator for Ticket #{ticket.id} ({ticket.project_name})"
+    html = _render_email_template(
+        header_title="Margin Calculator Revision Required",
+        badge_text="Status: Revision Requested",
+        badge_color="#dc2626",
+        intro_text=f"The channel margin calculations for <strong>{ticket.project_name}</strong> have been reviewed by <strong>{approver_name}</strong> and returned with revision notes.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Reviewed By": approver_name,
+            "Feedback / Notes": rejection_remarks or "Please revise calculations and re-submit",
+            "Next Steps": "Update values/formulas in Margin Calculator and re-submit for review",
+        },
+        action_url=ticket_url,
+        action_label="Revise Margin Calculator",
+    )
+    dispatch_email(subject, html, recipients)
+
+
+def notify_task_owners_status_reminder(ticket, owner, tasks, sender=None):
+    """
+    Sends a consolidated reminder email to a task owner listing all their active tasks
+    for an NPD ticket, asking for status update or reason for delay.
+    """
+    if not owner or not owner.email or not tasks:
+        return
+
+    owner_name = (owner.name or owner.email.split("@")[0].capitalize())
+    sender_name = (sender.name or sender.email) if sender else "Management / Dev Team"
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+
+    # Build tasks table rows
+    task_rows_html = ""
+    for idx, tk in enumerate(tasks, start=1):
+        dl_str = tk.deadline.strftime("%d-%b-%Y") if tk.deadline else "No deadline"
+        if tk.revised_deadline:
+            dl_str += f" <span style='color: #ea580c; font-size: 11px;'>(Rev: {tk.revised_deadline.strftime('%d-%b-%Y')})</span>"
+
+        status_color = "#16a34a" if tk.status == "Completed" else "#ea580c" if tk.status == "In-Progress" else "#dc2626" if tk.status in ["Overdue", "Escalated"] else "#64748b"
+        task_rows_html += f"""
+        <tr>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 700; color: #0f172a; width: 50%;">
+                {idx}. {tk.task_details}
+            </td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; font-size: 12px; font-weight: 600; color: #334155; white-space: nowrap;">
+                {dl_str}
+            </td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; white-space: nowrap;">
+                <span style="display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #ffffff; background-color: {status_color};">
+                    {tk.status}
+                </span>
+            </td>
+        </tr>
+        """
+
+    subject = f"[Action Required] Task Status Reminder: NPD Ticket #{ticket.id} - {ticket.project_name}"
+    intro_text = f"""
+    Hello <strong>{owner_name}</strong>,<br><br>
+    This is a friendly reminder regarding your assigned task(s) for NPD Project <strong>#{ticket.id}: {ticket.project_name}</strong>.<br><br>
+    <div style="background-color: #f1f5f9; border-left: 4px solid #7c3aed; padding: 12px 16px; border-radius: 4px; font-size: 13px; color: #1e293b; line-height: 1.5;">
+        <strong>Next Steps Required:</strong><br>
+        &bull; <strong>If completed:</strong> Please open the ticket portal and update the task status to <strong>Completed</strong>.<br>
+        &bull; <strong>If in-progress or delayed:</strong> Please update the ticket with your latest status and reason for delay, or reply directly to this email.
+    </div>
+    """
+
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <style>
+            body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; }}
+            .container {{ max-width: 650px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+            .header {{ background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%); padding: 24px 32px; color: #ffffff; }}
+            .header h1 {{ margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }}
+            .badge {{ display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-top: 8px; background-color: #7c3aed; color: #ffffff; }}
+            .body-content {{ padding: 32px; }}
+            .intro {{ font-size: 14px; color: #334155; line-height: 1.6; margin-top: 0; margin-bottom: 20px; }}
+            .table-box {{ width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-top: 16px; margin-bottom: 24px; }}
+            .table-box th {{ background-color: #f8fafc; padding: 10px 12px; font-size: 11px; text-transform: uppercase; font-weight: 800; color: #64748b; text-align: left; border-bottom: 1px solid #e2e8f0; }}
+            .btn {{ display: inline-block; background-color: #7c3aed; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 14px; box-shadow: 0 4px 10px rgba(124, 58, 237, 0.25); }}
+            .footer {{ background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px 32px; font-size: 11px; color: #94a3b8; text-align: center; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h1>NPD Task Status Check & Reminder</h1>
+                <div class="badge">NPD Ticket #{ticket.id}</div>
+            </div>
+            <div class="body-content">
+                <div class="intro">{intro_text}</div>
+                <table class="table-box">
+                    <thead>
+                        <tr>
+                            <th>Task Description</th>
+                            <th>Deadline</th>
+                            <th style="text-align: right;">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {task_rows_html}
+                    </tbody>
+                </table>
+                <div style="text-align: center; margin-top: 24px; margin-bottom: 8px;">
+                    <a href="{ticket_url}" class="btn" target="_blank">Open Ticket & Update Status</a>
+                </div>
+            </div>
+            <div class="footer">
+                HairDrama Internal Enterprise Portal &bull; New Product Development Task Governance &bull; Sent by {sender_name}
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+    create_in_app_notification(
+        recipient_id=owner.id,
+        sender_id=sender.id if sender else None,
+        event_type="NPD_TASK_REMINDER",
+        title=f"Task Status Reminder: Ticket #{ticket.id}",
+        message=f"Reminder to update status or delay reason for your {len(tasks)} assigned task(s) on '{ticket.project_name}'.",
+        npd_ticket_id=ticket.id,
+    )
+
+    dispatch_email(subject, html, [owner.email])
+
+

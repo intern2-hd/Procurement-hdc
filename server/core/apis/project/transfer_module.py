@@ -485,6 +485,12 @@ def receive_transfer(user_id, user_role, transfer_id):
         user = db.session.query(User).get(user_id)
         updater_email = user.email if user else "Unknown"
 
+        vinculum_batch_id = data.get("vinculum_batch_id")
+        if vinculum_batch_id and str(vinculum_batch_id).strip():
+            transfer.vinculum_batch_id = str(vinculum_batch_id).strip()
+            transfer.vinculum_updated_at = helpers.get_ist_now()
+            transfer.vinculum_updated_by = updater_email
+
         # Bulk load
         ticket_ids = [tt.ticket_id for tt in transfer.transfer_tickets]
         all_ticket_skus = (
@@ -688,6 +694,13 @@ def list_transfers(user_id, user_role):
                 {
                     "id": t.id,
                     "status": t.status,
+                    "vinculum_batch_id": t.vinculum_batch_id,
+                    "vinculum_updated_at": (
+                        t.vinculum_updated_at.isoformat()
+                        if t.vinculum_updated_at
+                        else None
+                    ),
+                    "vinculum_updated_by": t.vinculum_updated_by,
                     "created_at": t.created_at.isoformat() if t.created_at else None,
                     "created_by_name": creator.email if creator else "Unknown",
                     "ticket_ids": ticket_ids,
@@ -779,6 +792,13 @@ def get_transfer_details(user_id, user_role, transfer_id):
             {
                 "id": transfer.id,
                 "status": transfer.status,
+                "vinculum_batch_id": transfer.vinculum_batch_id,
+                "vinculum_updated_at": (
+                    transfer.vinculum_updated_at.isoformat()
+                    if transfer.vinculum_updated_at
+                    else None
+                ),
+                "vinculum_updated_by": transfer.vinculum_updated_by,
                 "tickets_final": tickets_final,
                 "ticket_names": ticket_names,
                 "skus": skus_details,
@@ -789,11 +809,43 @@ def get_transfer_details(user_id, user_role, transfer_id):
         raise HDCoError(message=str(e), status_code=500)
 
 
-@project_transfer_bp.route("/direct-update-status", methods=["GET"])
+@project_transfer_bp.route("/<int:transfer_id>/vinculum-batch", methods=["PUT"])
+@check_jwt
+def update_vinculum_batch(user_id, user_role, transfer_id):
+    try:
+        data = request.json or {}
+        batch_id = data.get("vinculum_batch_id", "")
+        batch_id_clean = batch_id.strip() if batch_id else None
+
+        transfer = db.session.query(Transfer).get(transfer_id)
+        if not transfer:
+            return APIResponse.respond({"message": "Transfer not found"}, 404)
+
+        user = db.session.query(User).get(user_id)
+        updater_email = user.email if user else "Unknown"
+
+        transfer.vinculum_batch_id = batch_id_clean
+        transfer.vinculum_updated_at = helpers.get_ist_now()
+        transfer.vinculum_updated_by = updater_email
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": "Vinculum Batch ID updated successfully",
+                "vinculum_batch_id": transfer.vinculum_batch_id,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@project_transfer_bp.route("/direct-update-status", methods=["GET", "POST"])
 def direct_update_status():
     from core.libs.helpers import verify_email_action_token
 
-    token = request.args.get("token")
+    token = request.values.get("token") or request.args.get("token") or (request.json.get("token") if request.is_json else None)
     if not token:
         return "No token provided.", 400
 
@@ -814,40 +866,200 @@ def direct_update_status():
         if not transfer:
             return "Transfer not found.", 404
 
-        unlocked_count = 0
-        completed_count = 0
+        # POST: Process unlock & save optional vinculum_batch_id
+        if request.method == "POST":
+            batch_id_raw = request.form.get("vinculum_batch_id") or (request.json.get("vinculum_batch_id") if request.is_json else "")
+            batch_id = batch_id_raw.strip() if batch_id_raw else None
 
+            if batch_id:
+                transfer.vinculum_batch_id = batch_id
+                transfer.vinculum_updated_at = helpers.get_ist_now()
+                transfer.vinculum_updated_by = email
+
+            unlocked_count = 0
+            completed_count = 0
+
+            for tt in transfer.transfer_tickets:
+                payload = tt.skus_payload or {}
+                is_final = payload.get("_is_final", False)
+                ticket = db.session.query(Ticket).get(tt.ticket_id)
+                if ticket:
+                    if ticket.is_locked:
+                        ticket.is_locked = False
+                        unlocked_count += 1
+
+                    if is_final and ticket.status != "Completed":
+                        ticket.status = "Completed"
+                        completed_count += 1
+
+                    batch_info = f" (Vinculum Batch ID: {transfer.vinculum_batch_id})" if transfer.vinculum_batch_id else ""
+                    log_msg = f"Ticket unlocked via Transfer #{transfer_id} Email Action{batch_info}."
+                    if is_final:
+                        log_msg = f"Ticket marked as Completed via Transfer #{transfer_id} Email Action{batch_info}."
+                    ticket.add_log(log_msg, email)
+
+            db.session.commit()
+
+            batch_badge = (
+                f'<span style="background-color: #d1fae5; color: #065f46; font-weight: bold; padding: 4px 10px; border-radius: 6px; font-family: monospace;">{transfer.vinculum_batch_id}</span>'
+                if transfer.vinculum_batch_id
+                else '<span style="color: #6b7280; font-style: italic;">Not provided (can be added later via portal)</span>'
+            )
+
+            html_response = f"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>Transfer #{transfer_id} - Action Successful</title>
+                <style>
+                    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f3f4f6; color: #1f2937; margin: 0; padding: 30px 15px; display: flex; justify-content: center; align-items: center; min-height: 80vh; }}
+                    .card {{ background: white; max-width: 520px; width: 100%; border-radius: 16px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1); padding: 32px; text-align: center; border: 1px solid #e5e7eb; }}
+                    .icon-circle {{ width: 64px; height: 64px; background-color: #ecfdf5; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 20px; color: #10b981; font-size: 32px; }}
+                    h2 {{ margin: 0 0 10px; color: #111827; font-size: 24px; }}
+                    p {{ color: #4b5563; font-size: 14px; line-height: 1.5; margin: 6px 0; }}
+                    .details-box {{ background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin: 20px 0; text-align: left; font-size: 13px; }}
+                    .detail-row {{ display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #f3f4f6; }}
+                    .detail-row:last-child {{ border-bottom: none; }}
+                    .detail-label {{ color: #6b7280; font-weight: 500; }}
+                    .detail-value {{ color: #111827; font-weight: 600; }}
+                    .btn-portal {{ display: inline-block; background-color: #7c3aed; color: white; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: 600; font-size: 14px; margin-top: 15px; }}
+                </style>
+            </head>
+            <body>
+                <div class="card">
+                    <div class="icon-circle">&#10003;</div>
+                    <h2>Action Completed!</h2>
+                    <p>Transfer <b>#{transfer_id}</b> has been processed successfully by <b>{email}</b>.</p>
+                    <div class="details-box">
+                        <div class="detail-row">
+                            <span class="detail-label">Transfer ID:</span>
+                            <span class="detail-value">#{transfer_id}</span>
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">Tickets Processed:</span>
+                            <span class="detail-value">{len(transfer.transfer_tickets)}</span>
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">Tickets Unlocked:</span>
+                            <span class="detail-value">{unlocked_count}</span>
+                        </div>
+                        <div class="detail-row">
+                            <span class="detail-label">Vinculum Batch ID:</span>
+                            <span class="detail-value">{batch_badge}</span>
+                        </div>
+                    </div>
+                    <p style="color: #6b7280; font-size: 13px;">The tickets are now ready for further production updates or have been completed.</p>
+                    <a href="https://procure.hairdrama.in/project-house/Tickets" class="btn-portal">Open Tickets Portal</a>
+                </div>
+            </body>
+            </html>
+            """
+            return html_response
+
+        # GET: Display verification & optional Vinculum Batch ID entry form
+        tickets = [db.session.query(Ticket).get(tt.ticket_id) for tt in transfer.transfer_tickets]
+        locked_count = sum(1 for t in tickets if t and t.is_locked)
+        is_transfer_final = any((tt.skus_payload or {}).get("_is_final", False) for tt in transfer.transfer_tickets)
+
+        # Collect SKU list for display
+        items_summary = []
         for tt in transfer.transfer_tickets:
             payload = tt.skus_payload or {}
-            is_final = payload.get("_is_final", False)
-            ticket = db.session.query(Ticket).get(tt.ticket_id)
-            if ticket:
-                if ticket.is_locked:
-                    ticket.is_locked = False
-                    unlocked_count += 1
+            for sku_id_str, sku_info in payload.items():
+                if sku_id_str == "_is_final":
+                    continue
+                try:
+                    r_qty_int = int(sku_info.get("received_qty", 0))
+                except (ValueError, TypeError):
+                    r_qty_int = 0
+                if r_qty_int > 0:
+                    product = db.session.query(Product).get(int(sku_id_str))
+                    sku_code = product.sku if product else f"SKU #{sku_id_str}"
+                    bin_val = sku_info.get("bin") or (product.bin if product else "-")
+                    items_summary.append({"sku": sku_code, "bin": bin_val, "qty": r_qty_int})
 
-                if is_final and ticket.status != "Completed":
-                    ticket.status = "Completed"
-                    completed_count += 1
+        table_rows_html = "".join([
+            f'<tr><td style="padding: 8px; border-bottom: 1px solid #e5e7eb; font-weight: 600;">{it["sku"]}</td>'
+            f'<td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: center;">{it["bin"]}</td>'
+            f'<td style="padding: 8px; border-bottom: 1px solid #e5e7eb; text-align: center; font-weight: bold; color: #7c3aed;">{it["qty"]}</td></tr>'
+            for it in items_summary
+        ]) if items_summary else '<tr><td colspan="3" style="text-align: center; padding: 12px; color: #9ca3af;">No received SKUs recorded</td></tr>'
 
-                log_msg = f"Ticket unlocked via Transfer #{transfer_id} Email Action."
-                if is_final:
-                    log_msg = f"Ticket marked as Completed via Transfer #{transfer_id} Email Action."
-                ticket.add_log(log_msg, email)
+        existing_batch = transfer.vinculum_batch_id or ""
+        button_label = "Mark as Completed" if is_transfer_final else "Unlock Tickets"
+        if locked_count == 0 and existing_batch:
+            status_banner = f'<div style="background-color: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; border-radius: 8px; padding: 10px; font-size: 13px; margin-bottom: 15px;">&#10003; Tickets are already unlocked. Current Vinculum Batch: <b>{existing_batch}</b></div>'
+            button_label = "Update Vinculum Batch ID"
+        elif locked_count == 0:
+            status_banner = '<div style="background-color: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; border-radius: 8px; padding: 10px; font-size: 13px; margin-bottom: 15px;">ℹ Tickets are already unlocked. You can enter and save the Vinculum Batch ID below.</div>'
+            button_label = "Save Vinculum Batch ID"
+        else:
+            status_banner = f'<div style="background-color: #fef3c7; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 10px; font-size: 13px; margin-bottom: 15px;">Action Required: {locked_count} ticket(s) currently locked.</div>'
 
-        db.session.commit()
-
-        html_response = f"""
-        <html>
-        <body style="font-family: Arial, sans-serif; text-align: center; margin-top: 50px;">
-            <h2 style="color: #28a745;">Success!</h2>
-            <p>Action successfully completed for Transfer #{transfer_id} by {email}.</p>
-            <p>Tickets Processed: {len(transfer.transfer_tickets)}</p>
-            <p>The tickets are now ready for further production updates or have been completed.</p>
+        html_get = f"""
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Transfer #{transfer_id} - Unlock Tickets</title>
+            <style>
+                body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f3f4f6; color: #1f2937; margin: 0; padding: 30px 15px; display: flex; justify-content: center; align-items: center; min-height: 80vh; }}
+                .card {{ background: white; max-width: 580px; width: 100%; border-radius: 16px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.1), 0 8px 10px -6px rgba(0,0,0,0.1); padding: 32px; border: 1px solid #e5e7eb; }}
+                .header {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e5e7eb; padding-bottom: 16px; margin-bottom: 20px; }}
+                h2 {{ margin: 0; color: #7c3aed; font-size: 20px; font-weight: 700; }}
+                .badge {{ background-color: #ede9fe; color: #6d28d9; padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; }}
+                table {{ width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 20px; }}
+                th {{ background-color: #f9fafb; padding: 8px; border-bottom: 2px solid #e5e7eb; color: #6b7280; text-align: left; }}
+                .form-group {{ margin-bottom: 20px; text-align: left; }}
+                label {{ display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; color: #374151; }}
+                .optional-tag {{ font-size: 12px; font-weight: normal; color: #6b7280; }}
+                input[type="text"] {{ width: 100%; box-sizing: border-box; padding: 12px 14px; border: 1.5px solid #d1d5db; border-radius: 8px; font-size: 14px; font-family: monospace; outline: none; transition: border-color 0.2s; }}
+                input[type="text"]:focus {{ border-color: #7c3aed; box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15); }}
+                .hint {{ font-size: 12px; color: #6b7280; margin-top: 6px; line-height: 1.4; }}
+                .btn-submit {{ width: 100%; background-color: #7c3aed; color: white; border: none; padding: 14px; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; transition: background-color 0.2s; }}
+                .btn-submit:hover {{ background-color: #6d28d9; }}
+            </style>
+        </head>
+        <body>
+            <div class="card">
+                <div class="header">
+                    <h2>Transfer #{transfer_id} Submission</h2>
+                    <span class="badge">{transfer.status}</span>
+                </div>
+                {status_banner}
+                <p style="font-size: 13px; color: #4b5563; margin-top: 0;">Production received summary for transfer tickets:</p>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>SKU</th>
+                            <th style="text-align: center;">BIN</th>
+                            <th style="text-align: center;">Received Qty</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {table_rows_html}
+                    </tbody>
+                </table>
+                <form method="POST" action="/project/transfer/direct-update-status">
+                    <input type="hidden" name="token" value="{token}">
+                    <div class="form-group">
+                        <label for="vinculum_batch_id">Vinculum Batch ID <span class="optional-tag">(Optional)</span></label>
+                        <input type="text" id="vinculum_batch_id" name="vinculum_batch_id" value="{existing_batch}" placeholder="e.g. 093edd4a6f58 (Leave blank if not available yet)">
+                        <div class="hint">
+                            Paste the Batch ID generated after uploading into Vinculum WMS (Stock Adjustment).<br>
+                            <b>Optional:</b> You can leave this blank and unlock now; it can be added later in the portal.
+                        </div>
+                    </div>
+                    <button type="submit" class="btn-submit">{button_label}</button>
+                </form>
+            </div>
         </body>
         </html>
         """
-        return html_response
+        return html_get
     except Exception as e:
         db.session.rollback()
         return f"Error: {str(e)}", 500

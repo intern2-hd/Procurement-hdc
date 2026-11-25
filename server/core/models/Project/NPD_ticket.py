@@ -1,6 +1,15 @@
+import enum
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
+
+
+class NPDTaskTypeEnum(str, enum.Enum):
+    PROCUREMENT = "Procurement"
+    PRODUCTION = "Production"
+    MARKETING = "Marketing"
+    CREATIVE = "Creative"
+    GENERAL = "General"
 
 class NPDTicket(db.Model):
     __tablename__ = "npd_tickets"
@@ -26,6 +35,8 @@ class NPDTicket(db.Model):
     moodboard_approved_at = db.Column(db.DateTime(), nullable=True)
     
     remarks = db.Column(db.String(1000), nullable=True)
+    collection = db.Column(db.String(255), nullable=True, default="Winter collection 2026-27")
+    main_product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=True)
     
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
@@ -41,6 +52,7 @@ class NPDTicket(db.Model):
     creator = db.relationship("User", foreign_keys=[created_by])
     approver = db.relationship("User", foreign_keys=[approved_by])
     moodboard_approver = db.relationship("User", foreign_keys=[moodboard_approved_by])
+    main_product = db.relationship("Product", foreign_keys=[main_product_id])
     tasks = db.relationship(
         "NPDTask",
         backref="ticket",
@@ -107,8 +119,15 @@ class NPDTask(db.Model):
     
     # Status: 'Pending', 'In Progress', 'Completed', 'Overdue', 'On Hold'
     status = db.Column(db.String(50), default="Pending", nullable=False, index=True)
+    task_type = db.Column(
+        db.String(50),
+        default=NPDTaskTypeEnum.GENERAL.value,
+        nullable=False,
+        index=True,
+    )
     stage_order = db.Column(db.Integer, default=1, nullable=True)
     is_standard = db.Column(db.Boolean, default=False, nullable=False)
+    reference_images = db.Column(db.JSON, default=list, nullable=True)
     
     completed_at = db.Column(db.DateTime(), nullable=True)
     completed_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
@@ -168,6 +187,7 @@ class NPDTask(db.Model):
                 else None
             ),
             "status": self.status,
+            "task_type": self.task_type or NPDTaskTypeEnum.GENERAL.value,
             "is_overdue": is_overdue,
             "stage_order": self.stage_order,
             "is_standard": self.is_standard,
@@ -186,6 +206,7 @@ class NPDTask(db.Model):
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_by": self.updated_by,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "reference_images": self.reference_images or [],
             "remarks": [r.to_dict() for r in self.remarks_list.all()],
         }
 

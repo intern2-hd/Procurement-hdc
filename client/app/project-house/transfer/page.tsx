@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { TransferServices } from "@/middleware/services/project-house/transferServices";
-import { Transfer } from "@/app/project/transfers";
+import { Transfer } from "@/middleware/models/project-house/Transfer";
 import { toast } from "sonner";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import TransferBuilder from "@/components/project/TransferBuilder";
@@ -26,8 +26,8 @@ export default function TransfersPage() {
 
   const { user } = useStore();
   // Simplified check, normally depends on roles or department
-  const isProduction = user?.department === "Production" || user?.role === 7;
-  const isWarehouse = user?.department === "Warehouse" || user?.role === 7;
+  const isProduction = (user as any)?.department === "Production" || user?.role === 7;
+  const isWarehouse = (user as any)?.department === "Warehouse" || user?.role === 7;
 
   useEffect(() => {
     fetchTransfers(activeTab);
@@ -93,6 +93,7 @@ export default function TransfersPage() {
             <th className="px-4 py-3 font-semibold">ID</th>
             <th className="px-4 py-3 font-semibold">Status</th>
             <th className="px-4 py-3 font-semibold">Tickets</th>
+            <th className="px-4 py-3 font-semibold">Vinculum Batch</th>
             <th className="px-4 py-3 font-semibold">Created By</th>
             <th className="px-4 py-3 font-semibold">Created At</th>
             <th className="px-4 py-3 font-semibold text-right">Actions</th>
@@ -118,6 +119,15 @@ export default function TransfersPage() {
               <td className="px-4 py-3">
                 {t.ticket_count} ticket(s) ({t.ticket_ids.join(", ")})
               </td>
+              <td className="px-4 py-3">
+                {t.vinculum_batch_id ? (
+                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 font-semibold">
+                    {t.vinculum_batch_id}
+                  </span>
+                ) : (
+                  <span className="text-xs text-gray-400 italic">None</span>
+                )}
+              </td>
               <td className="px-4 py-3">{t.created_by_name}</td>
               <td className="px-4 py-3">{formatDateGlobal(t.created_at)}</td>
               <td className="px-4 py-3 text-right">
@@ -136,7 +146,7 @@ export default function TransfersPage() {
           ))}
           {data.length === 0 && (
             <tr>
-              <td colSpan={6} className="text-center py-6">
+              <td colSpan={7} className="text-center py-6">
                 No transfers found.
               </td>
             </tr>
@@ -165,6 +175,7 @@ export default function TransfersPage() {
                 <th className="px-4 py-3"><Skeleton className="h-4 w-32" /></th>
                 <th className="px-4 py-3"><Skeleton className="h-4 w-24" /></th>
                 <th className="px-4 py-3"><Skeleton className="h-4 w-24" /></th>
+                <th className="px-4 py-3"><Skeleton className="h-4 w-24" /></th>
                 <th className="px-4 py-3 text-right"><Skeleton className="h-4 w-20 ml-auto" /></th>
               </tr>
             </thead>
@@ -174,6 +185,7 @@ export default function TransfersPage() {
                   <td className="px-4 py-3"><Skeleton className="h-4 w-10" /></td>
                   <td className="px-4 py-3"><Skeleton className="h-6 w-16 rounded-full" /></td>
                   <td className="px-4 py-3"><Skeleton className="h-4 w-40" /></td>
+                  <td className="px-4 py-3"><Skeleton className="h-4 w-20" /></td>
                   <td className="px-4 py-3"><Skeleton className="h-4 w-20" /></td>
                   <td className="px-4 py-3"><Skeleton className="h-4 w-24" /></td>
                   <td className="px-4 py-3 text-right"><Skeleton className="h-8 w-24 ml-auto" /></td>

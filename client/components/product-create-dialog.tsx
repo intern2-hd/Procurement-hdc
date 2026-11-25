@@ -24,6 +24,13 @@ import {
   CarouselPrevious,
 } from "@/components/ui/carousel";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Table,
   TableHeader,
   TableRow,
@@ -609,10 +616,16 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                       )}
                     </div>
                     <Combobox
-                      options={npdTickets.map((t) => ({
-                        value: String(t.id),
-                        label: `#${t.id} - ${t.project_name}`,
-                      }))}
+                      options={(npdTickets || [])
+                        .filter(
+                          (t: any) =>
+                            t.status !== "Pending Approval" &&
+                            t.status !== "Rejected"
+                        )
+                        .map((t) => ({
+                          value: String(t.id),
+                          label: `#${t.id} - ${t.project_name}`,
+                        }))}
                       value={
                         formState.npd_ticket_id
                           ? String(formState.npd_ticket_id)
@@ -1122,8 +1135,30 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     {fields
                       .filter(
                         (f) =>
-                          f.name !== "barcode" ||
-                          formState.requires_barcode_sku !== false,
+                          (f.name !== "barcode" ||
+                            formState.requires_barcode_sku !== false) &&
+                          // Hide raw costing fields from generic loop for packaging so we display structured card
+                          (formState.type !== "packaging" ||
+                            ![
+                              "cop",
+                              "landing_price",
+                              "purchase_unit_rate",
+                              "purchase_gst_pct",
+                              "shipping_unit_rate",
+                              "shipping_gst_pct",
+                              "labor_unit_rate",
+                              "labor_gst_pct",
+                            ].includes(f.name)) &&
+                          // Also don't show breakdown fields in non-packaging unless type is packaging
+                          (formState.type === "packaging" ||
+                            ![
+                              "purchase_unit_rate",
+                              "purchase_gst_pct",
+                              "shipping_unit_rate",
+                              "shipping_gst_pct",
+                              "labor_unit_rate",
+                              "labor_gst_pct",
+                            ].includes(f.name)),
                       )
                       .map((fieldConfig) => (
                         <div className="space-y-2" key={fieldConfig.name}>
@@ -1182,6 +1217,159 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                           )}
                         </div>
                       ))}
+
+                    {/* Packaging Costing (COP) Breakdown Section */}
+                    {formState.type === "packaging" && (
+                      <div className="sm:col-span-2 space-y-3.5 bg-slate-50/80 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+                        <div>
+                          <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                            Packaging Cost of Production (COP) Breakdown
+                          </Label>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Unit rate is mandatory. Shipping and labour charges are optional.
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          {/* 1. Unit Rate & GST */}
+                          <div className="space-y-1">
+                            <Label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Unit Rate <span className="text-rose-500">*</span>
+                            </Label>
+                            <Input
+                              type="number"
+                              step="any"
+                              placeholder="e.g. 15.00"
+                              value={formState.purchase_unit_rate ?? ""}
+                              onChange={(e) =>
+                                handleFormChange("purchase_unit_rate", e.target.value)
+                              }
+                              className="h-9"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Unit Rate GST %
+                            </Label>
+                            <Select
+                              value={String(formState.purchase_gst_pct ?? 18)}
+                              onValueChange={(v) =>
+                                handleFormChange("purchase_gst_pct", Number(v))
+                              }
+                            >
+                              <SelectTrigger className="h-9">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {[0, 5, 12, 18, 28].map((g) => (
+                                  <SelectItem key={g} value={String(g)}>
+                                    {g}% GST
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          {/* 2. Shipping Charges & GST */}
+                          <div className="space-y-1">
+                            <Label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Shipping / Courier Charges (Per Unit)
+                            </Label>
+                            <Input
+                              type="number"
+                              step="any"
+                              placeholder="0 (Optional)"
+                              value={formState.shipping_unit_rate ?? ""}
+                              onChange={(e) =>
+                                handleFormChange("shipping_unit_rate", e.target.value)
+                              }
+                              className="h-9"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Shipping GST %
+                            </Label>
+                            <Select
+                              value={String(formState.shipping_gst_pct ?? 18)}
+                              onValueChange={(v) =>
+                                handleFormChange("shipping_gst_pct", Number(v))
+                              }
+                            >
+                              <SelectTrigger className="h-9">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {[0, 5, 12, 18, 28].map((g) => (
+                                  <SelectItem key={g} value={String(g)}>
+                                    {g}% GST
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          {/* 3. Labor Charges & GST */}
+                          <div className="space-y-1">
+                            <Label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Labor Charges (Per Unit)
+                            </Label>
+                            <Input
+                              type="number"
+                              step="any"
+                              placeholder="0 (Optional)"
+                              value={formState.labor_unit_rate ?? ""}
+                              onChange={(e) =>
+                                handleFormChange("labor_unit_rate", e.target.value)
+                              }
+                              className="h-9"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              Labor GST %
+                            </Label>
+                            <Select
+                              value={String(formState.labor_gst_pct ?? 18)}
+                              onValueChange={(v) =>
+                                handleFormChange("labor_gst_pct", Number(v))
+                              }
+                            >
+                              <SelectTrigger className="h-9">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {[0, 5, 12, 18, 28].map((g) => (
+                                  <SelectItem key={g} value={String(g)}>
+                                    {g}% GST
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+
+                        {/* 4. Live Calculated COP & Landing Price Badges */}
+                        <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
+                          <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                            <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 block uppercase">
+                              Calculated COP (Cost)
+                            </span>
+                            <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                              ₹{Number(formState.cop || 0).toFixed(2)}
+                            </span>
+                          </div>
+                          <div className="bg-emerald-50 dark:bg-emerald-950/30 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/50">
+                            <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 block uppercase">
+                              Landing Price (Incl. GST)
+                            </span>
+                            <span className="text-base font-bold text-emerald-700 dark:text-emerald-300">
+                              ₹{Number(formState.landing_price || 0).toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                     <div className="space-y-2 sm:col-span-2">
                       <Label>Remark</Label>
                       <Textarea

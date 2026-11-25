@@ -5,11 +5,17 @@ export type Transfer = {
   created_by_name: string;
   ticket_ids: number[];
   ticket_count: number;
+  vinculum_batch_id?: string | null;
+  vinculum_updated_at?: string | null;
+  vinculum_updated_by?: string | null;
 };
 
 export type TransferDetails = {
   id: number;
   status: "Draft" | "Sent" | "Completed" | "Cancelled";
+  vinculum_batch_id?: string | null;
+  vinculum_updated_at?: string | null;
+  vinculum_updated_by?: string | null;
   tickets_final: Record<string, boolean>;
   ticket_names?: Record<string, string>;
   skus: {

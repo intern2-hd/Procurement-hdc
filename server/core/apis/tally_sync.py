@@ -1,7 +1,8 @@
-from flask import Blueprint
+from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
+from core.libs.user_helper import role_required, api_key_required
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 import os
@@ -21,8 +22,7 @@ from core.models.procurement.godown_inventory import GodownInventory
 from core.apis.procurement.open_purchase_order import sync_open_pos_from_tally_rows
 
 
-@tally_sync_bp.route("/sync", methods=["POST"], strict_slashes=False)
-def sync_tally_data():
+def bulk_sync_tally_data():
     # 1. Concurrency Lock: Prevent multiple users from running this heavy API simultaneously
     if not _acquire_upload_lock("inventory"):
         return HDCoError.bad_request(
@@ -91,7 +91,12 @@ def sync_tally_data():
             except Exception:
                 pass
 
-        if conn_sync_ms > 0 and db_sync_ms >= conn_sync_ms:
+        is_force = request.args.get("force", "").lower() in ["true", "1"] or bool(
+            request.is_json
+            and request.get_json(silent=True)
+            and request.get_json(silent=True).get("force")
+        )
+        if not is_force and conn_sync_ms > 0 and db_sync_ms >= conn_sync_ms:
             return HDCoError.bad_request(
                 "You have already pulled the latest data from Tally."
             )
@@ -264,6 +269,22 @@ def sync_tally_data():
     finally:
         # Always release the lock whether successful or failed
         _release_upload_lock()
+
+
+@tally_sync_bp.route("/sync", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 7])
+def sync_tally_data(user_id, user_role):
+    """API endpoint to upload/sync tally data manually from frontend."""
+    return bulk_sync_tally_data()
+
+
+@tally_sync_bp.route("/direct-tally-sync", methods=["POST"], strict_slashes=False)
+@tally_sync_bp.route("/direct-sync", methods=["POST"], strict_slashes=False)
+@api_key_required
+def update_tally_via_api():
+    """API endpoint to upload/sync tally data via external API key."""
+    return bulk_sync_tally_data()
 
 
 @tally_sync_bp.route("/last_sync_time", methods=["GET"], strict_slashes=False)

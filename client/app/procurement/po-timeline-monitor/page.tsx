@@ -67,6 +67,26 @@ import { Textarea } from "@/components/ui/textarea";
 // API BASE URL
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
+// Allowed PO Types for PO Delivery Timeline Monitoring:
+// Packaging Material, Raw Material, Finished Goods, Job Work
+const ALLOWED_PO_TYPES = [
+  "Packaging Material",
+  "Raw Material",
+  "Finished Goods",
+  "Job Work",
+];
+
+const isAllowedPoType = (type?: string) => {
+  if (!type) return false;
+  const clean = type.trim().toLowerCase();
+  return (
+    clean.includes("packag") ||
+    clean.includes("raw") ||
+    clean.includes("finish") ||
+    clean.includes("job")
+  );
+};
+
 interface KPIState {
   total_open_pos: number;
   delayed_lines: number;
@@ -697,11 +717,19 @@ export default function POTimelineMonitoringDashboard() {
   }, [schedules]);
 
   const uniquePoTypes = useMemo(() => {
-    const pset = new Set<string>();
+    const standardAllowed = ["Packaging Material", "Raw Material", "Finished Goods", "Job Work"];
+    const found = new Set<string>();
     schedules.forEach((s) => {
-      if (s.po_type) pset.add(s.po_type);
+      if (s.po_type && isAllowedPoType(s.po_type)) {
+        found.add(s.po_type);
+      }
     });
-    return Array.from(pset);
+    standardAllowed.forEach((t) => {
+      if (!Array.from(found).some((f) => f.toLowerCase() === t.toLowerCase())) {
+        found.add(t);
+      }
+    });
+    return Array.from(found);
   }, [schedules]);
 
   // Fetch Dashboard & Control Tower Data
@@ -738,8 +766,10 @@ export default function POTimelineMonitoringDashboard() {
       const res = await fetch(`${API_BASE}/procurement/monitoring/schedules?${params.toString()}`);
       const json = await res.json();
       if (json.data) {
-        setSchedules(json.data.items || []);
-        setTotalRecords(json.data.total || 0);
+        const rawItems: ScheduleRow[] = json.data.items || [];
+        const filteredItems = rawItems.filter((i) => isAllowedPoType(i.po_type));
+        setSchedules(filteredItems);
+        setTotalRecords(filteredItems.length);
       }
     } catch (err) {
       console.error("Failed to load delivery schedules:", err);
@@ -788,28 +818,30 @@ export default function POTimelineMonitoringDashboard() {
     }
   };
 
+  // Read search filter from URL query param on mount (e.g., when directed from Gate Entry)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const searchParam = sp.get("search");
+      if (searchParam) {
+        setSearchFilter(searchParam);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     fetchDashboardData();
     fetchSchedules();
     fetchDataIssues();
-    fetchUnscheduledPos();
-  }, [refreshKey, vendorFilter, poTypeFilter, statusFilter, delayedOnly, sortBy, dateFilter, unscheduledPage, unscheduledStatusFilter]);
+  }, [refreshKey, vendorFilter, poTypeFilter, statusFilter, delayedOnly, sortBy, dateFilter]);
 
-  // Debounced search for schedules & unscheduled POs
+  // Debounced search for schedules
   useEffect(() => {
     const handler = setTimeout(() => {
       fetchSchedules();
     }, 300);
     return () => clearTimeout(handler);
   }, [searchFilter]);
-
-  useEffect(() => {
-    const handler = setTimeout(() => {
-      setUnscheduledPage(1);
-      fetchUnscheduledPos();
-    }, 350);
-    return () => clearTimeout(handler);
-  }, [unscheduledSearch]);
 
   // Open Setup Delivery Timeline Modal for Unscheduled PO
   const handleOpenSetupModal = (po: UnscheduledPO) => {
@@ -1758,10 +1790,6 @@ export default function POTimelineMonitoringDashboard() {
             <Package className="w-4 h-4" />
             Active Deliveries ({poGroups.length} POs • {deliveryGroups.length} Batches)
           </TabsTrigger>
-          <TabsTrigger value="unscheduled-pos" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-medium text-xs md:text-sm px-4 gap-2">
-            <Calendar className="w-4 h-4" />
-            Unscheduled POs ({unscheduledTotal})
-          </TabsTrigger>
           <TabsTrigger value="vendor-perf" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-medium text-xs md:text-sm px-4 gap-2">
             <Users className="w-4 h-4" />
             Vendor Scorecard
@@ -2655,213 +2683,6 @@ export default function POTimelineMonitoringDashboard() {
               </CardContent>
             </Card>
           )}
-        </TabsContent>
-
-        {/* =========================================================================
-            TAB 2: POS PENDING TIMELINE SETUP (Past & Unscheduled POs)
-        ========================================================================= */}
-        <TabsContent value="unscheduled-pos" className="space-y-4 m-0">
-          <Card className="border-rose-200/70 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900">
-            <CardHeader className="pb-3 border-b border-rose-100 dark:border-zinc-800 space-y-3">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="text-base font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">
-                    <Calendar className="w-4 h-4 text-pink-600" />
-                    POs Missing Delivery Schedules ({unscheduledTotal.toLocaleString("en-IN")})
-                  </CardTitle>
-                  <CardDescription className="text-xs text-zinc-500">
-                    Active open and overdue POs that require delivery milestones in mr_delivery_timeline. Tally short-closed POs are categorized separately.
-                  </CardDescription>
-                </div>
-                {/* Search Bar for Unscheduled POs */}
-                <div className="relative min-w-[260px]">
-                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-zinc-400" />
-                  <Input
-                    placeholder="Search PO, MR #, Vendor..."
-                    value={unscheduledSearch}
-                    onChange={(e) => setUnscheduledSearch(e.target.value)}
-                    className="pl-9 h-9 text-xs border-zinc-200 dark:border-zinc-700"
-                  />
-                </div>
-              </div>
-
-              {/* Status Filter Tabs (Open & Overdue vs Closed/Short-Closed) */}
-              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
-                <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 rounded-lg p-0.5 border border-zinc-200 dark:border-zinc-700 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUnscheduledStatusFilter("open");
-                      setUnscheduledPage(1);
-                    }}
-                    className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
-                      unscheduledStatusFilter === "open"
-                        ? "bg-white dark:bg-zinc-900 text-pink-700 dark:text-pink-300 shadow-sm"
-                        : "text-zinc-500 hover:text-zinc-800"
-                    }`}
-                  >
-                    <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
-                    Open & Overdue POs ({unscheduledOpenCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUnscheduledStatusFilter("closed");
-                      setUnscheduledPage(1);
-                    }}
-                    className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
-                      unscheduledStatusFilter === "closed"
-                        ? "bg-white dark:bg-zinc-900 text-purple-700 dark:text-purple-300 shadow-sm"
-                        : "text-zinc-500 hover:text-zinc-800"
-                    }`}
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5 text-purple-500" />
-                    Tally Short-Closed ({unscheduledClosedCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUnscheduledStatusFilter("all");
-                      setUnscheduledPage(1);
-                    }}
-                    className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
-                      unscheduledStatusFilter === "all"
-                        ? "bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 shadow-sm"
-                        : "text-zinc-500 hover:text-zinc-800"
-                    }`}
-                  >
-                    All Unscheduled ({unscheduledAllCount})
-                  </button>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-zinc-50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 uppercase text-[10px] tracking-wider border-b border-zinc-200 dark:border-zinc-700">
-                    <tr>
-                      <th className="py-3 px-4">PO & MR ID</th>
-                      <th className="py-3 px-4">Tally Status</th>
-                      <th className="py-3 px-4">PO Type</th>
-                      <th className="py-3 px-4">Vendor</th>
-                      <th className="py-3 px-4">PO Date</th>
-                      <th className="py-3 px-4">Items / SKUs</th>
-                      <th className="py-3 px-4 text-right">Total Ordered Qty</th>
-                      <th className="py-3 px-4 text-center">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                    {unscheduledLoading ? (
-                      <tr>
-                        <td colSpan={8} className="py-12 text-center text-zinc-400">
-                          <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-pink-600" />
-                          Loading unscheduled POs...
-                        </td>
-                      </tr>
-                    ) : unscheduledPos.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="py-12 text-center text-zinc-400">
-                          <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
-                          No unscheduled POs in this view!
-                        </td>
-                      </tr>
-                    ) : (
-                      unscheduledPos.map((po) => (
-                        <tr key={po.mrid} className="hover:bg-rose-50/30 dark:hover:bg-zinc-800/30 transition-colors">
-                          <td className="py-3 px-4 font-semibold text-zinc-900 dark:text-zinc-100">
-                            <span className="block text-sm font-bold text-pink-700 dark:text-pink-400">{po.po_number}</span>
-                            <span className="text-[11px] text-zinc-400 font-normal">MR #{po.mrid}</span>
-                          </td>
-                          <td className="py-3 px-4">
-                            {po.tally_status === "Overdue" ? (
-                              <Badge className="bg-red-100 text-red-800 border-red-300 text-[10px] font-bold">
-                                Overdue {po.due_on ? `(${po.due_on})` : ""}
-                              </Badge>
-                            ) : po.tally_status === "Tally Short-Closed" ? (
-                              <Badge variant="outline" className="text-zinc-500 border-zinc-300 text-[10px] bg-zinc-50">
-                                Short-Closed
-                              </Badge>
-                            ) : (
-                              <Badge className="bg-blue-100 text-blue-800 border-blue-300 text-[10px] font-medium">
-                                Open {po.due_on ? `(${po.due_on})` : ""}
-                              </Badge>
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            <Badge variant="outline" className="text-[10px] border-purple-200 text-purple-700 bg-purple-50/50">
-                              {po.po_type || "Standard PO"}
-                            </Badge>
-                          </td>
-                          <td className="py-3 px-4 capitalize font-medium text-zinc-800 dark:text-zinc-200">
-                            {po.vendor}
-                          </td>
-                          <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">{po.date || "—"}</td>
-                          <td className="py-3 px-4">
-                            <div className="flex flex-wrap gap-1 max-w-[320px]">
-                              {po.skus.map((s, idx) => (
-                                <Badge key={idx} variant="secondary" className="text-[10px] bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 font-mono">
-                                  {s.sku}: {s.qty} pcs
-                                </Badge>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-right font-bold text-sm text-zinc-900 dark:text-zinc-100">
-                            {po.total_qty} pcs
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            {userRole === "executive" ? (
-                              <Button
-                                size="sm"
-                                onClick={() => handleOpenSetupModal(po)}
-                                className="bg-pink-600 hover:bg-pink-700 text-white h-7 px-3 text-xs gap-1 font-semibold shadow-sm"
-                              >
-                                <Plus className="w-3.5 h-3.5" />
-                                Set Delivery Schedule
-                              </Button>
-                            ) : (
-                              <Badge variant="outline" className="text-zinc-400 text-xs">
-                                Setup Needed
-                              </Badge>
-                            )}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Pagination Bar */}
-              {unscheduledTotal > 20 && (
-                <div className="p-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
-                  <div>
-                    Showing {(unscheduledPage - 1) * 20 + 1} - {Math.min(unscheduledPage * 20, unscheduledTotal)} of {unscheduledTotal} POs
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={unscheduledPage <= 1}
-                      onClick={() => setUnscheduledPage((p) => Math.max(1, p - 1))}
-                      className="h-7 text-xs px-2.5"
-                    >
-                      Previous
-                    </Button>
-                    <span className="px-2 font-medium">Page {unscheduledPage}</span>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={unscheduledPage * 20 >= unscheduledTotal}
-                      onClick={() => setUnscheduledPage((p) => p + 1)}
-                      className="h-7 text-xs px-2.5"
-                    >
-                      Next
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
         </TabsContent>
 
         {/* =========================================================================

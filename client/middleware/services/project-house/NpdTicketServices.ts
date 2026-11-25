@@ -6,12 +6,16 @@ export type CreateNpdTicketPayload = {
   project_name: string;
   deadline: string;
   remarks?: string;
+  collection?: string;
+  main_product_id?: number;
 };
 
 export type UpdateNpdTicketPayload = {
   status?: string;
   revised_deadline?: string;
   remarks?: string;
+  collection?: string;
+  main_product_id?: number;
 };
 
 export class NpdTicketServices {
@@ -186,8 +190,10 @@ export class NpdTicketServices {
       task_details: string;
       owner_id: number;
       deadline: string;
+      task_type?: string;
       designated_manager_id?: number;
       stage_order?: number;
+      reference_images?: any[];
     }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -211,7 +217,9 @@ export class NpdTicketServices {
       deadline?: string;
       revised_deadline?: string;
       status?: string;
+      task_type?: string;
       stage_order?: number;
+      reference_images?: any[];
     }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -220,6 +228,38 @@ export class NpdTicketServices {
       body: data,
       errors: {
         404: "Task not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static uploadTaskReferenceImage(
+    ticketId: number,
+    formData: FormData
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${ticketId}/upload-reference-image`,
+      body: formData,
+      errors: {
+        400: "Failed to upload image",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static uploadCreativeBriefReferenceImage(
+    ticketId: number,
+    formData: FormData
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/creative-brief/${ticketId}/upload-reference-image`,
+      body: formData,
+      errors: {
+        400: "Failed to upload reference image",
+        404: "Ticket not found",
         500: "Internal server error",
       },
     });
@@ -282,5 +322,161 @@ export class NpdTicketServices {
       },
     });
   }
+
+  public static getCosting(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/costing/${ticketId}`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static saveCosting(ticketId: number, data: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/costing/${ticketId}`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static getMarginCalculator(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static saveMarginCalculator(ticketId: number, data: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static submitMarginCalculator(
+    ticketId: number,
+    data: { submission_notes?: string; calculators?: any[] }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}/submit`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static approveMarginCalculator(
+    ticketId: number,
+    data?: { approval_remarks?: string }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}/approve`,
+      body: data || {},
+      errors: {
+        400: "Invalid status or input",
+        403: "Unauthorized to approve margin calculator",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static rejectMarginCalculator(
+    ticketId: number,
+    data?: { approval_remarks?: string }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}/reject`,
+      body: data || {},
+      errors: {
+        400: "Invalid status or input",
+        403: "Unauthorized to reject margin calculator",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static sendTaskReminders(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/${ticketId}/send-task-reminders`,
+      errors: {
+        400: "Invalid request",
+        403: "Unauthorized. Dev or Admin role required.",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static getNpdSkusSupplyChainStatus(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/${ticketId}/skus-supply-chain-status`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static linkSkuToTicket(
+    ticketId: number,
+    data: { sku?: string; product_id?: number; link_bom_components?: boolean }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/${ticketId}/link-sku`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Product or Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static unlinkSkuFromTicket(
+    ticketId: number,
+    data: { sku?: string; product_id?: number; unlink_bom_components?: boolean }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/${ticketId}/unlink-sku`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Product or Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
 }
+
+
 

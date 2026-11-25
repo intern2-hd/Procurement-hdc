@@ -1,0 +1,361 @@
+name: PR Validation & Claude Code Review
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - staging
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  actions: read
+
+env:
+  REVIEW_MODE: "live"
+  REVIEW_LIVE_ENABLED: "true"
+  REVIEW_RULES_VERSION: "v2.0"
+  REVIEW_MAX_CONTEXT_BYTES: "12000000"
+  REVIEW_ALLOWED_TARGET_BRANCHES: "dev,staging,main"
+  CLAUDE_AGENT_ID: ${{ vars.CLAUDE_AGENT_ID || 'agent_01YNuE7qxrcuJPWZ1K1vyySr' }}
+  CLAUDE_ENVIRONMENT_ID: ${{ vars.CLAUDE_ENVIRONMENT_ID || 'env_01FJmBvXVYzj191viZGNE3jJ' }}
+  CLAUDE_DRY_RUN: "false"
+  CLAUDE_SESSION_BUDGET_CENTS: "200"
+  REVIEW_POST_COMMENTS: "true"
+
+jobs:
+  basic_ci:
+    name: "Stage 1 - Basic CI & Schema Tests"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: server/requirements.txt
+
+      - name: Install system libraries for Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unixodbc-dev libpq-dev
+
+      - name: Install server dependencies, pytest, and ruff
+        env:
+          OPENSSL_CONF: ${{ github.workspace }}/review/pip-tls12.cnf
+        run: |
+          python -c "import ssl; c=ssl.create_default_context(); print('Dependency TLS maximum:', c.maximum_version.name); assert c.maximum_version == ssl.TLSVersion.TLSv1_2, 'TLS configuration was not applied'"
+          python -m pip install --disable-pip-version-check \
+            --prefer-binary \
+            --timeout 60 \
+            --retries 3 \
+            -r server/requirements.txt pytest ruff
+
+      - name: Run static security and correctness scan (ruff) on PR Python files
+        if: github.event_name == 'pull_request'
+        run: |
+          mkdir -p review/ci_results
+          CHANGED_PY=$(git diff --name-only --diff-filter=AM "origin/${GITHUB_BASE_REF}...HEAD" -- "server/*.py" "server/**/*.py" || true)
+          if [ -n "$CHANGED_PY" ]; then
+            echo "Scanning changed Python files:"
+            echo "$CHANGED_PY"
+            echo "$CHANGED_PY" | xargs python -m ruff check --select F,E9,B,S --output-format json > review/ci_results/ruff-security-report.json || true
+          else
+            echo "[]" > review/ci_results/ruff-security-report.json
+          fi
+
+      - name: Run Stage 1 schema, model, route, and migration graph tests
+        working-directory: server
+        env:
+          DBVARIANT: "postgres"
+          FLASKSECRETKEY: "ci-schema-test-secret"
+          UPLOADFOLDER: "uploads"
+          PGUSER: "ci_user"
+          PGPASSWORD: "ci_pass"
+          PGHOST: "127.0.0.1"
+          PGDATABASE: "ci_db"
+          PGPORT: "5432"
+          REDISURL: "redis://127.0.0.1:6379/0"
+        run: |
+          python -m pytest tests/test_app_schema.py -v --junitxml=../review/ci_results/stage1-schema-tests.xml
+
+      - name: Upload Stage 1 test and scan results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage1-test-results
+          path: |
+            review/ci_results/stage1-schema-tests.xml
+            review/ci_results/ruff-security-report.json
+
+  integration_environment:
+    name: "Stage 2 - Integrated Services, Migrations, Flask API & Next.js Build"
+    needs: basic_ci
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: hairdrama_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+      azurite:
+        image: mcr.microsoft.com/azure-storage/azurite
+        ports:
+          - 10000:10000
+
+    steps:
+      - name: Checkout merged PR code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: server/requirements.txt
+
+      - name: Install system libraries for Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unixodbc-dev libpq-dev poppler-utils
+
+      - name: Install server dependencies and pytest
+        env:
+          OPENSSL_CONF: ${{ github.workspace }}/review/pip-tls12.cnf
+        run: |
+          python -c "import ssl; c=ssl.create_default_context(); print('Dependency TLS maximum:', c.maximum_version.name); assert c.maximum_version == ssl.TLSVersion.TLSv1_2, 'TLS configuration was not applied'"
+          python -m pip install --disable-pip-version-check \
+            --prefer-binary \
+            --timeout 60 \
+            --retries 3 \
+            -r server/requirements.txt pytest
+
+      - name: Wait for Azurite blob endpoint
+        run: |
+          for i in {1..30}; do
+            if nc -z 127.0.0.1 10000; then
+              echo "Azurite is reachable"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Azurite did not become reachable"
+          exit 1
+
+      - name: Initialize PostgreSQL schema and verify Alembic heads
+        working-directory: server
+        env:
+          FLASKENV: "production"
+          FLASKSECRETKEY: "ci-integration-secret-key"
+          UPLOADFOLDER: "uploads"
+          DBVARIANT: "postgres"
+          PGHOST: "127.0.0.1"
+          PGPORT: "5432"
+          PGDATABASE: "hairdrama_ci"
+          PGUSER: "ci_user"
+          PGPASSWORD: "ci_password"
+          REDISURL: "redis://127.0.0.1:6379/0"
+        run: |
+          python -m flask --app core.server:app db heads
+          python -c "from core.server import app, db; app.app_context().push(); db.create_all(); print('SQLAlchemy db.create_all() succeeded')"
+          python -m flask --app core.server:app db stamp heads
+          python -m flask --app core.server:app db current
+
+      - name: Start Flask backend API with CI-only environment
+        working-directory: server
+        env:
+          FLASKENV: "production"
+          FLASKSECRETKEY: "ci-integration-secret-key"
+          UPLOADFOLDER: "uploads"
+          DBVARIANT: "postgres"
+          PGHOST: "127.0.0.1"
+          PGPORT: "5432"
+          PGDATABASE: "hairdrama_ci"
+          PGUSER: "ci_user"
+          PGPASSWORD: "ci_password"
+          REDISURL: "redis://127.0.0.1:6379/0"
+          AZURESTORAGECONNECTIONSTRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
+          AZURESTORAGEACCOUNTNAME: "devstoreaccount1"
+          AZURESTORAGECONTAINERNAME: "hairdrama"
+          AZUREBLOBBASEURL: "http://127.0.0.1:10000/devstoreaccount1/hairdrama"
+          ENTRATENANTID: "ci-tenant-id"
+          ENTRACLIENTID: "ci-client-id"
+          ENTRACLIENTSECRET: "ci-client-secret"
+          ENTRAREDIRECTURI: "http://127.0.0.1:8000/user/microsoft/callback"
+          ENTRAFRONTENDCALLBACKURL: "http://127.0.0.1:3000/auth/microsoft/callback"
+          VINCULUMAPIKEY: "ci-vinculum-key"
+        run: |
+          mkdir -p ../review/ci_results
+          nohup python -m gunicorn --config gunicorn_config.py core.server:app --bind 127.0.0.1:8000 \
+            > ../review/ci_results/flask-api.log 2>&1 &
+          echo $! > ../review/ci_results/flask-api.pid
+
+      - name: Wait for Flask backend API readiness
+        run: |
+          for i in {1..40}; do
+            if curl -sf http://127.0.0.1:8000/healthz >/dev/null; then
+              echo "Flask backend is healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat review/ci_results/flask-api.log || true
+          exit 1
+
+      - name: Run Stage 2 integration service and startup tests
+        working-directory: server
+        env:
+          FLASKENV: "production"
+          FLASKSECRETKEY: "ci-integration-secret-key"
+          UPLOADFOLDER: "uploads"
+          DBVARIANT: "postgres"
+          PGHOST: "127.0.0.1"
+          PGPORT: "5432"
+          PGDATABASE: "hairdrama_ci"
+          PGUSER: "ci_user"
+          PGPASSWORD: "ci_password"
+          REDISURL: "redis://127.0.0.1:6379/0"
+          AZURESTORAGECONNECTIONSTRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
+          AZURESTORAGEACCOUNTNAME: "devstoreaccount1"
+          AZURESTORAGECONTAINERNAME: "hairdrama"
+          AZUREBLOBBASEURL: "http://127.0.0.1:10000/devstoreaccount1/hairdrama"
+          CI_API_BASE_URL: "http://127.0.0.1:8000"
+        run: |
+          python -m pytest tests/test_integration_services.py -v --junitxml=../review/ci_results/stage2-integration-tests.xml
+
+      - name: Stop Flask backend API
+        if: always()
+        run: |
+          if [ -f review/ci_results/flask-api.pid ]; then
+            kill "$(cat review/ci_results/flask-api.pid)" || true
+          fi
+
+      - name: Set up Node.js 20 for Frontend build check
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install Frontend dependencies and verify Next.js build
+        working-directory: client
+        env:
+          NEXT_PUBLIC_API_BASE_URL: "http://127.0.0.1:8000"
+        run: |
+          npm install
+          npm run build
+
+      - name: Upload Stage 2 test results and API startup log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage2-integration-results
+          path: |
+            review/ci_results/stage2-integration-tests.xml
+            review/ci_results/flask-api.log
+
+  claude_review:
+    name: "Stage 3 - Claude PR Code Review"
+    needs: integration_environment
+    if: success() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository with full history for exact diff context
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: review/pip-tls12.cnf
+
+      - name: Install review dependencies
+        env:
+          OPENSSL_CONF: ${{ github.workspace }}/review/pip-tls12.cnf
+        run: |
+          python -c "import ssl; c=ssl.create_default_context(); print('Dependency TLS maximum:', c.maximum_version.name); assert c.maximum_version == ssl.TLSVersion.TLSv1_2, 'TLS configuration was not applied'"
+          python -m pip install --disable-pip-version-check \
+            --prefer-binary \
+            --timeout 60 \
+            --retries 3 \
+            anthropic requests pyyaml
+
+      - name: Download Stage 1 & Stage 2 test evidence
+        uses: actions/download-artifact@v4
+        with:
+          path: review/ci_results
+          merge-multiple: true
+
+      - name: Collect PR context and run preflight
+        id: preflight
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python review/collect_pr_context.py
+          python review/preflight.py
+
+      - name: Run Claude Managed Agent
+        if: steps.preflight.outputs.SHOULD_CALL == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REVIEW_KEY: ${{ steps.preflight.outputs.REVIEW_KEY }}
+          HEAD_SHA: ${{ steps.preflight.outputs.HEAD_SHA }}
+        run: |
+          python review/run_managed_agent.py
+
+      - name: Validate Claude response
+        if: steps.preflight.outputs.SHOULD_CALL == 'true'
+        run: |
+          python review/validate_response.py
+
+      - name: Post GitHub PR comments
+        if: steps.preflight.outputs.SHOULD_CALL == 'true' && env.REVIEW_POST_COMMENTS == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.preflight.outputs.PR_NUMBER }}
+          HEAD_SHA: ${{ steps.preflight.outputs.HEAD_SHA }}
+          REVIEW_KEY: ${{ steps.preflight.outputs.REVIEW_KEY }}
+        run: |
+          python review/post_github_comments.py
+
+      - name: Upload Claude review artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: claude-review-output
+          path: review/

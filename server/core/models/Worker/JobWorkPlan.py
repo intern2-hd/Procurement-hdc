@@ -111,9 +111,16 @@ class JobWorkPlanItem(db.Model):
         nullable=True,
     )
 
+    # Line-wise Returns Reconciliation Tracking (Prahlad)
+    is_returns_confirmed = db.Column(db.Boolean, default=False, nullable=True)
+    returns_confirmed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    returns_confirmed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    returns_notes = db.Column(db.Text, nullable=True)
+
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
     updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
 
     # Relationships
     product = db.relationship("Product", foreign_keys=[sku_id])
     vendor = db.relationship("User", foreign_keys=[vendor_id])
+    return_confirmer = db.relationship("User", foreign_keys=[returns_confirmed_by])

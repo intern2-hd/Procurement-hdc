@@ -375,14 +375,16 @@ def get_pending_approval_details(entry):
         approver_role = "Delhi Operations Inward Confirmation"
     elif entry.material_type:
         prefix = str(entry.material_type).split(":")[0].strip()
-        if prefix in ["1", "3", "4"]:
+        if prefix in ["1", "3"]:
             approver_name = "Drashty (Warehouse)"
             approver_email = "sabina.shaikh@hairdramacompany.com"
-            approver_role = "Warehouse Finished Goods / SFG Inward"
-        elif prefix == "2":
+            approver_role = "Warehouse Finished Goods Inward"
+        elif prefix in ["2", "4"]:
             approver_name = "Inventory Team (Ahmedabad)"
             approver_email = "inv.ahmd@hairdramacompany.com"
-            approver_role = "Raw Material Inward"
+            approver_role = (
+                "Raw Material Inward" if prefix == "2" else "Job Work SFG Inward"
+            )
         elif prefix == "5":
             approver_name = "Nagji (Packaging)"
             approver_email = "nagji@hairdramacompany.com"
@@ -2116,6 +2118,9 @@ def update_gate_entry_status(user_id, user_role, id):
 
         if gate_data.get("material_type") is not None:
             entry.material_type = gate_data.get("material_type")
+        elif (entry.process_type == "job_work" or process_type == "job_work") and not entry.material_type:
+            # Default to Job Work FG as per workflow requirement
+            entry.material_type = "3: Job Work FG"
 
         if gate_data.get("total_grn_qty") is not None:
             try:
@@ -2125,6 +2130,9 @@ def update_gate_entry_status(user_id, user_role, id):
 
         if is_qc_required_val is not None:
             entry.is_qc_required = bool(is_qc_required_val)
+        elif (entry.process_type == "job_work" or process_type == "job_work") and entry.is_qc_required is None:
+            # Default to QC Required = True so it enters the QC tab directly
+            entry.is_qc_required = True
 
         if is_grn_required_val is not None:
             # Only update timestamp if it wasn't set before or if value changed
@@ -2136,7 +2144,7 @@ def update_gate_entry_status(user_id, user_role, id):
 
             # Auto-fill logic if GRN not required
             if is_grn_required_val is False:
-                if entry.process_type == "job_work":
+                if entry.process_type == "job_work" or process_type == "job_work":
                     # Only populate grn_number if physical invoice is checked or explicitly provided
                     if (
                         is_verified
@@ -2149,6 +2157,8 @@ def update_gate_entry_status(user_id, user_role, id):
                         )
                         if is_qc_required_val is not None:
                             entry.is_qc_required = bool(is_qc_required_val)
+                        elif entry.is_qc_required is None:
+                            entry.is_qc_required = True
                         linked_invoices = PoInvoice.query.filter_by(
                             gate_entry_id=entry.id
                         ).all()
@@ -2181,6 +2191,16 @@ def update_gate_entry_status(user_id, user_role, id):
             entry.is_physical_invoice_checked = True
             entry.physical_invoice_checked_at = helpers.get_ist_now()
             entry.physical_invoice_checked_by = user_id
+
+        # For Job Work: When physical verification is completed, ensure GRN bypass and QC default are locked in
+        if (entry.process_type == "job_work" or process_type == "job_work") and (is_verified or entry.is_physical_invoice_checked):
+            if not entry.grn_number:
+                entry.grn_number = gate_data.get("grn_number") or "grn-skipped production job work"
+            entry.is_grn_required = False
+            if entry.is_qc_required is None:
+                entry.is_qc_required = True
+            if not entry.material_type:
+                entry.material_type = "3: Job Work FG"
 
         # Common updates
         entry.updated_by = user_id
@@ -2300,11 +2320,12 @@ def update_gate_entry_status(user_id, user_role, id):
                 print(f"[JobWork Sync Error] Gate Entry #{entry.id}: {jw_err}")
 
             # ✉ Trigger Job Work Parcel Inward Email Notification
-            # when parcel identification is freshly completed or explicitly requested
+            # when parcel identification is completed or explicitly requested
             should_send_jw_email = (
-                is_verified and not was_physical_invoice_checked_before
-            ) or bool(gate_data.get("send_inward_email"))
-            if should_send_jw_email and entry.identified_items:
+                bool(gate_data.get("send_inward_email"))
+                or (is_verified and not was_physical_invoice_checked_before)
+            )
+            if should_send_jw_email:
                 try:
                     from core.libs.mr_email import send_jobwork_parcel_inward_email
 
@@ -2466,10 +2487,7 @@ def update_gate_entry_extra(user_id, user_role, id):
                     "sabina.shaikh@hairdramacompany.com",
                     "utsav@hairdramacompany.com",
                 ],
-                "4": [
-                    "sabina.shaikh@hairdramacompany.com",
-                    "utsav@hairdramacompany.com",
-                ],
+                "4": ["inv.ahmd@hairdramacompany.com"],
                 "5": ["nagji@hairdramacompany.com"],
             }
             # The dropdown will likely send "1: Finished good"
@@ -2509,8 +2527,12 @@ def update_gate_entry_extra(user_id, user_role, id):
                     greeting = ""
                     if entry.location == "Delhi":
                         greeting = "<p>Hi Veerendra,</p>"
-                    elif prefix in ["1", "3", "4"]:
+                    elif prefix in ["1", "3"]:
                         greeting = "<p>Hi Drashty,</p>"
+                    elif prefix in ["2", "4"]:
+                        greeting = "<p>Hi Inventory Team,</p>"
+                    elif prefix == "5":
+                        greeting = "<p>Hi Nagji,</p>"
 
                     # Build email content
                     subject = (
@@ -3805,6 +3827,9 @@ def save_batch_items(user_id, user_role):
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 
+        entry = GateEntry.query.get(batch.gate_entry_id) if batch else None
+        is_delhi = bool(entry and str(entry.location or "").strip().lower() == "delhi")
+
         # 1. Update items in-place (Update existing, add new, delete removed)
         existing_items = QCBatchItem.query.filter_by(batch_id=batch_id).all()
         existing_item_map = {item.sku_id: item for item in existing_items}
@@ -3821,7 +3846,35 @@ def save_batch_items(user_id, user_role):
             passed = int(item.get("passed") or 0)
             failed = int(item.get("failed") or 0)
             vinculum_qty = int(item.get("vinculum_qty") or 0)
+            vinculum_adj_key = str(item.get("vinculum_adj_key") or "").strip()
             remarks = item.get("remarks") or ""
+
+            # Vinculum Adjustment Key is compulsory ONLY for non-Delhi locations
+            if finalize_batch and passed > 0 and not is_delhi:
+                if not vinculum_adj_key:
+                    return APIResponse.respond(
+                        {
+                            "message": "Adjustment Key (AdjKey) is compulsory for all passed items to Complete & Lock the batch.",
+                            "error": "Missing Adjustment Key",
+                        },
+                        400,
+                    )
+                # Check for duplicate key across other batches to prevent double-inwarding
+                dup_key = (
+                    QCBatchItem.query.filter(
+                        QCBatchItem.vinculum_adj_key == vinculum_adj_key,
+                        QCBatchItem.batch_id != batch_id,
+                    )
+                    .first()
+                )
+                if dup_key:
+                    return APIResponse.respond(
+                        {
+                            "message": f"Adjustment Key '{vinculum_adj_key}' has already been used in another QC batch (#{dup_key.batch_id}). Duplicate inwarding is blocked.",
+                            "error": "Duplicate Adjustment Key",
+                        },
+                        400,
+                    )
 
             if sku_id in existing_item_map:
                 # Update existing
@@ -3830,6 +3883,7 @@ def save_batch_items(user_id, user_role):
                 existing_item.passed_qty = passed
                 existing_item.failed_qty = failed
                 existing_item.vinculum_qty_added = vinculum_qty
+                existing_item.vinculum_adj_key = vinculum_adj_key
                 existing_item.item_remarks = remarks
             else:
                 # Add new
@@ -3840,6 +3894,7 @@ def save_batch_items(user_id, user_role):
                     passed_qty=passed,
                     failed_qty=failed,
                     vinculum_qty_added=vinculum_qty,
+                    vinculum_adj_key=vinculum_adj_key,
                     item_remarks=remarks,
                 )
                 db.session.add(new_item)
@@ -3876,6 +3931,13 @@ def save_batch_items(user_id, user_role):
                             )
             except Exception as e:
                 print(f"Failed to push QC batch to hero bucket: {e}")
+
+            try:
+                from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+                invalidate_planner_cache()
+            except Exception:
+                pass
 
             # Get current time as datetime object
             now_val = helpers.get_ist_now()
@@ -3923,10 +3985,7 @@ def save_batch_items(user_id, user_role):
                         "sabina.shaikh@hairdramacompany.com",
                         "utsav@hairdramacompany.com",
                     ],
-                    "4": [
-                        "sabina.shaikh@hairdramacompany.com",
-                        "utsav@hairdramacompany.com",
-                    ],
+                    "4": ["inv.ahmd@hairdramacompany.com"],
                     "5": ["nagji@hairdramacompany.com"],
                 }
                 prefix = str(entry.material_type).split(":")[0].strip()
@@ -4316,6 +4375,10 @@ def delete_qc_batch(user_id, user_role, batch_id):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def list_entry_batches(user_id, user_role, gate_entry_id):
     try:
+        entry = GateEntry.query.get(gate_entry_id)
+        entry_location = entry.location if entry and entry.location else "Ahmedabad"
+        is_delhi = bool(entry_location.strip().lower() == "delhi")
+
         batches = (
             QCBatch.query.filter_by(gate_entry_id=gate_entry_id)
             .options(joinedload(QCBatch.items))
@@ -4341,6 +4404,7 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
                         "passed": i.passed_qty,
                         "failed": i.failed_qty,
                         "vinculum_qty": i.vinculum_qty_added,
+                        "vinculum_adj_key": i.vinculum_adj_key or "",
                         "remarks": i.item_remarks or "",
                     }
                 )
@@ -4357,6 +4421,8 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
                     "id": b.id,
                     "batch_no": b.batch_no,
                     "status": b.status,
+                    "location": entry_location,
+                    "is_delhi": is_delhi,
                     "created_by_name": creator_name,
                     "duration_seconds": b.duration_seconds,
                     # 🚀 FIXED LINE BELOW

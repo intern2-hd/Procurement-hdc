@@ -14,6 +14,7 @@ from core.models.product.BOMMaterial import BOMMaterial
 
 from core.libs.helpers import get_ist_now
 from core.libs.azure_blob import get_sas_url
+from core.libs.bom_history import record_bom_event, record_bom_events_bulk
 
 product_bombing_resource = Blueprint("product_bombing_resource", __name__)
 
@@ -138,6 +139,26 @@ def create(user_id, user_role):
         db.session.add(bom_material)
 
         # =========================================
+        # AUDIT HISTORY
+        # =========================================
+        record_bom_event(
+            parent_id=product_id,
+            parent_sku=parent_product.sku,
+            component_id=component_product.id,
+            component_sku=component_product.sku,
+            component_name=component_product.name,
+            action="CREATED",
+            action_source="Product Master Single Add",
+            performed_by=user_id,
+            new_data={
+                "qty_per_unit": quantity,
+                "uom": uom,
+                "level": level,
+            },
+            remarks="Component added via BOM create API",
+        )
+
+        # =========================================
         # MARK BOM AS NOT APPROVED
         # =========================================
 
@@ -157,7 +178,7 @@ def create(user_id, user_role):
         )
 
     except Exception as e:
-        HDCoError.server_error(
+        return HDCoError.server_error(
             rollback_db=True,
             error=e,
         )
@@ -226,108 +247,179 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
             .all()
         )
 
+        comp_records = []
+        comp_ids = set()
+
         if records:
-
             for row in records:
-
                 component = row.component
                 if not component:
                     continue
-
-                has_child_bom = (
-                    BOMMaterial.query.filter_by(parent_id=component.id).first()
-                    is not None
-                )
-
-                response.append(
-                    {
-                        "id": row.id,
-                        # product relation
-                        "product_id": row.parent_id,
-                        "component_id": row.component_id,
-                        # product info
-                        "sku": component.sku,
-                        "name": component.name,
-                        "image_url": (
-                            get_sas_url(component.image_url, is_image=True)
-                            if component.image_url
-                            else None
-                        ),
-                        "type": (component.type.value if component.type else None),
-                        # bom info
-                        "quantity": row.qty_per_unit,
-                        "unit_of_measure": (row.uom or component.unit_of_measure),
-                        "level": row.level if row.level is not None else 1,
-                        # hierarchy
-                        "has_child_bom": has_child_bom,
-                        # state
-                        "source": "bom_material",
-                        "is_bom_approved": bool(product.is_bom_approved),
-                    }
-                )
-
-        # =========================================
-        # 2. FALLBACK: DRAFT / LEGACY BOM (ProductBombing)
-        # =========================================
-
+                comp_records.append((row, component))
+                comp_ids.add(component.id)
         else:
-
-            records = ProductBombing.get_by_product(product_id)
-
-            for row in records:
-
+            legacy_records = ProductBombing.get_by_product(product_id)
+            for row in legacy_records:
                 component = Product.get_by_sku(row.sku)
-
-                has_child_bom = False
-
+                comp_records.append((row, component))
                 if component:
+                    comp_ids.add(component.id)
 
-                    has_child_bom = (
-                        BOMMaterial.query.filter_by(parent_id=component.id).first()
-                        is not None
-                    )
+        all_parents_with_bom = set()
+        proc_types_map = {}
+        latest_rates = {}
 
+        if comp_ids:
+            # Check child BOM existence in batch (avoids N+1 queries)
+            parents_with_bm = set(
+                r[0]
+                for r in db.session.query(BOMMaterial.parent_id)
+                .filter(BOMMaterial.parent_id.in_(comp_ids))
+                .distinct()
+                .all()
+            )
+            parents_with_pb = set(
+                r[0]
+                for r in db.session.query(ProductBombing.product_id)
+                .filter(ProductBombing.product_id.in_(comp_ids))
+                .distinct()
+                .all()
+            )
+            all_parents_with_bom = parents_with_bm | parents_with_pb
+
+            # Batch fetch procurement types for components
+            from core.models.product.product import (
+                ProcurementType,
+                ProductProcurementType,
+            )
+
+            pt_rows = (
+                db.session.query(
+                    ProductProcurementType.product_id, ProcurementType.name
+                )
+                .join(
+                    ProcurementType,
+                    ProductProcurementType.procurement_type_id == ProcurementType.id,
+                )
+                .filter(ProductProcurementType.product_id.in_(comp_ids))
+                .all()
+            )
+            for pid, pt_name in pt_rows:
+                proc_types_map.setdefault(pid, []).append(pt_name)
+
+            # Batch fetch latest purchase rate from SkuBifurcation + MR
+            from core.models.procurement.sku_bifurcation import SkuBifurcation
+            from core.models.procurement.mr import MR
+
+            bif_rows = (
+                db.session.query(
+                    SkuBifurcation.skuid,
+                    SkuBifurcation.rate,
+                    MR.date,
+                    MR.id.label("mrid"),
+                )
+                .join(MR, SkuBifurcation.mrid == MR.id)
+                .filter(SkuBifurcation.skuid.in_(comp_ids))
+                .order_by(
+                    SkuBifurcation.skuid,
+                    MR.date.desc(),
+                    MR.id.desc(),
+                    SkuBifurcation.id.desc(),
+                )
+                .all()
+            )
+            for r in bif_rows:
+                if r.skuid not in latest_rates and r.rate is not None:
+                    latest_rates[r.skuid] = float(r.rate)
+
+        for row, component in comp_records:
+            if not component:
+                # Handle edge-case legacy row with unknown SKU
                 response.append(
                     {
                         "id": row.id,
-                        # product relation
-                        "product_id": row.product_id,
-                        "component_id": (component.id if component else None),
-                        # product info
-                        "sku": row.sku,
-                        "name": (component.name if component else None),
-                        # fetch image from products table
-                        "image_url": (
-                            get_sas_url(component.image_url, is_image=True)
-                            if component and component.image_url
-                            else (
-                                get_sas_url(row.image_url, is_image=True)
-                                if row.image_url
-                                else None
-                            )
+                        "product_id": getattr(
+                            row, "parent_id", getattr(row, "product_id", None)
                         ),
-                        "type": (
-                            component.type.value
-                            if component and component.type
+                        "component_id": None,
+                        "sku": getattr(row, "sku", ""),
+                        "name": None,
+                        "image_url": (
+                            get_sas_url(row.image_url, is_image=True)
+                            if getattr(row, "image_url", None)
                             else None
                         ),
-                        # bom info
-                        "quantity": row.quantity,
-                        # fetch UOM from products
-                        "unit_of_measure": (
-                            component.unit_of_measure
-                            if component
-                            else row.unit_of_measure
+                        "type": None,
+                        "quantity": getattr(
+                            row, "qty_per_unit", getattr(row, "quantity", 0)
                         ),
-                        # legacy rows default level
-                        "level": 1,
-                        # hierarchy
-                        "has_child_bom": has_child_bom,
-                        # state
-                        "source": "product_bombing",
+                        "unit_of_measure": getattr(
+                            row, "uom", getattr(row, "unit_of_measure", "N/A")
+                        ),
+                        "level": getattr(row, "level", 1) or 1,
+                        "has_child_bom": False,
+                        "source": (
+                            "bom_material"
+                            if isinstance(row, BOMMaterial)
+                            else "product_bombing"
+                        ),
                         "is_bom_approved": False,
+                        "procurement_types": [],
+                        "is_procured": False,
+                        "previous_purchase_rate": None,
                     }
                 )
+                continue
+
+            comp_pts = proc_types_map.get(component.id, [])
+            is_procured = any(pt.strip().lower() == "procured" for pt in comp_pts)
+            if not comp_pts:
+                # Default for raw materials without explicit procurement type: check purchase history or type
+                is_procured = (component.id in latest_rates) or (
+                    component.type == TypeEnum.raw_material
+                )
+
+            has_child_bom = component.id in all_parents_with_bom
+            is_bom_material = isinstance(row, BOMMaterial)
+
+            response.append(
+                {
+                    "id": row.id,
+                    "product_id": row.parent_id if is_bom_material else row.product_id,
+                    "component_id": component.id,
+                    "sku": component.sku,
+                    "name": component.name,
+                    "image_url": (
+                        get_sas_url(component.image_url, is_image=True)
+                        if component.image_url
+                        else (
+                            get_sas_url(row.image_url, is_image=True)
+                            if not is_bom_material and row.image_url
+                            else None
+                        )
+                    ),
+                    "type": component.type.value if component.type else None,
+                    "quantity": (row.qty_per_unit if is_bom_material else row.quantity),
+                    "unit_of_measure": (
+                        (row.uom or component.unit_of_measure)
+                        if is_bom_material
+                        else (component.unit_of_measure or row.unit_of_measure)
+                    ),
+                    "level": (
+                        row.level if getattr(row, "level", None) is not None else 1
+                    ),
+                    "has_child_bom": has_child_bom,
+                    "source": (
+                        "bom_material" if is_bom_material else "product_bombing"
+                    ),
+                    "is_bom_approved": (
+                        bool(product.is_bom_approved) if is_bom_material else False
+                    ),
+                    "procurement_types": comp_pts,
+                    "is_procured": is_procured,
+                    "previous_purchase_rate": latest_rates.get(component.id),
+                }
+            )
 
         return APIResponse.respond(
             response,
@@ -335,7 +427,7 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
         )
 
     except Exception as e:
-        HDCoError.server_error(
+        return HDCoError.server_error(
             rollback_db=True,
             error=e,
         )
@@ -480,6 +572,7 @@ def edit_bombing(user_id, user_role):
         # =========================================
 
         bom_changed = False
+        history_events = []
 
         # =========================================
         # DELETE REMOVED ROWS (Safe delete: only if neither ID nor component SKU is in incoming)
@@ -488,8 +581,25 @@ def edit_bombing(user_id, user_role):
         for existing_id, existing_row in existing_map.items():
 
             comp_sku = existing_row.component.sku if existing_row.component else None
+            comp_name = existing_row.component.name if existing_row.component else None
             if existing_id not in incoming_ids and comp_sku not in incoming_skus:
 
+                history_events.append({
+                    "parent_id": product_id,
+                    "parent_sku": parent_product.sku,
+                    "component_id": existing_row.component_id,
+                    "component_sku": comp_sku or "UNKNOWN",
+                    "component_name": comp_name,
+                    "action": "DELETED",
+                    "action_source": "Product Master Edit",
+                    "performed_by": user_id,
+                    "old_data": {
+                        "qty_per_unit": existing_row.qty_per_unit,
+                        "uom": existing_row.uom,
+                        "level": existing_row.level,
+                    },
+                    "remarks": "Removed from BOM during Product Master Edit",
+                })
                 db.session.delete(existing_row)
                 bom_changed = True
 
@@ -567,6 +677,27 @@ def edit_bombing(user_id, user_role):
                     or old_level != new_level
                 ):
                     bom_changed = True
+                    history_events.append({
+                        "parent_id": product_id,
+                        "parent_sku": parent_product.sku,
+                        "component_id": component_product.id,
+                        "component_sku": component_product.sku,
+                        "component_name": component_product.name,
+                        "action": "UPDATED",
+                        "action_source": "Product Master Edit",
+                        "performed_by": user_id,
+                        "old_data": {
+                            "qty_per_unit": old_qty,
+                            "uom": old_uom,
+                            "level": old_level,
+                        },
+                        "new_data": {
+                            "qty_per_unit": quantity,
+                            "uom": new_uom,
+                            "level": new_level,
+                        },
+                        "remarks": "Updated quantities/level/uom in Product Master Edit",
+                    })
 
                 record.component_id = component_product.id
 
@@ -598,6 +729,10 @@ def edit_bombing(user_id, user_role):
                 except (ValueError, TypeError):
                     final_level = 1
 
+                new_uom_val = (
+                    item.get("unit_of_measure") or component_product.unit_of_measure
+                )
+
                 new_row = BOMMaterial(
                     # parent
                     parent_id=product_id,
@@ -606,15 +741,35 @@ def edit_bombing(user_id, user_role):
                     # qty
                     qty_per_unit=quantity,
                     # metadata
-                    uom=(
-                        item.get("unit_of_measure") or component_product.unit_of_measure
-                    ),
+                    uom=new_uom_val,
                     level=final_level,
                     created_by=user_id,
                     created_at=(get_ist_now()),
                 )
 
                 db.session.add(new_row)
+                history_events.append({
+                    "parent_id": product_id,
+                    "parent_sku": parent_product.sku,
+                    "component_id": component_product.id,
+                    "component_sku": component_product.sku,
+                    "component_name": component_product.name,
+                    "action": "CREATED",
+                    "action_source": "Product Master Edit",
+                    "performed_by": user_id,
+                    "new_data": {
+                        "qty_per_unit": quantity,
+                        "uom": new_uom_val,
+                        "level": final_level,
+                    },
+                    "remarks": "Added new component in Product Master Edit",
+                })
+
+        # =========================================
+        # BATCH AUDIT HISTORY
+        # =========================================
+        if history_events:
+            record_bom_events_bulk(history_events)
 
         # =========================================
         # UPDATE PRODUCT BOM FLAGS
@@ -710,6 +865,7 @@ def approve_bom(user_id, user_role, product_id):
                     400,
                 )
 
+            migrate_events = []
             for row in old_bom_rows:
 
                 component_product = Product.get_by_sku(row.sku)
@@ -728,6 +884,25 @@ def approve_bom(user_id, user_role, product_id):
                 )
 
                 db.session.add(new_bom)
+                migrate_events.append({
+                    "parent_id": product_id,
+                    "parent_sku": product.sku,
+                    "component_id": component_product.id,
+                    "component_sku": component_product.sku,
+                    "component_name": component_product.name,
+                    "action": "MIGRATED",
+                    "action_source": "BOM Approval Migration",
+                    "performed_by": user_id,
+                    "new_data": {
+                        "qty_per_unit": row.quantity,
+                        "uom": (component_product.unit_of_measure or row.unit_of_measure),
+                        "level": 1,
+                    },
+                    "remarks": "Migrated from legacy ProductBombing to BOMMaterial upon approval",
+                })
+
+            if migrate_events:
+                record_bom_events_bulk(migrate_events)
 
         # =====================================================
         # APPROVE BOM
@@ -776,11 +951,79 @@ def delete(user_id, user_role):
     try:
         if not record:
             return APIResponse.respond({"message": "Record does not exist"}, 404)
+
+        record_bom_event(
+            parent_id=record.product_id,
+            component_sku=record.sku,
+            action="DELETED",
+            action_source="Legacy Product Bombing Delete API",
+            performed_by=user_id,
+            old_data={
+                "quantity": record.quantity,
+                "unit_of_measure": record.unit_of_measure,
+            },
+            remarks=f"Deleted legacy ProductBombing record #{record.id}",
+        )
+
         db.session.delete(record)
         db.session.commit()
         return APIResponse.respond({"message": f"Record {record.id} is deleted"}, 200)
     except Exception as e:
         HDCoError.server_error(rollback_db=True, error=e)
+
+
+@product_bombing_resource.route(
+    "/history/<int:product_id>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def get_bom_history(user_id, user_role, product_id):
+    """Get complete audit history of all BOM changes for a product."""
+    try:
+        from core.models.product.bom_history import BOMHistory
+        from core.models.user.user import User
+
+        history_rows = (
+            db.session.query(BOMHistory, User.name, User.email)
+            .outerjoin(User, BOMHistory.performed_by == User.id)
+            .filter(BOMHistory.parent_id == product_id)
+            .order_by(BOMHistory.performed_at.desc())
+            .all()
+        )
+
+        def format_performed_at(dt):
+            if not dt:
+                return None
+            import pytz
+            if dt.tzinfo is None:
+                dt = pytz.utc.localize(dt)
+            return dt.astimezone(pytz.timezone("Asia/Kolkata")).isoformat()
+
+        result = [
+            {
+                "id": h.id,
+                "parent_id": h.parent_id,
+                "parent_sku": h.parent_sku,
+                "component_id": h.component_id,
+                "component_sku": h.component_sku,
+                "component_name": h.component_name,
+                "action": h.action,
+                "action_source": h.action_source,
+                "context_id": h.context_id,
+                "performed_by_id": h.performed_by,
+                "performed_by_name": user_name or "System",
+                "performed_by_email": user_email or "",
+                "performed_at": format_performed_at(h.performed_at),
+                "old_data": h.old_data,
+                "new_data": h.new_data,
+                "remarks": h.remarks,
+            }
+            for h, user_name, user_email in history_rows
+        ]
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @product_bombing_resource.route("/skus", methods=["GET"], strict_slashes=False)

@@ -274,7 +274,8 @@ export const getResponseBody = async (response: Response): Promise<any> => {
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             ) ||
           contentType.toLowerCase().includes("application/octet-stream") ||
-          contentType.toLowerCase().includes("application/zip")
+          contentType.toLowerCase().includes("application/zip") ||
+          contentType.toLowerCase().startsWith("image/")
         ) {
           return await response.blob();
         } else {

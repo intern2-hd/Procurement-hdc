@@ -1,0 +1,14 @@
+# Temporary workaround for observed PyPI TLS negotiation failures on CI runners.
+# Scoped to dependency-install processes through OPENSSL_CONF in the workflow.
+# Certificate verification remains enabled.
+openssl_conf = pipeline_init
+
+[pipeline_init]
+ssl_conf = pipeline_ssl
+
+[pipeline_ssl]
+system_default = pipeline_tls
+
+[pipeline_tls]
+MinProtocol = TLSv1.2
+MaxProtocol = TLSv1.2

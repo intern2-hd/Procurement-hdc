@@ -51,6 +51,7 @@ from core.apis.backup import backup_resources
 
 from core.apis.procurement.job_work import jobWork_resources
 from core.apis.procurement.porter import porter_resources
+from core.apis.procurement.service_invoice import service_invoice_resources
 from core.apis.dashboard.inventory import inventory_dashboard_bp
 
 from core.apis.procurement.po_processing_invoice import po_processing_invoice_resources
@@ -95,6 +96,7 @@ from core.apis.planner.beauty_planner import planner_bp
 from core.apis.planner.hero_planner import hero_planner_bp
 from core.apis.project.Swiggy_file_processing import Swiggy_file_processing_resources
 from core.apis.project.NPD_ticket import npd_ticket_resources
+from core.apis.project.Master_template import master_template_resources
 from core.apis.project.NPD_project import npd_project_resources
 from core.apis.project.deadline_dashboard import deadline_dashboard_bp
 from core.apis.project.transfer_module import project_transfer_bp
@@ -149,6 +151,7 @@ ALL_API_ROUTES = [
     (backup_resources, "/api/backup"),
     (jobWork_resources, "/procurement/job-work"),
     (porter_resources, "/procurement/porter"),
+    (service_invoice_resources, "/procurement/service-invoice"),
     (po_processing_invoice_resources, "/procurement/po_processing_invoice"),
     (inventory_dashboard_bp, "/api/dashboard"),
     (ticket_resources, "/project/ticket"),
@@ -183,6 +186,7 @@ ALL_API_ROUTES = [
     (hero_planner_bp, "/hero"),
     (Swiggy_file_processing_resources, "/project/swiggy"),
     (npd_ticket_resources, "/project/npd-ticket"),
+    (master_template_resources, "/project/master-template"),
     (npd_project_resources, "/project/npd-project"),
     (deadline_dashboard_bp, "/project/ticket"),
     (project_transfer_bp, "/project/transfer"),

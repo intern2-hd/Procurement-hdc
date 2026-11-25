@@ -177,4 +177,19 @@ export class MyntraSjitServices {
             },
         });
     }
+
+    public static viewAllCartonLabels(
+        fileId: string
+    ): CancelablePromise<Blob> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/myntra-sjit/carton-labels/view-all/${fileId}`,
+            responseType: "blob",
+            errors: {
+                500: "Internal Server Error",
+                404: "Carton labels not found",
+                400: "Bad Request",
+            },
+        });
+    }
 }

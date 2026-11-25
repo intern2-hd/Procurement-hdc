@@ -39,6 +39,7 @@ import { CachedImage } from "@/components/ui/cached-image";
 export default function QCBatchManager({
   gateEntryId,
   poNumber,
+  location = "Ahmedabad",
   onComplete,
   isQcCompleted = false,
 }: any) {
@@ -47,6 +48,15 @@ export default function QCBatchManager({
   const [loading, setLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
+
+  // 📍 Check if location is Delhi
+  const isDelhi = useMemo(() => {
+    if (String(location || "").trim().toLowerCase() === "delhi") return true;
+    return batches.some(
+      (b: any) =>
+        b.is_delhi || String(b.location || "").trim().toLowerCase() === "delhi",
+    );
+  }, [location, batches]);
 
   // 🚨 QC Threshold Breach States
   const [isBreachDialogOpen, setIsBreachDialogOpen] = useState(false);
@@ -301,12 +311,42 @@ export default function QCBatchManager({
         )}
       </div>
 
+      {/* 🛡️ Anti-Duplication & Vinculum AdjKey Warning */}
+      {!isQcCompleted && (
+        isDelhi ? (
+          <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex items-start gap-3 shadow-xs">
+            <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+            <div className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
+              <p className="font-bold text-indigo-900 dark:text-indigo-200 uppercase text-[11px] tracking-wider">
+                📍 Delhi Location QC Flow:
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                Vinculum Stock Adjustment is <b>not required</b> for Delhi location. Batches can be locked and completed directly with passed/failed quantities without entering an AdjKey.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 rounded-2xl bg-blue-50/70 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-start gap-3 shadow-xs">
+            <ShieldCheck className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+            <div className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
+              <p className="font-bold text-blue-900 dark:text-blue-200 uppercase text-[11px] tracking-wider">
+                Anti-Duplication Protocol:
+              </p>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                Every passed SKU requires its confirmed <b>Vinculum Adjustment Key (AdjKey)</b> before a batch can be locked. Never inward the same batch twice in Vinculum. Note down the <b>AdjKey</b> immediately from the Vinculum WMS screen before the session expires.
+              </p>
+            </div>
+          </div>
+        )
+      )}
+
       <div className="space-y-6">
         {batches.map((batch) => (
           <BatchWorksheet
             key={batch.id}
             batch={batch}
             availableSkus={availableSkus}
+            isDelhi={isDelhi}
             onDelete={() => handleDeleteBatch(batch.id)}
             onRefresh={loadData}
           />
@@ -464,10 +504,23 @@ export default function QCBatchManager({
   );
 }
 
-function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
+function BatchWorksheet({
+  batch,
+  availableSkus,
+  isDelhi = false,
+  onDelete,
+  onRefresh,
+}: any) {
   const [selectedItems, setSelectedItems] = useState<any[]>(batch.items || []);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOpen, setIsOpen] = useState(true);
+
+  // Sync items when batch changes or refreshes
+  useEffect(() => {
+    if (batch.items) {
+      setSelectedItems(batch.items);
+    }
+  }, [batch.items]);
 
   const addItem = (skuCode: string) => {
     const sku = availableSkus.find((s) => s.sku_code === skuCode);
@@ -481,6 +534,7 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
         product_name: sku.product_name,
         image_url: sku.image_url,
         vinculum_qty: sku.qty || 0, // Initial value from API
+        vinculum_adj_key: "",
         qc_qty: 0,
         passed: 0,
         failed: 0,
@@ -509,23 +563,40 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
         return;
       }
 
-      const vinculumMismatch = selectedItems.some(
-        (i) => Number(i.passed) !== Number(i.vinculum_qty),
-      );
-      if (vinculumMismatch) {
-        toast.error(
-          "Passed Qty must match Vinculum Qty for every item to Complete & Lock.",
+      // 🔒 Vinculum Qty & Adjustment Key are compulsory ONLY for non-Delhi locations
+      if (!isDelhi) {
+        const vinculumMismatch = selectedItems.some(
+          (i) => Number(i.passed) !== Number(i.vinculum_qty),
         );
-        return;
+        if (vinculumMismatch) {
+          toast.error(
+            "Passed Qty must match Vinculum Qty for every item to Complete & Lock.",
+          );
+          return;
+        }
+
+        // 🔒 Vinculum Adjustment Key is compulsory to Complete & Lock
+        const missingAdjKey = selectedItems.some(
+          (i) =>
+            Number(i.passed) > 0 &&
+            (!i.vinculum_adj_key || !String(i.vinculum_adj_key).trim()),
+        );
+        if (missingAdjKey) {
+          toast.error(
+            "Vinculum Adjustment Key (AdjKey) is compulsory for all passed items to Complete & Lock the batch.",
+          );
+          return;
+        }
       }
     }
 
     setIsSubmitting(true);
 
-    // ✅ Updated payload to include vinculum_qty
+    // ✅ Updated payload to include vinculum_qty and vinculum_adj_key
     const cleanedItems = selectedItems.map((item) => ({
       sku_id: item.sku_id,
       vinculum_qty: Number(item.vinculum_qty) || 0,
+      vinculum_adj_key: item.vinculum_adj_key ? String(item.vinculum_adj_key).trim() : "",
       qc_qty: Number(item.qc_qty) || 0,
       passed: Number(item.passed) || 0,
       failed: Number(item.failed) || 0,
@@ -542,8 +613,12 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
         isFinalize ? "Batch Locked Successfully" : "Draft Progress Saved",
       );
       onRefresh();
-    } catch (err) {
-      toast.error("Failed to save worksheet");
+    } catch (err: any) {
+      const errMsg =
+        err?.response?.data?.message ||
+        err?.message ||
+        "Failed to save worksheet";
+      toast.error(errMsg);
     } finally {
       setIsSubmitting(false);
     }
@@ -682,17 +757,61 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
 
       {isOpen && (
         <div className="p-8">
+          {batch.status !== "completed" && (
+            isDelhi ? (
+              <div className="mb-6 p-4 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 shadow-xs">
+                <div className="flex items-start gap-3">
+                  <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400 mt-0.5 shrink-0" />
+                  <div className="space-y-1 text-xs text-indigo-950 dark:text-indigo-200">
+                    <p className="font-black text-sm uppercase tracking-wide text-indigo-900 dark:text-indigo-100 flex items-center gap-2">
+                      📍 Delhi Location QC Inspection
+                    </p>
+                    <p className="font-medium text-[11px] leading-relaxed text-indigo-900/80 dark:text-indigo-200">
+                      Vinculum stock adjustment is <b>not required</b> for Delhi location. You can enter passed and failed quantities and click <b>Complete &amp; Lock Batch</b> directly without an AdjKey.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mb-6 p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-orange-950/30 border-2 border-amber-300 dark:border-amber-700/60 shadow-sm">
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+                  <div className="space-y-1 text-xs text-amber-900 dark:text-amber-200">
+                    <p className="font-black text-sm uppercase tracking-wide text-amber-900 dark:text-amber-100 flex items-center gap-2">
+                      ⚠️ Mandatory Vinculum Inwarding Instruction
+                    </p>
+                    <ol className="list-decimal pl-4 space-y-1 font-medium text-[11px] leading-relaxed">
+                      <li>
+                        Go to <b>Vinculum WMS &gt; Inventory &gt; Stock Adjustment By Scan</b> (Mode: <i>Inventory Increase</i> &gt; Bin: <i>SALEABLE</i>).
+                      </li>
+                      <li>
+                        Scan the passed SKUs and click <b>Confirm Adjustment</b> in Vinculum.
+                      </li>
+                      <li className="font-bold text-amber-950 dark:text-amber-100 bg-amber-100/70 dark:bg-amber-900/50 px-1 py-0.5 rounded">
+                        🚨 Immediately copy the <u>AdjKey</u> &amp; <u>Vinculum Qty</u> and enter them in the table below <b>BEFORE your Vinculum session expires or the screen resets</b>!
+                      </li>
+                      <li>
+                        Click <b>Complete &amp; Lock Batch</b>. The batch will only lock if <b>Vinculum Qty</b> (matches Passed) and <b>AdjKey</b> are provided.
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            )
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full border-separate border-spacing-y-3">
               <thead>
                 <tr className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                  <th className="text-left px-4 w-[25%]">Item</th>
-                  <th className="text-center w-[12%]">Vinculum Qty</th>
-                  <th className="text-center w-[12%]">Allocated</th>
-                  <th className="text-center w-[12%]">Passed</th>
-                  <th className="text-center w-[12%]">Failed</th>
+                  <th className="text-left px-4 w-[22%]">Item</th>
+                  <th className="text-center w-[10%]">Vinculum Qty</th>
+                  <th className="text-center w-[13%]">Adj Key</th>
+                  <th className="text-center w-[10%]">Allocated</th>
+                  <th className="text-center w-[10%]">Passed</th>
+                  <th className="text-center w-[10%]">Failed</th>
                   <th className="text-center w-[10%]">Status</th>
-                  <th className="text-right px-4 w-[17%]">Remarks</th>
+                  <th className="text-right px-4 w-[15%]">Remarks</th>
                 </tr>
               </thead>
               <tbody>
@@ -703,7 +822,7 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
                     Number(item.passed) + Number(item.failed) ===
                       Number(item.qc_qty);
                   const matchesSystem =
-                    Number(item.qc_qty) === Number(item.vinculum_qty);
+                    isDelhi || Number(item.qc_qty) === Number(item.vinculum_qty);
 
                   return (
                     <tr
@@ -733,10 +852,34 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
                           disabled={batch.status === "completed"}
                           type="number"
                           value={item.vinculum_qty || ""}
-                          placeholder="0"
+                          placeholder={isDelhi ? "N/A" : "0"}
                           className="h-9 w-20 mx-auto text-center font-black bg-transparent border-none text-slate-400 dark:text-slate-500 focus:text-blue-500 transition-colors"
                           onChange={(e) =>
                             updateItem(item.sku_id, "vinculum_qty", e.target.value)
+                          }
+                        />
+                      </td>
+
+                      {/* 🔑 Vinculum Adj Key */}
+                      <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
+                        <Input
+                          disabled={batch.status === "completed"}
+                          type="text"
+                          value={item.vinculum_adj_key || ""}
+                          placeholder={isDelhi ? "N/A" : "Adj Key *"}
+                          className={`h-9 w-24 mx-auto text-center font-bold text-xs rounded-xl transition-colors ${
+                            batch.status === "completed"
+                              ? "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-none"
+                              : !isDelhi && !item.vinculum_adj_key && Number(item.passed) > 0
+                              ? "bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 placeholder:text-amber-400"
+                              : "bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100"
+                          }`}
+                          onChange={(e) =>
+                            updateItem(
+                              item.sku_id,
+                              "vinculum_adj_key",
+                              e.target.value,
+                            )
                           }
                         />
                       </td>

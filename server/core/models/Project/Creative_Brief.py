@@ -35,6 +35,7 @@ class CreativeBrief(db.Model):
     # 6. Creative Brief
     design_direction = db.Column(db.String(500), nullable=True)
     reference_links = db.Column(db.String(1000), nullable=True)
+    reference_images = db.Column(db.JSON, default=list, nullable=True)
     design_type = db.Column(db.String(100), nullable=True)
     
     # 7. Packaging Details
