@@ -1,5 +1,9 @@
 # UAT Documentation
 
+> Operations: [CI/CD deployment](../Documentation/14-CI-CD-Deployment-Guide.md) and
+> [expiry/rotation](../Documentation/15-Expiry-and-Secret-Rotation.md). Verify deployed UAT
+> build and configuration before executing sign-in tests.
+
 UAT pack for HairDrama Internal (Procure), focused on Microsoft Entra sign-in and access requests.
 
 **Verification basis:** The route names, labels, statuses, and flows below were checked against the current repository source. This does not prove that a deployed UAT build contains the same source. Before execution, record the deployed build/commit and confirm it includes these changes.

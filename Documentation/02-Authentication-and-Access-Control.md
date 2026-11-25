@@ -4,6 +4,11 @@
 
 ---
 
+> Operations update 2026-11-05: employee SSO credentials and GitHub deployment OIDC
+> are separate identities. Use [CI/CD](14-CI-CD-Deployment-Guide.md) and
+> [expiry/rotation](15-Expiry-and-Secret-Rotation.md) for deployment trust, credential
+> expiry and renewal; normal OTP/session expiry is application behavior.
+
 ## 1. Overview
 
 HairDrama Internal uses a **stateless, JWT-based authentication system**. Every protected API route requires a valid JSON Web Token in the `Authorization` header. The system supports four distinct login methods, each designed for a specific user type:
