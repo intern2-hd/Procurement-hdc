@@ -31,7 +31,7 @@ def normalize_task_type(val):
 
 from core.models.Project.NPD_costing import NPDCosting
 from core.models.Project.NPD_margin_calculator import NPDMarginCalculator
-from core.models.product.product import Product
+from core.models.product.product import Product, ProductPackaging
 from core.apis.product.schemas import products_schema
 from core.models.user.user import User
 from core.libs.response import APIResponse
@@ -161,8 +161,69 @@ def get_all_npd_tickets(user_id, user_role):
     try:
         tickets = NPDTicket.query.order_by(NPDTicket.created_at.desc()).all()
 
+        # Pre-fetch incomplete tasks across all tickets to compute task-driven timeline delays cleanly
+        active_tasks = NPDTask.query.filter(NPDTask.status != "Completed").all()
+        tasks_by_ticket = {}
+        for tk in active_tasks:
+            tasks_by_ticket.setdefault(tk.npd_ticket_id, []).append(tk)
+
         result = []
         for t in tickets:
+            ticket_target = t.revised_deadline or t.deadline
+            t_tasks = tasks_by_ticket.get(t.id, [])
+
+            extending_tasks = []
+            max_task_date = None
+            driving_task = None
+
+            if ticket_target and t.status not in ("Completed", "Rejected"):
+                # Priority 1: Active tasks explicitly extended via revised_deadline beyond ticket target
+                revised_extending = []
+                deadline_extending = []
+                for tk in t_tasks:
+                    if tk.revised_deadline and tk.revised_deadline > ticket_target:
+                        revised_extending.append((tk.revised_deadline, tk))
+                    elif tk.deadline and tk.deadline > ticket_target:
+                        # Exclude post-launch Marketing milestones from inflating operational delay unless revised
+                        t_type = str(tk.task_type.value if hasattr(tk.task_type, "value") else (tk.task_type or "")).lower()
+                        if "market" not in t_type:
+                            deadline_extending.append((tk.deadline, tk))
+
+                extending_tasks = revised_extending if revised_extending else deadline_extending
+                for eff_date, tk in extending_tasks:
+                    if max_task_date is None or eff_date > max_task_date:
+                        max_task_date = eff_date
+                        driving_task = tk
+
+            task_delay_days = (
+                (max_task_date - ticket_target).days
+                if (max_task_date and ticket_target and max_task_date > ticket_target)
+                else 0
+            )
+
+            delayed_by_task = None
+            if driving_task and max_task_date:
+                owner_label = None
+                if driving_task.owner:
+                    if driving_task.owner.email and "@" in driving_task.owner.email:
+                        owner_label = driving_task.owner.email.split("@")[0]
+                    else:
+                        owner_label = driving_task.owner.name
+                delayed_by_task = {
+                    "task_id": driving_task.id,
+                    "stage_order": driving_task.stage_order,
+                    "task_details": driving_task.task_details,
+                    "deadline": driving_task.deadline.isoformat() if driving_task.deadline else None,
+                    "revised_deadline": (
+                        driving_task.revised_deadline.isoformat()
+                        if driving_task.revised_deadline
+                        else None
+                    ),
+                    "effective_date": max_task_date.isoformat(),
+                    "owner_name": owner_label,
+                    "status": driving_task.status,
+                }
+
             result.append(
                 {
                     "id": t.id,
@@ -175,6 +236,10 @@ def get_all_npd_tickets(user_id, user_role):
                     "revised_deadline": (
                         t.revised_deadline.isoformat() if t.revised_deadline else None
                     ),
+                    "max_task_deadline": max_task_date.isoformat() if max_task_date else None,
+                    "task_delay_days": task_delay_days,
+                    "delayed_by_task": delayed_by_task,
+                    "delayed_tasks_count": len(extending_tasks),
                     "approved_by": t.approved_by,
                     "approved_by_email": t.approver.email if t.approver else None,
                     "approved_at": t.approved_at.isoformat() if t.approved_at else None,
@@ -1876,9 +1941,10 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
         if main_root_prod and main_root_prod not in linked_prods:
             linked_prods.insert(0, main_root_prod)
 
-        # 3. Check NPDCosting components for this ticket (fallback)
+        # 3. Check NPDCosting components for this ticket (fallback & packaging)
         costing = NPDCosting.query.filter_by(npd_ticket_id=ticket_id).first()
         costing_components = (costing.product_components or []) if costing else []
+        costing_packaging = (costing.packaging_components or []) if costing else []
         costing_sku_codes = [c.get("sku_code") for c in costing_components if c.get("sku_code")]
 
         if not linked_prods and costing_sku_codes:
@@ -1897,12 +1963,15 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
         # 5. Categorize into root parents (Finished Goods) and standalone components
         parent_prods = []
         direct_components = []
+        direct_packaging_prods = []
         if main_root_prod:
             parent_prods.append(main_root_prod)
             for p in linked_prods:
                 if p.id != main_root_prod.id and p.id not in child_ids:
                     p_type = _normalize_product_type(p.type)
-                    if p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
+                    if "packag" in p_type:
+                        direct_packaging_prods.append(p)
+                    elif p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
                         parent_prods.append(p)
                     else:
                         direct_components.append(p)
@@ -1910,21 +1979,147 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
             for p in linked_prods:
                 if p.id not in child_ids:
                     p_type = _normalize_product_type(p.type)
-                    if p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
+                    if "packag" in p_type:
+                        direct_packaging_prods.append(p)
+                    elif p_type in ["finished_goods", "bundle", "fg"] or "finish" in p_type or not p_type:
                         parent_prods.append(p)
                     else:
                         direct_components.append(p)
 
         results = []
+        all_packaging_items = []
         seen_component_ids = set()
+        seen_packaging_keys = set()
+
+        def _is_packaging_type(prod):
+            return "packag" in _normalize_product_type(getattr(prod, "type", None))
+
+        def _collect_packaging_for(item_prod, is_main_ticket=False):
+            pkg_list = []
+            local_seen = set()
+
+            def _add_pkg_product(pkg_prod, bom_qty=1.0, uom=None, channel=None, source="BOM"):
+                if not pkg_prod or pkg_prod.id in local_seen:
+                    return
+                local_seen.add(pkg_prod.id)
+                pkg_data = _get_sku_supply_chain_data(
+                    pkg_prod,
+                    parent_sku=item_prod.sku,
+                    bom_qty=bom_qty,
+                    uom=uom or pkg_prod.unit_of_measure,
+                )
+                pkg_data["is_parent"] = False
+                pkg_data["channel"] = channel
+                pkg_data["source"] = source
+                pkg_list.append(pkg_data)
+
+                global_key = ("prod", pkg_prod.id)
+                if global_key not in seen_packaging_keys:
+                    seen_packaging_keys.add(global_key)
+                    all_packaging_items.append(pkg_data)
+
+            # A. Packaging items inside BOMMaterial
+            for bmr in BOMMaterial.query.filter_by(parent_id=item_prod.id).all():
+                comp = Product.query.get(bmr.component_id)
+                if comp and _is_packaging_type(comp):
+                    _add_pkg_product(comp, bmr.qty_per_unit or 1.0, bmr.uom, source="BOM Materials")
+
+            # B. Packaging items inside ProductBOM
+            for br in ProductBOM.query.filter_by(parent_id=item_prod.id).all():
+                comp = Product.query.get(br.component_id)
+                if comp and _is_packaging_type(comp):
+                    _add_pkg_product(comp, br.qty_per_unit or 1.0, br.uom, source="Product BOM")
+
+            # C. Packaging items inside ProductBombing
+            for pbr in ProductBombing.query.filter_by(product_id=item_prod.id).all():
+                comp_sku = (pbr.sku or "").strip()
+                comp = Product.query.filter(Product.sku.ilike(comp_sku)).first() if comp_sku else None
+                if comp and _is_packaging_type(comp):
+                    _add_pkg_product(comp, pbr.quantity or 1.0, pbr.unit_of_measure, source="Product Bombing")
+
+            # D. Packaging items inside ProductPackaging table
+            for pp in ProductPackaging.query.filter_by(parent_product_id=item_prod.id).all():
+                pkg_prod = Product.query.get(pp.packaging_sku_id)
+                if pkg_prod:
+                    _add_pkg_product(pkg_prod, pp.quantity or 1.0, pkg_prod.unit_of_measure, channel=pp.channel, source="Product Packaging")
+
+            # E. For main ticket product, include NPDCosting.packaging_components & directly linked packaging products
+            if is_main_ticket:
+                for p_direct in direct_packaging_prods:
+                    _add_pkg_product(p_direct, 1.0, p_direct.unit_of_measure, source="Linked to Ticket")
+
+                for cp in costing_packaging:
+                    cp_prod_id = cp.get("product_id")
+                    cp_sku = (cp.get("sku_code") or "").strip()
+                    cp_name = (cp.get("item_name") or "").strip()
+                    matched_p = None
+                    if cp_prod_id:
+                        matched_p = Product.query.get(cp_prod_id)
+                    elif cp_sku:
+                        matched_p = Product.query.filter(Product.sku.ilike(cp_sku)).first()
+
+                    if matched_p:
+                        _add_pkg_product(
+                            matched_p,
+                            float(cp.get("bom") or 1.0),
+                            cp.get("uom") or matched_p.unit_of_measure,
+                            source="NPD Costing",
+                        )
+                    elif cp_name:
+                        # Unlinked costing-only packaging entry (e.g., Barcode Stickers, Polybag)
+                        cost_key = ("costing", cp_name.lower())
+                        if cost_key not in local_seen:
+                            local_seen.add(cost_key)
+                            cost_entry = {
+                                "product_id": None,
+                                "sku": cp_sku or "COSTING-PKG",
+                                "name": cp_name,
+                                "type": "packaging",
+                                "is_parent": False,
+                                "is_costing_only": True,
+                                "parent_sku": item_prod.sku,
+                                "bom_qty": float(cp.get("bom") or 1.0),
+                                "costing_qty": float(cp.get("qty") or 0),
+                                "uom": cp.get("uom") or "PCS",
+                                "vendor_name": cp.get("vendor") or "",
+                                "unit_rate": float(cp.get("unit_rate") or 0),
+                                "image_url": None,
+                                "available_stock": 0,
+                                "min_stock": 0,
+                                "stock_status": "Costing Only",
+                                "source": "NPD Costing",
+                                "has_pr": False,
+                                "latest_pr_id": None,
+                                "latest_pr_status": "No PR",
+                                "latest_pr_date": None,
+                                "total_pr_qty": 0,
+                                "prs": [],
+                                "has_po": False,
+                                "latest_po_number": None,
+                                "latest_po_vendor": cp.get("vendor") or None,
+                                "latest_po_status": "No PO",
+                                "latest_delivery_date": None,
+                                "pos": [],
+                                "has_production_ticket": False,
+                                "latest_production_ticket_id": None,
+                                "latest_production_status": "No Ticket",
+                                "latest_production_type": None,
+                                "production_tickets": [],
+                            }
+                            pkg_list.append(cost_entry)
+                            if cost_key not in seen_packaging_keys:
+                                seen_packaging_keys.add(cost_key)
+                                all_packaging_items.append(cost_entry)
+
+            return pkg_list
 
         def _fetch_bom_children_for(parent_item, seen_set, is_main_ticket=False):
             children = []
-            # A. From bom_materials
+            # A. From bom_materials (non-packaging components)
             bm_relations = BOMMaterial.query.filter_by(parent_id=parent_item.id).all()
             for bmr in bm_relations:
                 comp = Product.query.get(bmr.component_id)
-                if comp and comp.id not in seen_set:
+                if comp and not _is_packaging_type(comp) and comp.id not in seen_set:
                     seen_set.add(comp.id)
                     comp_data = _get_sku_supply_chain_data(
                         comp,
@@ -1932,12 +2127,14 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                         bom_qty=bmr.qty_per_unit or 1.0,
                         uom=bmr.uom or comp.unit_of_measure,
                     )
-                    # Check sub-components (multi-level BOM)
+                    # Attach packaging for this sub-component if any
+                    comp_data["packaging_materials"] = _collect_packaging_for(comp, is_main_ticket=False)
+                    # Check sub-components (multi-level BOM, excluding packaging)
                     sub_bms = BOMMaterial.query.filter_by(parent_id=comp.id).all()
                     sub_children = []
                     for sub_bm in sub_bms:
                         sub_comp = Product.query.get(sub_bm.component_id)
-                        if sub_comp:
+                        if sub_comp and not _is_packaging_type(sub_comp):
                             sub_children.append(_get_sku_supply_chain_data(
                                 sub_comp,
                                 parent_sku=comp.sku,
@@ -1947,11 +2144,11 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                     comp_data["bom_components"] = sub_children
                     children.append(comp_data)
 
-            # B. From product_bom
+            # B. From product_bom (non-packaging components)
             bom_relations = ProductBOM.query.filter_by(parent_id=parent_item.id).all()
             for br in bom_relations:
                 comp = Product.query.get(br.component_id)
-                if comp and comp.id not in seen_set:
+                if comp and not _is_packaging_type(comp) and comp.id not in seen_set:
                     seen_set.add(comp.id)
                     comp_data = _get_sku_supply_chain_data(
                         comp,
@@ -1959,14 +2156,15 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                         bom_qty=br.qty_per_unit or 1.0,
                         uom=br.uom or comp.unit_of_measure,
                     )
+                    comp_data["packaging_materials"] = _collect_packaging_for(comp, is_main_ticket=False)
                     children.append(comp_data)
 
-            # C. From product_bombing
+            # C. From product_bombing (non-packaging components)
             bombing_relations = ProductBombing.query.filter_by(product_id=parent_item.id).all()
             for pbr in bombing_relations:
                 comp_sku = (pbr.sku or "").strip()
                 comp = Product.query.filter(Product.sku.ilike(comp_sku)).first()
-                if comp and comp.id not in seen_set:
+                if comp and not _is_packaging_type(comp) and comp.id not in seen_set:
                     seen_set.add(comp.id)
                     comp_data = _get_sku_supply_chain_data(
                         comp,
@@ -1974,6 +2172,7 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                         bom_qty=pbr.quantity or 1.0,
                         uom=pbr.unit_of_measure or comp.unit_of_measure,
                     )
+                    comp_data["packaging_materials"] = _collect_packaging_for(comp, is_main_ticket=False)
                     children.append(comp_data)
 
             # D. Fallback from NPDCosting only if no BOM components found and this is the main ticket parent
@@ -1982,7 +2181,7 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                     c_sku = (c_comp.get("sku_code") or "").strip()
                     if c_sku:
                         comp = Product.query.filter(Product.sku.ilike(c_sku)).first()
-                        if comp and comp.id not in seen_set:
+                        if comp and not _is_packaging_type(comp) and comp.id not in seen_set:
                             seen_set.add(comp.id)
                             comp_data = _get_sku_supply_chain_data(
                                 comp,
@@ -1990,6 +2189,7 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                                 bom_qty=float(c_comp.get("bom") or 1.0),
                                 uom=c_comp.get("uom") or comp.unit_of_measure,
                             )
+                            comp_data["packaging_materials"] = _collect_packaging_for(comp, is_main_ticket=False)
                             children.append(comp_data)
 
             return children
@@ -1998,6 +2198,7 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
             parent_data = _get_sku_supply_chain_data(parent, parent_sku=None, bom_qty=1.0)
             is_main = bool(main_root_prod and parent.id == main_root_prod.id)
             parent_data["bom_components"] = _fetch_bom_children_for(parent, seen_component_ids, is_main_ticket=is_main)
+            parent_data["packaging_materials"] = _collect_packaging_for(parent, is_main_ticket=is_main)
             results.append(parent_data)
 
         # Include any remaining direct components not nested under parents
@@ -2006,14 +2207,39 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                 seen_component_ids.add(comp.id)
                 comp_data = _get_sku_supply_chain_data(comp, parent_sku=None, bom_qty=1.0)
                 comp_data["bom_components"] = []
+                comp_data["packaging_materials"] = _collect_packaging_for(comp, is_main_ticket=False)
                 results.append(comp_data)
 
-        # Calculate high-level summary KPIs
+        # If ticket has packaging items but no parent_prods were found, collect from direct_packaging_prods & costing_packaging
+        if not parent_prods:
+            for p_direct in direct_packaging_prods:
+                gk = ("prod", p_direct.id)
+                if gk not in seen_packaging_keys:
+                    seen_packaging_keys.add(gk)
+                    pk_data = _get_sku_supply_chain_data(p_direct, parent_sku=t.project_name, bom_qty=1.0)
+                    pk_data["is_parent"] = False
+                    pk_data["source"] = "Linked to Ticket"
+                    all_packaging_items.append(pk_data)
+
+        # Calculate high-level summary KPIs (deduplicated across FG, BOM, and real packaging SKUs)
         all_flattened_items = []
+        seen_kpi_prod_ids = set()
         for r in results:
-            all_flattened_items.append(r)
+            if r.get("product_id") not in seen_kpi_prod_ids:
+                if r.get("product_id"):
+                    seen_kpi_prod_ids.add(r["product_id"])
+                all_flattened_items.append(r)
             for c in r.get("bom_components", []):
-                all_flattened_items.append(c)
+                if c.get("product_id") not in seen_kpi_prod_ids:
+                    if c.get("product_id"):
+                        seen_kpi_prod_ids.add(c["product_id"])
+                    all_flattened_items.append(c)
+
+        real_packaging_skus = [p for p in all_packaging_items if p.get("product_id")]
+        for pk in real_packaging_skus:
+            if pk["product_id"] not in seen_kpi_prod_ids:
+                seen_kpi_prod_ids.add(pk["product_id"])
+                all_flattened_items.append(pk)
 
         total_skus = len(all_flattened_items)
         pr_raised_count = sum(1 for item in all_flattened_items if item["has_pr"])
@@ -2034,7 +2260,8 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
             "summary": {
                 "total_skus": total_skus,
                 "parent_skus_count": len(parent_prods),
-                "bom_components_count": len(all_flattened_items) - len(parent_prods),
+                "bom_components_count": max(0, total_skus - len(parent_prods) - len(real_packaging_skus)),
+                "packaging_count": len(all_packaging_items),
                 "pr_raised_count": pr_raised_count,
                 "po_raised_count": po_raised_count,
                 "in_stock_count": in_stock_count,
@@ -2043,6 +2270,7 @@ def get_npd_skus_supply_chain_status(user_id, user_role, ticket_id):
                 "inventory_coverage_pct": inventory_coverage_pct,
             },
             "items": results,
+            "packaging_items": all_packaging_items,
         }, 200)
 
     except Exception as e:

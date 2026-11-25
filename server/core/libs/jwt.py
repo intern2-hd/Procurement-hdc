@@ -98,7 +98,6 @@ def check_jwt(f: Callable) -> Callable:
 
             role = data["role"]
             _audit("jwt_valid_user", user_id=user.id)
-            return f(user.id, role, *args, **kwargs)
 
         except jwt.ExpiredSignatureError:
             _audit("jwt_expired")
@@ -110,5 +109,7 @@ def check_jwt(f: Callable) -> Callable:
             logger.exception("JWT processing error: %s", e)
             _audit("jwt_error", error=str(e))
             return APIResponse.respond({"message": "Token verification failed"}, 401)
+
+        return f(user.id, role, *args, **kwargs)
 
     return decorated

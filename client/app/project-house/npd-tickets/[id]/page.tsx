@@ -171,6 +171,11 @@ export default function NpdTicketDetailPage() {
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "in_progress" | "overdue" | "completed">("all");
   const [taskTypeFilter, setTaskTypeFilter] = useState<string>("all");
   const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
+  const [taskDeadlineFilter, setTaskDeadlineFilter] = useState<
+    "all" | "overdue" | "due_today" | "next_7_days" | "this_month" | "has_revised" | "custom"
+  >("all");
+  const [taskDeadlineFrom, setTaskDeadlineFrom] = useState<string>("");
+  const [taskDeadlineTo, setTaskDeadlineTo] = useState<string>("");
   const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
   const [taskSortBy, setTaskSortBy] = useState<"order" | "deadline_asc" | "deadline_desc">("order");
   const [taskHasImagesOnly, setTaskHasImagesOnly] = useState<boolean>(false);
@@ -461,6 +466,59 @@ export default function NpdTicketDetailPage() {
       result = result.filter((t: any) => (t.task_type || "General").toLowerCase() === taskTypeFilter.toLowerCase());
     }
 
+    if (taskDeadlineFilter !== "all") {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const nextWeek = new Date(today);
+      nextWeek.setDate(nextWeek.getDate() + 7);
+      const thisMonthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      thisMonthEnd.setHours(23, 59, 59, 999);
+
+      if (taskDeadlineFilter === "has_revised") {
+        result = result.filter((t: any) => Boolean(t.revised_deadline));
+      } else if (taskDeadlineFilter === "custom") {
+        if (taskDeadlineFrom || taskDeadlineTo) {
+          result = result.filter((t: any) => {
+            const eff = t.revised_deadline || t.deadline;
+            if (!eff) return false;
+            const d = new Date(eff);
+            d.setHours(0, 0, 0, 0);
+            if (taskDeadlineFrom) {
+              const s = new Date(taskDeadlineFrom);
+              s.setHours(0, 0, 0, 0);
+              if (d < s) return false;
+            }
+            if (taskDeadlineTo) {
+              const e = new Date(taskDeadlineTo);
+              e.setHours(23, 59, 59, 999);
+              if (d > e) return false;
+            }
+            return true;
+          });
+        }
+      } else {
+        result = result.filter((t: any) => {
+          const eff = t.revised_deadline || t.deadline;
+          if (!eff) return false;
+          const d = new Date(eff);
+          d.setHours(0, 0, 0, 0);
+          if (taskDeadlineFilter === "overdue") {
+            return t.status !== "Completed" && (t.is_overdue || d.getTime() < today.getTime());
+          }
+          if (taskDeadlineFilter === "due_today") {
+            return d.getTime() === today.getTime();
+          }
+          if (taskDeadlineFilter === "next_7_days") {
+            return d >= today && d <= nextWeek;
+          }
+          if (taskDeadlineFilter === "this_month") {
+            return d >= today && d <= thisMonthEnd;
+          }
+          return true;
+        });
+      }
+    }
+
     if (taskHasImagesOnly) {
       result = result.filter((t: any) => Array.isArray(t.reference_images) && t.reference_images.length > 0);
     }
@@ -501,7 +559,7 @@ export default function NpdTicketDetailPage() {
     }
 
     return result;
-  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
+  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskDeadlineFilter, taskDeadlineFrom, taskDeadlineTo, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
 
   // Authorization flags
   const isOwner = !!(user && ticket && user.id === ticket.owner_id);
@@ -1895,6 +1953,43 @@ export default function NpdTicketDetailPage() {
                       </select>
                     </div>
 
+                    {/* Target Deadline Filter */}
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
+                      <Calendar size={13} className="text-gray-400 shrink-0" />
+                      <select
+                        value={taskDeadlineFilter}
+                        onChange={(e: any) => setTaskDeadlineFilter(e.target.value)}
+                        className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium cursor-pointer"
+                      >
+                        <option value="all">📅 All Deadlines</option>
+                        <option value="overdue">⚠️ Overdue Tasks</option>
+                        <option value="due_today">⚡ Due Today</option>
+                        <option value="next_7_days">🔥 Next 7 Days</option>
+                        <option value="this_month">🗓️ This Month</option>
+                        <option value="has_revised">🔄 Revised Date Only</option>
+                        <option value="custom">📆 Custom Date Range</option>
+                      </select>
+                    </div>
+
+                    {taskDeadlineFilter === "custom" && (
+                      <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-800 px-2.5 py-1 rounded-xl shadow-xs">
+                        <span className="text-[10px] font-bold text-gray-400">From:</span>
+                        <input
+                          type="date"
+                          value={taskDeadlineFrom}
+                          onChange={(e) => setTaskDeadlineFrom(e.target.value)}
+                          className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium"
+                        />
+                        <span className="text-[10px] font-bold text-gray-400">To:</span>
+                        <input
+                          type="date"
+                          value={taskDeadlineTo}
+                          onChange={(e) => setTaskDeadlineTo(e.target.value)}
+                          className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium"
+                        />
+                      </div>
+                    )}
+
                     {/* Sort Dropdown */}
                     <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
                       <ArrowUpDown size={13} className="text-gray-400 shrink-0" />
@@ -1927,7 +2022,7 @@ export default function NpdTicketDetailPage() {
                 </div>
 
                 {/* Filter Summary & Active Filter Chips */}
-                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
+                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskDeadlineFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex-wrap text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-bold text-gray-400 flex items-center gap-1 mr-1">
@@ -1955,6 +2050,22 @@ export default function NpdTicketDetailPage() {
                         </span>
                       )}
 
+                      {taskDeadlineFilter !== "all" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          Deadline: {taskDeadlineFilter === "custom" ? `${taskDeadlineFrom || "..."} → ${taskDeadlineTo || "..."}` : taskDeadlineFilter.replace(/_/g, " ")}
+                          <button
+                            onClick={() => {
+                              setTaskDeadlineFilter("all");
+                              setTaskDeadlineFrom("");
+                              setTaskDeadlineTo("");
+                            }}
+                            className="hover:text-rose-600 ml-0.5"
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      )}
+
                       {taskHasImagesOnly && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                           Has Images
@@ -1974,6 +2085,9 @@ export default function NpdTicketDetailPage() {
                       onClick={() => {
                         setTaskOwnerFilter("all");
                         setTaskTypeFilter("all");
+                        setTaskDeadlineFilter("all");
+                        setTaskDeadlineFrom("");
+                        setTaskDeadlineTo("");
                         setTaskSearchQuery("");
                         setTaskFilter("all");
                         setTaskHasImagesOnly(false);
