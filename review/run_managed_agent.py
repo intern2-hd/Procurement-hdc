@@ -101,7 +101,7 @@ CRITICAL DIRECTIVE ON RULE IDS:
 - Do NOT apply Deal Analysis rules (D01-D11) to this Procure repository.
 
 REVIEW INPUTS & SCOPE:
-- Inspect /mnt/session/uploads/review_rules.yml and /mnt/session/uploads/pr_context.json.
+- Inspect /mnt/session/uploads/review_rules.yml and /mnt/session/uploads/pr_context.json (also mounted at /pr_context.json and /review_rules.yml).
 - Use ONLY the files and diffs provided in pr_context.json as evidence.
 - NEVER claim or state that unrelated files outside the PR diff were reviewed.
 - Anchor EVERY finding to an exact changed file path (matching pr_context.json["diffs"]["path"]) and an exact changed line number in "changed_new_lines".
@@ -121,7 +121,7 @@ For each finding, provide:
 2. "severity":
    - "critical": Direct exploitable vulnerability (SQL injection, auth bypass, IDOR/missing permission on sensitive data/action, hardcoded production secret, self-approval bypass).
    - "high": Serious defect (duplicate record race condition, float currency calculation, partial DB commit without rollback, missing server-side role validation, unvalidated file upload/formula injection, CI gate bypass).
-   - "medium": Concrete correctness defect with localized impact (unbounded query, missing audit log, React hooks/double-submit issue, missing external timeout, broken test assertion).
+   - "medium": Concrete functional correctness defect with localized impact (unbounded query, missing audit log, React hooks/double-submit issue, missing external timeout, broken test assertion).
    - "enhancement": Defensive hardening that does not fix an active exploit (e.g. adding helper-level byte cap when framework cap exists, stricter typing).
    - "suggestion": Non-breaking cosmetic improvement or minor style suggestion.
 
@@ -155,7 +155,7 @@ Return exactly one JSON object:
   ]
 }}
 If no actionable findings exist, return "findings": [].
-Return JSON only, without Markdown fences or conversational text.
+Return JSON only, without Markdown fences or surrounding commentary.
 
 Review key: {review_key}
 PR head SHA: {head_sha}
@@ -177,59 +177,108 @@ PR context and same-commit pipeline evidence:
     rules_upload = client.files.upload(file=RULES_FILE)
 
     session = client.beta.sessions.create(
-        agent_id=agent_id,
+        agent=agent_id,
         environment_id=environment_id,
         budget={
-            "type": "cents",
-            "amount": int(budget_amount),
+            "type": "limit",
+            "max_list_cost": {
+                "amount": budget_amount,
+                "currency": "USD",
+            },
         },
-        metadata={
-            "review_key": review_key,
-            "head_sha": head_sha,
-            "pr_number": str(context.get("pull_request", {}).get("id", "")),
-            "repository": context.get("pull_request", {}).get("url", ""),
-        },
-    )
-
-    audit_payload = {
-        "review_key": review_key,
-        "head_sha": head_sha,
-        "session_id": session.id,
-        "budget_usd": budget_usd,
-        "status": session.status,
-    }
-    AUDIT_FILE.write_text(json.dumps(audit_payload, indent=2), encoding="utf-8")
-
-    response = client.beta.sessions.interact(
-        session_id=session.id,
-        prompt=prompt,
-        files=[
-            {"id": context_upload.id, "path": "/mnt/session/uploads/pr_context.json"},
-            {"id": rules_upload.id, "path": "/mnt/session/uploads/review_rules.yml"},
+        resources=[
+            {
+                "type": "file",
+                "file_id": context_upload.id,
+                "mount_path": "/pr_context.json",
+            },
+            {
+                "type": "file",
+                "file_id": rules_upload.id,
+                "mount_path": "/review_rules.yml",
+            },
         ],
     )
 
-    response_text = ""
-    if hasattr(response, "text") and response.text:
-        response_text = response.text
-    elif hasattr(response, "output") and response.output:
-        response_text = response.output
-    elif hasattr(response, "content") and response.content:
-        chunks = []
-        for block in response.content:
-            if hasattr(block, "text"):
-                chunks.append(block.text)
-            elif isinstance(block, dict) and "text" in block:
-                chunks.append(block["text"])
-        response_text = "\n".join(chunks)
+    response_parts = []
+    final_stop_reason = ""
 
+    with client.beta.sessions.events.stream(session.id) as stream:
+        client.beta.sessions.events.send(
+            session.id,
+            events=[
+                {
+                    "type": "user.message",
+                    "content": [{"type": "text", "text": prompt}],
+                }
+            ],
+        )
+
+        for event in stream:
+            if event.type == "agent.message":
+                for block in event.content:
+                    if getattr(block, "type", "") == "text":
+                        response_parts.append(block.text)
+            elif event.type == "session.error":
+                message = (
+                    getattr(getattr(event, "error", None), "message", None)
+                    or "Unknown Managed Agent error"
+                )
+                ERROR_LOG_FILE.write_text(f"Session Error: {message}\n", encoding="utf-8")
+                raise RuntimeError(f"Managed Agent session error: {message}")
+            elif event.type == "session.status_idle":
+                stop_reason = getattr(event, "stop_reason", None)
+                final_stop_reason = getattr(stop_reason, "type", "unknown")
+                break
+
+    if final_stop_reason != "end_turn":
+        ERROR_LOG_FILE.write_text(
+            f"Stop reason: {final_stop_reason}\nParts collected: {len(response_parts)}\n",
+            encoding="utf-8",
+        )
+        raise RuntimeError(
+            f"Managed Agent did not finish normally. Stop reason: {final_stop_reason}"
+        )
+
+    response_text = "\n".join(response_parts).strip()
     if not response_text:
-        raise RuntimeError("Managed Agent returned empty response content")
+        ERROR_LOG_FILE.write_text("Managed Agent returned empty response text\n", encoding="utf-8")
+        raise RuntimeError("Managed Agent returned no response text")
 
-    result = extract_json(response_text)
-    OUTPUT_FILE.write_text(json.dumps(result, indent=2), encoding="utf-8")
-    print(f"Managed Agent review completed. Result written to {OUTPUT_FILE}")
+    try:
+        review_result = extract_json(response_text)
+    except Exception as exc:
+        ERROR_LOG_FILE.write_text(
+            f"JSON Parse Exception: {exc}\nRaw Response:\n{response_text}\n",
+            encoding="utf-8",
+        )
+        raise
+
+    OUTPUT_FILE.write_text(json.dumps(review_result, indent=2), encoding="utf-8")
+
+    audit = {
+        "session_id": session.id,
+        "agent_id": agent_id,
+        "environment_id": environment_id,
+        "review_key": review_key,
+        "head_sha": head_sha,
+        "budget_cents": budget_amount,
+        "budget_usd": budget_usd,
+        "stop_reason": final_stop_reason,
+        "response_file": str(OUTPUT_FILE),
+    }
+    AUDIT_FILE.write_text(json.dumps(audit, indent=2), encoding="utf-8")
+
+    print("Managed Agent review completed successfully")
+    print(f"Session ID: {session.id}")
+    print(f"Budget: ${budget_usd} USD ({budget_amount} cents)")
+    print(f"Stop reason: {final_stop_reason}")
+    print(f"Findings count: {len(review_result.get('findings', []))}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        print(f"Managed Agent step failed: {exc}", file=sys.stderr)
+        sys.exit(1)
