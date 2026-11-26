@@ -989,9 +989,9 @@ const TargetTipContent = ({
 
     {data.byMonth.length > 0 && (
       <TipSection title="Month-wise split" scroll={data.byMonth.length > 7}>
-        {data.byMonth.map((m) => (
+        {data.byMonth.map((m, idx) => (
           <TipRow
-            key={m.month}
+            key={`${m.month}-${idx}`}
             left={m.label}
             right={`${m.qty.toLocaleString()} pcs`}
             active={activeMonth !== "ALL" && m.month === activeMonth}
@@ -1005,9 +1005,9 @@ const TargetTipContent = ({
         title={`Required by${scopeLabel ? ` — ${scopeLabel}` : ""}`}
         scroll={data.breakdown.length > 7}
       >
-        {data.breakdown.map((b) => (
+        {data.breakdown.map((b, idx) => (
           <TipRow
-            key={b.bundleSku}
+            key={`${b.bundleSku}-${idx}`}
             left={<span className="font-mono">{b.bundleSku}</span>}
             right={
               <>
@@ -1051,9 +1051,9 @@ const CoverTipContent = ({
 
     {byMonth && byMonth.length > 0 && (
       <TipSection title="Month-wise split" scroll={byMonth.length > 7}>
-        {byMonth.map((m) => (
+        {byMonth.map((m, idx) => (
           <TipRow
-            key={m.month}
+            key={`${m.month}-${idx}`}
             left={m.label}
             right={`${m.qty.toLocaleString()} pcs`}
             active={activeMonth !== "ALL" && m.month === activeMonth}
@@ -1064,9 +1064,9 @@ const CoverTipContent = ({
 
     {breakdown.length > 0 && (
       <TipSection title="Contributed by" scroll={breakdown.length > 7}>
-        {breakdown.map((b) => (
+        {breakdown.map((b, idx) => (
           <TipRow
-            key={b.bundleSku}
+            key={`${b.bundleSku}-${idx}`}
             left={
               <span className="font-mono">
                 {b.bundleSku === "Godown Stock" ? "Warehouse Stock" : b.bundleSku}
@@ -3230,11 +3230,13 @@ const BeautySkuPlanner = () => {
           }
         });
 
+        const bundleLabel = c.level === 2 ? `${bundle.sku} (L-2)` : bundle.sku;
+
         if (scopedTarget > 0) {
           const compTotal = bomQty * scopedTarget;
           entry.totalQty += compTotal;
           entry.breakdown.push({
-            bundleSku: bundle.sku,
+            bundleSku: bundleLabel,
             bomQty,
             targetQty: scopedTarget,
             componentTotal: compTotal,
@@ -3245,7 +3247,7 @@ const BeautySkuPlanner = () => {
           const compAlloc = bomQty * scopedAllocated;
           entry.allocatedQty += compAlloc;
           entry.allocatedBreakdown.push({
-            bundleSku: bundle.sku,
+            bundleSku: bundleLabel,
             bomQty,
             bundleQty: scopedAllocated,
             componentTotal: compAlloc,
@@ -3256,7 +3258,7 @@ const BeautySkuPlanner = () => {
           const compUnalloc = bomQty * bundleUnallocated;
           entry.unallocatedQty += compUnalloc;
           entry.unallocatedBreakdown.push({
-            bundleSku: bundle.sku,
+            bundleSku: bundleLabel,
             bomQty,
             bundleQty: bundleUnallocated,
             componentTotal: compUnalloc,
@@ -3264,7 +3266,7 @@ const BeautySkuPlanner = () => {
         } else if (!bundle.is_bundle && scopedTarget > 0 && bundleUnallocated > 0) {
           entry.unallocatedQty += bundleUnallocated;
           entry.unallocatedBreakdown.push({
-            bundleSku: bundle.sku,
+            bundleSku: bundleLabel,
             bomQty: 1,
             bundleQty: bundleUnallocated,
             componentTotal: bundleUnallocated,
