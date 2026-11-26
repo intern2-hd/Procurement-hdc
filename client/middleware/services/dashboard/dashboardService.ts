@@ -81,6 +81,14 @@ export interface BomComponent {
     manufacturing?: number;
     assembly?: number;
   };
+  /** BOM tree level (1 for direct, 2 for subassembly child). */
+  level?: number;
+  /** Parent SKU in the multi-level BOM tree. */
+  parent_sku?: string;
+  /** True if leaf component / raw material. */
+  is_leaf?: boolean;
+  type?: string | null;
+  uom?: string | null;
 }
 
 export interface BundleProduct {
@@ -103,6 +111,8 @@ export interface BundleProduct {
 
   bom_components: BomComponent[];
   is_bundle?: boolean;
+  is_inhouse?: boolean;
+  is_procured?: boolean;
 }
 export type BundleInventoryResponse = BundleProduct[];
 

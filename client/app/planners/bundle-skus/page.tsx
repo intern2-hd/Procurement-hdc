@@ -130,15 +130,32 @@ function bundleCalcEqual(a: BundleDropCalc, b: BundleDropCalc): boolean {
 const SkuHoverImage = ({
   sku,
   imageUrl,
+  className,
 }: {
   sku: string;
   imageUrl?: string | null;
+  className?: string;
 }) => {
-  if (!imageUrl) return <span className="font-mono text-xs">{sku}</span>;
+  if (!imageUrl)
+    return (
+      <span
+        className={cn(
+          "font-mono font-semibold text-xs text-foreground shrink-0",
+          className,
+        )}
+      >
+        {sku}
+      </span>
+    );
   return (
     <HoverCard openDelay={200} closeDelay={100}>
       <HoverCardTrigger asChild>
-        <span className="font-mono text-xs cursor-help underline decoration-dotted underline-offset-2 decoration-muted-foreground/50 hover:text-primary transition-colors">
+        <span
+          className={cn(
+            "font-mono font-semibold text-xs text-foreground shrink-0 cursor-help underline decoration-dotted underline-offset-2 decoration-muted-foreground/50 hover:text-primary transition-colors",
+            className,
+          )}
+        >
           {sku}
         </span>
       </HoverCardTrigger>
@@ -240,6 +257,7 @@ function DispatchInput({
 }
 
 const EMPTY_RECEIPTS_MAP: Record<number, number> = {};
+const EMPTY_BUNDLE_IDS: number[] = [];
 
 const isConfirmedReceipt = (
   r?: PlannerReceipt | null,
@@ -1113,21 +1131,27 @@ const ShortageTipContent = ({
   </TipShell>
 );
 
-/** Rich tooltip body for an In Assembly cell inside a bundle card. */
+/** Rich tooltip body for an In Assembly / In Production cell inside a bundle card. */
 const AssemblyTipContent = ({
   actual,
   system,
+  isInHouse,
 }: {
   actual: number;
   system: number;
+  isInHouse?: boolean;
 }) => {
   const diff = actual - system;
   return (
     <TipShell className="w-[280px]">
-      <TipHeader label="In Assembly Area" />
+      <TipHeader label={isInHouse ? "In Production Area" : "In Assembly Area"} />
       <TipSection>
         <TipRow
-          left="Actual — open assembling tickets"
+          left={
+            isInHouse
+              ? "Actual — open production tickets"
+              : "Actual — open assembling tickets"
+          }
           right={`${actual.toLocaleString()} pcs`}
         />
         <TipRow
@@ -1148,37 +1172,222 @@ const AssemblyTipContent = ({
 
 type LiveMaxProd = {
   qty: number;
-  limiting: Array<{ sku: string; required: number; available: number }>;
+  limiting: Array<{
+    sku: string;
+    required: number;
+    available: number;
+    totalAvailable?: number;
+    claimed?: number;
+  }>;
   isBundle: boolean;
+  claimedByComp?: Record<string, number>;
 };
 
 /**
  * Max produceable from LIVE STOCK only — ignores drops and incoming receipts.
- * min over components of floor(live stock / qty per unit).
+ * min over components of floor((live stock - claimed by other bundles) / qty per unit).
  */
-const computeLiveMaxProd = (bundle: BundleProduct): LiveMaxProd => {
-  if (!bundle.is_bundle || !bundle.bom_components?.length) {
-    return { qty: bundle.available_qty ?? 0, limiting: [], isBundle: false };
+const computeLiveMaxProd = (
+  bundle: BundleProduct,
+  claimedByComp?: Record<string, number>,
+): LiveMaxProd => {
+  if (!bundle.bom_components?.length) {
+    return {
+      qty: Math.max(0, bundle.available_qty ?? 0),
+      limiting: [],
+      isBundle: Boolean(bundle.is_bundle),
+    };
   }
-  let qty = Infinity;
-  for (const c of bundle.bom_components) {
-    const req = c.required_qty || 0;
-    if (req <= 0) continue;
-    const can = Math.floor((c.available_qty ?? 0) / req);
-    if (can < qty) qty = can;
+
+  // Procured non-bundle: available stock directly (clamped to 0)
+  if (!bundle.is_bundle && !bundle.is_inhouse) {
+    return {
+      qty: Math.max(0, bundle.available_qty ?? 0),
+      limiting: [],
+      isBundle: false,
+    };
   }
-  if (!isFinite(qty)) qty = 0;
-  const limiting = (bundle.bom_components || [])
-    .filter((c) => {
+
+  // Check if multi-level BOM (contains Level 2 subassembly children)
+  const hasSubassembly = bundle.bom_components.some((c) => c.level === 2);
+
+  if (!hasSubassembly) {
+    let qty = Infinity;
+    for (const c of bundle.bom_components) {
       const req = c.required_qty || 0;
-      return req > 0 && Math.floor((c.available_qty ?? 0) / req) === qty;
-    })
-    .map((c) => ({
-      sku: c.component_sku,
-      required: c.required_qty || 0,
-      available: c.available_qty ?? 0,
-    }));
-  return { qty, limiting, isBundle: true };
+      if (req <= 0) continue;
+      const claimed = claimedByComp?.[c.component_sku] || 0;
+      // Negative stock is strictly treated as 0 in producible calculations
+      const rawAvail = Math.max(0, c.available_qty ?? 0);
+      const effAvail = Math.max(0, rawAvail - claimed);
+      const can = Math.floor(effAvail / req);
+      if (can < qty) qty = can;
+    }
+    if (!isFinite(qty) || qty < 0) qty = 0;
+    const limiting = (bundle.bom_components || [])
+      .filter((c) => {
+        const req = c.required_qty || 0;
+        const claimed = claimedByComp?.[c.component_sku] || 0;
+        const rawAvail = Math.max(0, c.available_qty ?? 0);
+        const effAvail = Math.max(0, rawAvail - claimed);
+        return req > 0 && Math.floor(effAvail / req) === qty;
+      })
+      .map((c) => {
+        const claimed = claimedByComp?.[c.component_sku] || 0;
+        const rawAvail = Math.max(0, c.available_qty ?? 0);
+        const effAvail = Math.max(0, rawAvail - claimed);
+        return {
+          sku: c.component_sku,
+          required: c.required_qty || 0,
+          available: effAvail,
+          totalAvailable: rawAvail,
+          claimed,
+        };
+      });
+    return {
+      qty,
+      limiting,
+      isBundle: Boolean(bundle.is_bundle || bundle.is_inhouse),
+      claimedByComp,
+    };
+  }
+
+  // Multi-level In-House calculation (Deepest Level First):
+  // 1. Group level 2 children by parent_sku
+  const l2ByParent: Record<string, BomComponent[]> = {};
+  const l1Comps: BomComponent[] = [];
+  bundle.bom_components.forEach((c) => {
+    if (c.level === 2 && c.parent_sku) {
+      l2ByParent[c.parent_sku] = l2ByParent[c.parent_sku] || [];
+      l2ByParent[c.parent_sku].push(c);
+    } else {
+      l1Comps.push(c);
+    }
+  });
+
+  let fgMaxProd = Infinity;
+  const limiting: Array<{
+    sku: string;
+    required: number;
+    available: number;
+    totalAvailable?: number;
+    claimed?: number;
+  }> = [];
+
+  l1Comps.forEach((c1) => {
+    const req1 = c1.required_qty || 0;
+    if (req1 <= 0) return;
+    const children = l2ByParent[c1.component_sku];
+
+    let totalAvailC1 = 0;
+    const claimed1 = claimedByComp?.[c1.component_sku] || 0;
+    const rawAvail1 = Math.max(0, c1.available_qty ?? 0);
+    const effAvail1 = Math.max(0, rawAvail1 - claimed1);
+
+    if (!children || children.length === 0) {
+      // Direct leaf component
+      totalAvailC1 = effAvail1;
+    } else {
+      // Subassembly: compute deepest level producible from leaf raw materials
+      let childProducible = Infinity;
+      children.forEach((ck) => {
+        const rk = ck.required_qty || 0;
+        if (rk > 0) {
+          const claimedK = claimedByComp?.[ck.component_sku] || 0;
+          const rawAvailK = Math.max(0, ck.available_qty ?? 0);
+          const effAvailK = Math.max(0, rawAvailK - claimedK);
+          const canK = Math.floor(effAvailK / rk);
+          if (canK < childProducible) childProducible = canK;
+        }
+      });
+      if (!isFinite(childProducible) || childProducible < 0) childProducible = 0;
+      // Total parent available = already available stock + lowest level producible
+      totalAvailC1 = effAvail1 + childProducible;
+    }
+
+    const canMakeFG = Math.floor(totalAvailC1 / req1);
+    if (canMakeFG < fgMaxProd) {
+      fgMaxProd = canMakeFG;
+    }
+  });
+
+  if (!isFinite(fgMaxProd) || fgMaxProd < 0) fgMaxProd = 0;
+
+  l1Comps.forEach((c1) => {
+    const req1 = c1.required_qty || 0;
+    if (req1 <= 0) return;
+    const children = l2ByParent[c1.component_sku];
+    const claimed1 = claimedByComp?.[c1.component_sku] || 0;
+    const rawAvail1 = Math.max(0, c1.available_qty ?? 0);
+    const effAvail1 = Math.max(0, rawAvail1 - claimed1);
+    let totalAvailC1 = effAvail1;
+    if (children && children.length > 0) {
+      let childProducible = Infinity;
+      children.forEach((ck) => {
+        const rk = ck.required_qty || 0;
+        if (rk > 0) {
+          const claimedK = claimedByComp?.[ck.component_sku] || 0;
+          const rawAvailK = Math.max(0, ck.available_qty ?? 0);
+          const effAvailK = Math.max(0, rawAvailK - claimedK);
+          const canK = Math.floor(effAvailK / rk);
+          if (canK < childProducible) childProducible = canK;
+        }
+      });
+      if (isFinite(childProducible) && childProducible > 0)
+        totalAvailC1 += childProducible;
+    }
+    if (Math.floor(totalAvailC1 / req1) === fgMaxProd) {
+      limiting.push({
+        sku: c1.component_sku,
+        required: req1,
+        available: totalAvailC1,
+        totalAvailable: rawAvail1,
+        claimed: claimed1,
+      });
+
+      // Highlight limiting factors of each level (Level 2 raw materials that bottleneck this subassembly)
+      if (children && children.length > 0) {
+        let childProd = Infinity;
+        children.forEach((ck) => {
+          const rk = ck.required_qty || 0;
+          if (rk > 0) {
+            const claimedK = claimedByComp?.[ck.component_sku] || 0;
+            const rawAvailK = Math.max(0, ck.available_qty ?? 0);
+            const effAvailK = Math.max(0, rawAvailK - claimedK);
+            const canK = Math.floor(effAvailK / rk);
+            if (canK < childProd) childProd = canK;
+          }
+        });
+        if (!isFinite(childProd) || childProd < 0) childProd = 0;
+
+        children.forEach((ck) => {
+          const rk = ck.required_qty || 0;
+          if (rk > 0) {
+            const claimedK = claimedByComp?.[ck.component_sku] || 0;
+            const rawAvailK = Math.max(0, ck.available_qty ?? 0);
+            const effAvailK = Math.max(0, rawAvailK - claimedK);
+            const canK = Math.floor(effAvailK / rk);
+            if (canK === childProd) {
+              limiting.push({
+                sku: ck.component_sku,
+                required: rk,
+                available: effAvailK,
+                totalAvailable: rawAvailK,
+                claimed: claimedK,
+              });
+            }
+          }
+        });
+      }
+    }
+  });
+
+  return {
+    qty: fgMaxProd,
+    limiting,
+    isBundle: Boolean(bundle.is_bundle || bundle.is_inhouse),
+    claimedByComp,
+  };
 };
 
 /** Rich tooltip body for the header's Max Produceable pill. */
@@ -1205,13 +1414,17 @@ const LiveMaxProdTipContent = ({
           {data.limiting.length === 0 ? (
             <p className="text-[11px] text-muted-foreground">None</p>
           ) : (
-            data.limiting.map((l) => (
+            data.limiting.map((l, idx) => (
               <TipRow
-                key={l.sku}
+                key={`${l.sku}-${idx}`}
                 left={<span className="font-mono">{l.sku}</span>}
                 right={
                   <span className="text-muted-foreground">
-                    {l.available.toLocaleString()} ÷ {l.required}
+                    {l.claimed && l.claimed > 0
+                      ? `(${l.totalAvailable?.toLocaleString()} − ${l.claimed.toLocaleString()}) ÷ ${
+                          l.required
+                        }`
+                      : `${l.available.toLocaleString()} ÷ ${l.required}`}
                   </span>
                 }
               />
@@ -1222,18 +1435,38 @@ const LiveMaxProdTipContent = ({
           title="All components"
           scroll={(bundle.bom_components || []).length > 7}
         >
-          {(bundle.bom_components || []).map((c) => {
+          {(bundle.bom_components || []).map((c, idx) => {
+            const rowKey = `${c.level ?? 1}-${c.parent_sku ?? bundle.sku}-${
+              c.component_sku
+            }-${idx}`;
             const req = c.required_qty || 0;
-            const can = req > 0 ? Math.floor((c.available_qty ?? 0) / req) : 0;
+            const claimed = data.claimedByComp?.[c.component_sku] || 0;
+            const rawAvail = Math.max(0, c.available_qty ?? 0);
+            const effAvail = Math.max(0, rawAvail - claimed);
+            const can = req > 0 ? Math.floor(effAvail / req) : 0;
             return (
               <TipRow
-                key={c.component_sku}
-                left={<span className="font-mono">{c.component_sku}</span>}
+                key={rowKey}
+                left={
+                  <div className="flex items-center gap-1 font-mono">
+                    <span className="text-[9px] bg-muted px-1 py-0.5 rounded text-muted-foreground">
+                      {c.level === 2 ? "L-2" : "L-1"}
+                    </span>
+                    <span>{c.component_sku}</span>
+                  </div>
+                }
                 right={
                   <>
-                    <span className="text-muted-foreground">
-                      {(c.available_qty ?? 0).toLocaleString()} ÷ {req}
-                    </span>
+                    {claimed > 0 ? (
+                      <span className="text-muted-foreground">
+                        ({rawAvail.toLocaleString()} − {claimed.toLocaleString()}) ÷{" "}
+                        {req}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        {rawAvail.toLocaleString()} ÷ {req}
+                      </span>
+                    )}
                     <span
                       className={cn(
                         "font-semibold ml-1",
@@ -1251,7 +1484,8 @@ const LiveMaxProdTipContent = ({
       </>
     )}
     <TipFooter>
-      Live component stock only — incoming drops are not counted
+      Live component stock only (negative stock clamped to 0). Adjusts dynamically
+      as other bundles plan dispatches.
     </TipFooter>
   </TipShell>
 );
@@ -1326,6 +1560,21 @@ const ComponentRow = React.memo(
     const filterTip = isFilterActive
       ? "Click to show all deliveries again"
       : "Click to show only the deliveries this component arrives in";
+    const cleanCompName = comp.component_name
+      ? comp.component_name.trim().toLowerCase() ===
+        comp.component_sku.trim().toLowerCase()
+        ? ""
+        : comp.component_name
+              .trim()
+              .toLowerCase()
+              .startsWith(comp.component_sku.trim().toLowerCase())
+          ? comp.component_name
+              .trim()
+              .slice(comp.component_sku.trim().length)
+              .replace(/^[\s\-–:—]+/, "")
+              .trim()
+          : comp.component_name.trim()
+      : "";
     return (
       <TableRow
         className={cn(
@@ -1341,18 +1590,36 @@ const ComponentRow = React.memo(
             handleFilter && "cursor-pointer hover:bg-primary/15",
           )}
         >
-          <SkuHoverImage sku={comp.component_sku} imageUrl={comp.image_url} />
+          <div className="flex items-center gap-1.5">
+            {comp.level === 2 && (
+              <span className="text-[9px] font-mono font-bold px-1 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shrink-0">
+                L2
+              </span>
+            )}
+            <SkuHoverImage sku={comp.component_sku} imageUrl={comp.image_url} />
+          </div>
         </TableCell>
         <TableCell
           onClick={handleFilter}
-          data-tip={handleFilter ? filterTip : comp.component_name || undefined}
+          data-tip={
+            handleFilter
+              ? filterTip
+              : cleanCompName || comp.component_name || undefined
+          }
           className={cn(
             "text-sm sticky left-[140px] z-20 min-w-[220px] max-w-[220px] truncate border-b transition-colors",
             isFilterActive ? "bg-primary/15" : "bg-card",
             handleFilter ? "cursor-pointer hover:bg-primary/15" : "cursor-default",
           )}
         >
-          {comp.component_name}
+          <div
+            className={cn(
+              "truncate",
+              comp.level === 2 && "pl-2 text-muted-foreground text-xs",
+            )}
+          >
+            {cleanCompName || comp.component_sku}
+          </div>
         </TableCell>
         <TableCell className="text-center sticky left-[360px] bg-card z-20 min-w-[120px] max-w-[120px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
           {!targetData || targetData.totalQty <= 0 ? (
@@ -1530,6 +1797,7 @@ interface BundlePlanCardProps {
   onOpenTargetDetails: (sku: PlannerSavedSku) => void;
   isExpanded: boolean;
   onToggleExpand: (sku: string) => void;
+  claimedByComp?: Record<string, number>;
 }
 
 const BundlePlanCard = React.memo(
@@ -1548,6 +1816,7 @@ const BundlePlanCard = React.memo(
     onOpenTargetDetails,
     isExpanded,
     onToggleExpand,
+    claimedByComp,
   }: BundlePlanCardProps) {
     const [smartFilterActive, setSmartFilterActive] = useState<boolean>(true);
 
@@ -1563,7 +1832,28 @@ const BundlePlanCard = React.memo(
       return () => window.clearTimeout(t);
     }, [isExpanded]);
 
-    const liveMaxProd = useMemo(() => computeLiveMaxProd(bundle), [bundle]);
+    const liveMaxProd = useMemo(
+      () => computeLiveMaxProd(bundle, claimedByComp),
+      [bundle, claimedByComp],
+    );
+
+    const liveLimitingSet = useMemo(() => {
+      return new Set((liveMaxProd?.limiting || []).map((l) => l.sku));
+    }, [liveMaxProd]);
+
+    const cleanProductName = useMemo(() => {
+      if (!s.name) return "";
+      const sku = s.sku.trim();
+      const name = s.name.trim();
+      if (name.toLowerCase() === sku.toLowerCase()) return "";
+      if (name.toLowerCase().startsWith(sku.toLowerCase())) {
+        return name
+          .slice(sku.length)
+          .replace(/^[\s\-–:—]+/, "")
+          .trim();
+      }
+      return name;
+    }, [s.name, s.sku]);
 
     // Compute active/relevant drops for this bundle using fast O(1) shared IDs
     const relevantDrops = useMemo(() => {
@@ -1678,9 +1968,13 @@ const BundlePlanCard = React.memo(
                 <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
                   Bundle
                 </span>
+              ) : bundle.is_inhouse ? (
+                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                  In-House
+                </span>
               ) : (
-                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                  SKU
+                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-sky-100 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 px-1.5 py-0.5 rounded border border-sky-200 dark:border-sky-800">
+                  Procured
                 </span>
               )}
               <InfoTip
@@ -1699,7 +1993,7 @@ const BundlePlanCard = React.memo(
                 }
               >
                 <span className="text-sm font-medium text-foreground ml-1 truncate min-w-0 cursor-default">
-                  {s.name}
+                  {cleanProductName || s.name}
                 </span>
               </InfoTip>
             </div>
@@ -1709,13 +2003,17 @@ const BundlePlanCard = React.memo(
             className="flex items-center justify-end gap-2 flex-wrap shrink-0 max-w-full"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Max Produceable from LIVE STOCK (independent of drops) */}
+            {/* Max Produceable / Procure from LIVE STOCK */}
             <span
               data-tip-key={tipKey("mxp", s.sku)}
               className="text-xs font-bold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-800 shadow-sm flex items-center gap-1.5 cursor-help"
             >
               <Sparkles className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span>Max Produceable: {liveMaxProd.qty.toLocaleString()}</span>
+              <span>
+                {bundle.is_procured
+                  ? `Max Procure: ${liveMaxProd.qty.toLocaleString()}`
+                  : `Max Produceable: ${liveMaxProd.qty.toLocaleString()}`}
+              </span>
             </span>
 
             {/* Smart Filter Toggle — only meaningful while the table is open */}
@@ -1754,15 +2052,25 @@ const BundlePlanCard = React.memo(
               {bundle.available_qty ?? 0}
             </span>
 
-            {/* In Assembly Process Pill (Derived from open assembling tickets) */}
-            {bundle.is_bundle && (
-              <InfoTip content="Units currently in assembly process (requested − completed from open assembly tickets)">
+            {/* In Assembly / In Production Area Process Pill */}
+            {(bundle.in_assembly_qty != null && bundle.in_assembly_qty > 0) ||
+            bundle.is_bundle ? (
+              <InfoTip
+                content={
+                  bundle.is_inhouse
+                    ? "Units currently in production area (open production tickets)"
+                    : "Units currently in assembly process (requested − completed from open assembly tickets)"
+                }
+              >
                 <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md border border-amber-200 dark:border-amber-800 shadow-sm flex items-center gap-1.5">
                   <Layers className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>In Assembly: {bundle.in_assembly_qty ?? 0}</span>
+                  <span>
+                    {bundle.is_inhouse ? "In Production Area" : "In Assembly"}:{" "}
+                    {bundle.in_assembly_qty ?? 0}
+                  </span>
                 </span>
               </InfoTip>
-            )}
+            ) : null}
 
             {/* Total Targeted Inventory Qty Badge + HoverCard + Click to open detailed Dialog */}
             <HoverCard openDelay={150} closeDelay={150}>
@@ -1896,32 +2204,32 @@ const BundlePlanCard = React.memo(
           <div className="overflow-hidden min-h-0">
             {bodyMounted && (
               <div className="overflow-x-auto scrollbar-thin">
-                <Table>
+                <Table className="text-xs">
                   <TableHeader>
-                    <TableRow className="bg-muted/40">
-                      <TableHead className="min-w-[140px] max-w-[140px] sticky left-0 z-30 bg-muted/95 border-b">
-                        Component SKU
+                    <TableRow className="bg-muted/40 h-8">
+                      <TableHead className="min-w-[280px] max-w-[280px] sticky left-0 z-30 bg-muted/95 border-b py-1.5 px-2 text-xs font-semibold">
+                        Component
                       </TableHead>
-                      <TableHead className="min-w-[220px] max-w-[220px] sticky left-[140px] z-30 bg-muted/95 border-b">
-                        Component Name
+                      <TableHead className="text-right min-w-[70px] max-w-[70px] sticky left-[280px] z-30 bg-muted/95 border-b py-1.5 px-2 text-xs font-semibold">
+                        Per Unit
                       </TableHead>
-                      <TableHead className="text-center min-w-[60px] max-w-[60px] sticky left-[360px] z-30 bg-muted/95 border-b">
-                        BOM
+                      <TableHead className="text-right min-w-[75px] max-w-[75px] sticky left-[350px] z-30 bg-muted/95 border-b py-1.5 px-2 text-xs font-semibold">
+                        Required
                       </TableHead>
-                      <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[420px] z-30 bg-muted/95 border-b">
-                        Live Stock
+                      <TableHead className="text-right min-w-[85px] max-w-[85px] sticky left-[425px] z-30 bg-muted/95 border-b py-1.5 px-2 text-xs font-semibold">
+                        Available
                       </TableHead>
-                      <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[510px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] text-xs font-semibold px-1">
-                        In Assembly
+                      <TableHead className="text-center min-w-[125px] max-w-[125px] sticky left-[510px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] text-xs font-semibold px-2 py-1.5">
+                        {bundle.is_inhouse ? "In Production Area" : "In Assembly"}
                       </TableHead>
                       {relevantDrops.map((drop) => (
                         <TableHead
                           key={drop.id}
                           colSpan={2}
-                          className="text-center border-l-2 border-muted min-w-[180px] p-0"
+                          className="text-center border-l-2 border-muted min-w-[160px] p-0"
                         >
-                          <div className="py-1 cursor-default">
-                            <div className="font-bold text-sm text-foreground">
+                          <div className="py-0.5 cursor-default">
+                            <div className="font-bold text-xs text-foreground">
                               {drop.expected_date
                                 ? format(parseISO(drop.expected_date), "dd-MMM-yy")
                                 : "—"}
@@ -1933,11 +2241,11 @@ const BundlePlanCard = React.memo(
                             </div>
                           </div>
                           <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
-                            <div className="py-1 text-slate-400 dark:text-slate-500">
+                            <div className="py-0.5 text-slate-400 dark:text-slate-500">
                               SOH
                             </div>
                             <InfoTip content="Quantity (SOH + Incoming Receipt)">
-                              <div className="py-1 text-primary cursor-help">
+                              <div className="py-0.5 text-primary cursor-help">
                                 QTY (SOH+Recv)
                               </div>
                             </InfoTip>
@@ -1948,31 +2256,117 @@ const BundlePlanCard = React.memo(
                   </TableHeader>
                   <TableBody>
                     {/* Component rows */}
-                    {bundle.bom_components?.map((comp) => {
+                    {bundle.bom_components?.map((comp, idx) => {
+                      const rowKey = `${comp.level ?? 1}-${
+                        comp.parent_sku ?? bundle.sku
+                      }-${comp.component_sku}-${idx}`;
+                      const lvl = comp.level ?? 1;
+                      const indent = (lvl - 1) * 20;
+                      const totalRequired = Number(
+                        (
+                          (s.target_inventory_qty ?? 0) * (comp.required_qty || 0)
+                        ).toFixed(2),
+                      );
+                      const isNegativeStock = (comp.available_qty ?? 0) < 0;
+                      const isLimitingLive = liveLimitingSet.has(
+                        comp.component_sku,
+                      );
+                      const cleanCompName = comp.component_name
+                        ? comp.component_name.trim().toLowerCase() ===
+                          comp.component_sku.trim().toLowerCase()
+                          ? ""
+                          : comp.component_name
+                                .trim()
+                                .toLowerCase()
+                                .startsWith(comp.component_sku.trim().toLowerCase())
+                            ? comp.component_name
+                                .trim()
+                                .slice(comp.component_sku.trim().length)
+                                .replace(/^[\s\-–:—]+/, "")
+                                .trim()
+                            : comp.component_name.trim()
+                        : "";
+
                       return (
                         <TableRow
-                          key={comp.component_sku}
-                          className="hover:bg-muted/10"
+                          key={rowKey}
+                          className={cn(
+                            "h-8 hover:bg-muted/10 text-xs border-b",
+                            isLimitingLive && "bg-amber-500/[0.04]",
+                          )}
                         >
-                          <TableCell className="sticky left-0 z-20 bg-card min-w-[140px] max-w-[140px] border-b">
-                            <SkuHoverImage
-                              sku={comp.component_sku}
-                              imageUrl={comp.image_url}
-                            />
+                          {/* Component Column with Tree Indentation & Badge */}
+                          <TableCell className="sticky left-0 z-20 bg-card min-w-[280px] max-w-[280px] border-b py-1 px-2">
+                            <div
+                              className="flex items-center gap-1.5"
+                              style={{ paddingLeft: `${indent + 4}px` }}
+                            >
+                              <span className="text-[10px] bg-muted/80 border border-muted-foreground/30 px-1 py-0.2 rounded text-muted-foreground font-mono font-medium shrink-0">
+                                {lvl === 2 ? "L-2" : "L-1"}
+                              </span>
+                              <SkuHoverImage
+                                sku={comp.component_sku}
+                                imageUrl={comp.image_url}
+                              />
+                              {cleanCompName && (
+                                <span
+                                  className="text-[11px] text-muted-foreground truncate max-w-[140px]"
+                                  title={comp.component_name}
+                                >
+                                  {cleanCompName}
+                                </span>
+                              )}
+                              {isLimitingLive && (
+                                <span
+                                  className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 uppercase tracking-tight shrink-0 ml-auto"
+                                  title={
+                                    lvl === 2
+                                      ? "Limiting raw material for this subassembly"
+                                      : "Limiting component for finished good"
+                                  }
+                                >
+                                  Limiting
+                                </span>
+                              )}
+                            </div>
                           </TableCell>
+
+                          {/* Per Unit */}
+                          <TableCell className="text-right font-mono text-xs sticky left-[280px] z-20 bg-card min-w-[70px] max-w-[70px] border-b py-1 px-2">
+                            {comp.required_qty} {comp.uom || "Nos"}
+                          </TableCell>
+
+                          {/* Required */}
+                          <TableCell className="text-right font-mono text-xs sticky left-[350px] z-20 bg-card min-w-[75px] max-w-[75px] border-b py-1 px-2 text-foreground font-medium">
+                            {totalRequired.toLocaleString("en-IN")}
+                          </TableCell>
+
+                          {/* Available (Live Stock) - Negative clamped/highlighted in red, limiting in amber */}
                           <TableCell
-                            data-tip={comp.component_name || undefined}
-                            className="text-sm sticky left-[140px] z-20 bg-card min-w-[220px] max-w-[220px] truncate border-b cursor-default"
+                            className={cn(
+                              "text-right font-mono text-xs sticky left-[425px] z-20 bg-card min-w-[85px] max-w-[85px] border-b py-1 px-2",
+                              isLimitingLive &&
+                                !isNegativeStock &&
+                                "bg-amber-500/10 dark:bg-amber-500/5",
+                            )}
                           >
-                            {comp.component_name}
+                            {isNegativeStock ? (
+                              <span className="text-destructive font-bold">
+                                {(comp.available_qty ?? 0).toLocaleString("en-IN")}
+                              </span>
+                            ) : isLimitingLive ? (
+                              <span className="text-amber-700 dark:text-amber-400 font-bold bg-amber-500/10 px-1 py-0.5 rounded border border-amber-500/20">
+                                {(comp.available_qty ?? 0).toLocaleString("en-IN")}
+                              </span>
+                            ) : (
+                              <span className="text-muted-foreground">
+                                {(comp.available_qty ?? 0).toLocaleString("en-IN")}
+                              </span>
+                            )}
                           </TableCell>
-                          <TableCell className="text-center font-bold text-primary sticky left-[360px] z-20 bg-card min-w-[60px] max-w-[60px] border-b">
-                            {comp.required_qty}
-                          </TableCell>
-                          <TableCell className="text-center text-muted-foreground sticky left-[420px] z-20 bg-card min-w-[90px] max-w-[90px] border-b">
-                            {comp.available_qty}
-                          </TableCell>
-                          <TableCell className="sticky left-[510px] z-20 bg-card min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] p-1 text-center">
+
+                          {/* In Production Area / In Assembly */}
+                          <TableCell className="sticky left-[510px] z-20 bg-card min-w-[125px] max-w-[125px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] py-1 px-1 text-center">
                             {renderInAssemblyCell(
                               comp.in_assembly_actual_qty ?? 0,
                               comp.in_assembly_system_qty ?? 0,
@@ -1980,6 +2374,7 @@ const BundlePlanCard = React.memo(
                               tipKey("asmb", s.sku, comp.component_sku),
                             )}
                           </TableCell>
+
                           {relevantDrops.map((drop) => {
                             const dd = calculatedData[drop.id]?.bundles[s.sku];
                             const soh = dd?.compSOH[comp.component_sku] ?? 0;
@@ -1998,7 +2393,7 @@ const BundlePlanCard = React.memo(
                               <React.Fragment key={drop.id}>
                                 <TableCell
                                   className={cn(
-                                    "text-center border-l-2 border-muted text-sm",
+                                    "text-center border-l-2 border-muted text-xs py-1 px-1",
                                     soh < 0
                                       ? "text-destructive font-bold bg-destructive/10"
                                       : "text-slate-400 dark:text-slate-500",
@@ -2016,7 +2411,7 @@ const BundlePlanCard = React.memo(
                                       : undefined
                                   }
                                   className={cn(
-                                    "text-center text-sm",
+                                    "text-center text-xs py-1 px-1",
                                     eta < 0
                                       ? "text-destructive font-bold bg-destructive/15"
                                       : "",
@@ -2041,12 +2436,16 @@ const BundlePlanCard = React.memo(
                     })}
 
                     {/* Max Produceable row */}
-                    <TableRow className="bg-amber-50/70 dark:bg-amber-950/30 border-t-2">
+                    <TableRow className="bg-amber-50/70 dark:bg-amber-950/30 border-t-2 h-8">
                       <TableCell
                         colSpan={5}
-                        className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
+                        className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[635px] max-w-[635px] py-1 text-xs"
                       >
-                        Max Produceable
+                        {bundle.is_procured
+                          ? "Max Procure"
+                          : bundle.is_inhouse
+                            ? "Max Producible"
+                            : "Max Produceable"}
                       </TableCell>
                       {relevantDrops.map((drop) => {
                         const maxP =
@@ -2055,9 +2454,9 @@ const BundlePlanCard = React.memo(
                           <TableCell
                             key={drop.id}
                             colSpan={2}
-                            className="text-center border-l-2 border-muted"
+                            className="text-center border-l-2 border-muted py-1"
                           >
-                            <span className="font-bold text-amber-700 dark:text-amber-400 text-lg">
+                            <span className="font-bold text-amber-700 dark:text-amber-400 text-base">
                               {maxP}
                             </span>
                           </TableCell>
@@ -2065,13 +2464,17 @@ const BundlePlanCard = React.memo(
                       })}
                     </TableRow>
 
-                    {/* Assemble Plan row */}
-                    <TableRow className="bg-primary/5 border-t">
+                    {/* Plan row */}
+                    <TableRow className="bg-primary/5 border-t h-9">
                       <TableCell
                         colSpan={5}
-                        className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
+                        className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[635px] max-w-[635px] py-1 text-xs"
                       >
-                        Assemble Plan
+                        {bundle.is_procured
+                          ? "Procure Plan"
+                          : bundle.is_inhouse
+                            ? "Production Plan"
+                            : "Assemble Plan"}
                       </TableCell>
                       {relevantDrops.map((drop) => {
                         const maxP =
@@ -2080,7 +2483,7 @@ const BundlePlanCard = React.memo(
                           <TableCell
                             key={drop.id}
                             colSpan={2}
-                            className="border-l-2 border-muted p-2"
+                            className="border-l-2 border-muted p-1"
                           >
                             <DispatchInput
                               value={dispatches[String(bundle.id)]?.[drop.id] || 0}
@@ -2171,7 +2574,7 @@ const BeautySkuPlanner = () => {
     setSelectedSkuTargets(sku);
   }, []);
   const [skuTypeFilter, setSkuTypeFilter] = useState<
-    "all" | "bundles" | "non-bundles"
+    "all" | "bundles" | "in-house" | "procured" | "non-bundles"
   >("all");
   const [receipts, setReceipts] = useState<Record<string, Record<number, number>>>(
     {},
@@ -2280,16 +2683,19 @@ const BeautySkuPlanner = () => {
         OrderSkuService.getLastStockUploadTime(),
       ]);
       setDrops(dropsRes.drops);
-      setSavedSkus(skusData);
-
-      setLastTallySyncTime(tallySyncRes.last_sync_time);
-      setLastStockSyncTime(stockSyncRes.last_stock_upload_time);
 
       const bundleMap: Record<string, BundleProduct> = {};
       savedDetailsData.forEach((b: BundleProduct) => {
         bundleMap[b.sku] = b;
       });
       setBundleDetails(bundleMap);
+
+      const enrichedSkus = skusData.map((s) => ({
+        ...s,
+        is_inhouse: bundleMap[s.sku]?.is_inhouse ?? s.is_inhouse,
+        is_procured: bundleMap[s.sku]?.is_procured ?? s.is_procured,
+      }));
+      setSavedSkus(enrichedSkus);
 
       const rMap: Record<string, Record<number, number>> = {};
       const rMetaMap: Record<string, Record<number, PlannerReceipt>> = {};
@@ -2467,6 +2873,10 @@ const BeautySkuPlanner = () => {
     let skus = savedSkus;
     if (skuTypeFilter === "bundles") {
       skus = skus.filter((s) => s.is_bundle);
+    } else if (skuTypeFilter === "in-house") {
+      skus = skus.filter((s) => !s.is_bundle && s.is_inhouse);
+    } else if (skuTypeFilter === "procured") {
+      skus = skus.filter((s) => !s.is_bundle && !s.is_inhouse);
     } else if (skuTypeFilter === "non-bundles") {
       skus = skus.filter((s) => !s.is_bundle);
     }
@@ -2616,7 +3026,11 @@ const BeautySkuPlanner = () => {
         entry.committedQty = c.committed_qty || 0;
         entry.isInhouse = Boolean(c.is_inhouse);
 
-        if (bundle.is_bundle) {
+        if (
+          bundle.is_bundle ||
+          bundle.is_inhouse ||
+          c.component_sku !== bundle.sku
+        ) {
           compHasParentBundle[c.component_sku] = true;
         }
 
@@ -3127,6 +3541,147 @@ const BeautySkuPlanner = () => {
     return counts;
   }, [visibleUniqueComponents, receiptMeta, selectedMonth, monthDropIdSet]);
 
+  // Pre-index active bundles that have components to avoid repeated object lookups in loops
+  const activeBundlesWithBom = useMemo(() => {
+    return savedSkus
+      .map((s) => ({ s, bundle: bundleDetails[s.sku] }))
+      .filter((item): item is { s: PlannerSavedSku; bundle: BundleProduct } =>
+        Boolean(
+          item.bundle &&
+            item.bundle.bom_components &&
+            item.bundle.bom_components.length > 0,
+        ),
+      );
+  }, [savedSkus, bundleDetails]);
+
+  // Aggregate total component qty dispatched across all active bundles / SKUs
+  const totalDispatchedByComp = useMemo<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    activeBundlesWithBom.forEach(({ bundle }) => {
+      const bDispatches = dispatches[String(bundle.id)] || {};
+      const totalDisp = Object.values(bDispatches).reduce(
+        (sum, q) => sum + (q || 0),
+        0,
+      );
+      if (totalDisp > 0 && bundle.bom_components) {
+        const hasSubassembly = bundle.bom_components.some((c) => c.level === 2);
+        if (!hasSubassembly) {
+          bundle.bom_components.forEach((c) => {
+            const req = c.required_qty || 0;
+            if (req > 0) {
+              map[c.component_sku] = (map[c.component_sku] || 0) + totalDisp * req;
+            }
+          });
+        } else {
+          // Multi-level In-House:
+          const l2ByParent: Record<string, BomComponent[]> = {};
+          const l1Comps: BomComponent[] = [];
+          bundle.bom_components.forEach((c) => {
+            if (c.level === 2 && c.parent_sku) {
+              l2ByParent[c.parent_sku] = l2ByParent[c.parent_sku] || [];
+              l2ByParent[c.parent_sku].push(c);
+            } else {
+              l1Comps.push(c);
+            }
+          });
+
+          l1Comps.forEach((c1) => {
+            const req1 = c1.required_qty || 0;
+            const totalNeeded = totalDisp * req1;
+            const children = l2ByParent[c1.component_sku];
+            if (!children || children.length === 0) {
+              map[c1.component_sku] = (map[c1.component_sku] || 0) + totalNeeded;
+            } else {
+              const avail1 = Math.max(0, c1.available_qty || 0);
+              const fromOwn = Math.min(totalNeeded, avail1);
+              const remainder = Math.max(0, totalNeeded - fromOwn);
+              if (fromOwn > 0) {
+                map[c1.component_sku] = (map[c1.component_sku] || 0) + fromOwn;
+              }
+              if (remainder > 0) {
+                children.forEach((ck) => {
+                  const reqK = ck.required_qty || 0;
+                  map[ck.component_sku] =
+                    (map[ck.component_sku] || 0) + remainder * reqK;
+                });
+              }
+            }
+          });
+        }
+      }
+    });
+    return map;
+  }, [activeBundlesWithBom, dispatches]);
+
+  // For each bundle, how much of each component was claimed by *other* bundles / SKUs
+  const compClaimedByOthersMap = useMemo<
+    Record<number, Record<string, number>>
+  >(() => {
+    const result: Record<number, Record<string, number>> = {};
+    activeBundlesWithBom.forEach(({ bundle }) => {
+      const bDispatches = dispatches[String(bundle.id)] || {};
+      const ownDisp = Object.values(bDispatches).reduce(
+        (sum, q) => sum + (q || 0),
+        0,
+      );
+      const compMap: Record<string, number> = {};
+      if (bundle.bom_components) {
+        const hasSubassembly = bundle.bom_components.some((c) => c.level === 2);
+        if (!hasSubassembly) {
+          bundle.bom_components.forEach((c) => {
+            const req = c.required_qty || 0;
+            const totalClaimed = totalDispatchedByComp[c.component_sku] || 0;
+            const claimedByOthers = Math.max(0, totalClaimed - ownDisp * req);
+            if (claimedByOthers > 0) {
+              compMap[c.component_sku] = claimedByOthers;
+            }
+          });
+        } else {
+          const l2ByParent: Record<string, BomComponent[]> = {};
+          const l1Comps: BomComponent[] = [];
+          bundle.bom_components.forEach((c) => {
+            if (c.level === 2 && c.parent_sku) {
+              l2ByParent[c.parent_sku] = l2ByParent[c.parent_sku] || [];
+              l2ByParent[c.parent_sku].push(c);
+            } else {
+              l1Comps.push(c);
+            }
+          });
+
+          const ownCompDispatched: Record<string, number> = {};
+          l1Comps.forEach((c1) => {
+            const req1 = c1.required_qty || 0;
+            const totalNeeded = ownDisp * req1;
+            const children = l2ByParent[c1.component_sku];
+            if (!children || children.length === 0) {
+              ownCompDispatched[c1.component_sku] = totalNeeded;
+            } else {
+              const avail1 = Math.max(0, c1.available_qty || 0);
+              const fromOwn = Math.min(totalNeeded, avail1);
+              const remainder = Math.max(0, totalNeeded - fromOwn);
+              ownCompDispatched[c1.component_sku] = fromOwn;
+              children.forEach((ck) => {
+                const reqK = ck.required_qty || 0;
+                ownCompDispatched[ck.component_sku] = remainder * reqK;
+              });
+            }
+          });
+
+          bundle.bom_components.forEach((c) => {
+            const totalClaimed = totalDispatchedByComp[c.component_sku] || 0;
+            const ownConsumed = ownCompDispatched[c.component_sku] || 0;
+            const claimedByOthers = Math.max(0, totalClaimed - ownConsumed);
+            if (claimedByOthers > 0) {
+              compMap[c.component_sku] = claimedByOthers;
+            }
+          });
+        }
+      }
+      result[bundle.id] = compMap;
+    });
+    return result;
+  }, [activeBundlesWithBom, totalDispatchedByComp, dispatches]);
+
   // Resolves a `data-tip-key` into rich tooltip content. One function for the
   // whole page, called only while a tooltip is actually open.
   const resolveRichTip = useCallback(
@@ -3205,6 +3760,7 @@ const BeautySkuPlanner = () => {
           <AssemblyTipContent
             actual={comp.in_assembly_actual_qty ?? 0}
             system={comp.in_assembly_system_qty ?? 0}
+            isInHouse={bundleDetails[a]?.is_inhouse}
           />
         );
       }
@@ -3214,7 +3770,7 @@ const BeautySkuPlanner = () => {
         if (!bundle) return null;
         return (
           <LiveMaxProdTipContent
-            data={computeLiveMaxProd(bundle)}
+            data={computeLiveMaxProd(bundle, compClaimedByOthersMap[bundle.id])}
             bundle={bundle}
           />
         );
@@ -3222,7 +3778,14 @@ const BeautySkuPlanner = () => {
 
       return null;
     },
-    [componentTargetMap, targetScopeLabel, selectedMonth, savedSkus, bundleDetails],
+    [
+      componentTargetMap,
+      targetScopeLabel,
+      selectedMonth,
+      savedSkus,
+      bundleDetails,
+      compClaimedByOthersMap,
+    ],
   );
 
   const handleCompSort = (key: CompSortKey) => {
@@ -3233,19 +3796,6 @@ const BeautySkuPlanner = () => {
       setCompSortDir("asc");
     }
   };
-
-  // Pre-index active bundles that have components to avoid repeated object lookups in loops
-  const activeBundlesWithBom = useMemo(() => {
-    return savedSkus
-      .map((s) => ({ s, bundle: bundleDetails[s.sku] }))
-      .filter((item): item is { s: PlannerSavedSku; bundle: BundleProduct } =>
-        Boolean(
-          item.bundle &&
-            item.bundle.bom_components &&
-            item.bundle.bom_components.length > 0,
-        ),
-      );
-  }, [savedSkus, bundleDetails]);
 
   // Cache of the last computed per-bundle-per-drop result, keyed by bundle SKU
   const bundleCalcCacheRef = useRef<Record<string, Record<number, BundleDropCalc>>>(
@@ -3295,11 +3845,56 @@ const BeautySkuPlanner = () => {
         const { bundle } = activeBundlesWithBom[i];
         const dispQty = dispatches[String(bundle.id)]?.[dropId] || 0;
         if (dispQty > 0 && bundle.bom_components) {
-          for (let j = 0; j < bundle.bom_components.length; j++) {
-            const comp = bundle.bom_components[j];
-            totalDispatchedInDrop[comp.component_sku] =
-              (totalDispatchedInDrop[comp.component_sku] || 0) +
-              dispQty * comp.required_qty;
+          const hasSubassembly = bundle.bom_components.some((c) => c.level === 2);
+          if (!hasSubassembly) {
+            for (let j = 0; j < bundle.bom_components.length; j++) {
+              const comp = bundle.bom_components[j];
+              totalDispatchedInDrop[comp.component_sku] =
+                (totalDispatchedInDrop[comp.component_sku] || 0) +
+                dispQty * comp.required_qty;
+            }
+          } else {
+            // Multi-level In-House:
+            // Availability of child subassembly level is used first, then drop + lowest level producible
+            const l2ByParent: Record<string, BomComponent[]> = {};
+            const l1Comps: BomComponent[] = [];
+            for (let j = 0; j < bundle.bom_components.length; j++) {
+              const comp = bundle.bom_components[j];
+              if (comp.level === 2 && comp.parent_sku) {
+                l2ByParent[comp.parent_sku] = l2ByParent[comp.parent_sku] || [];
+                l2ByParent[comp.parent_sku].push(comp);
+              } else {
+                l1Comps.push(comp);
+              }
+            }
+
+            for (let j = 0; j < l1Comps.length; j++) {
+              const c1 = l1Comps[j];
+              const req1 = c1.required_qty || 0;
+              const totalNeeded = dispQty * req1;
+              const children = l2ByParent[c1.component_sku];
+              if (!children || children.length === 0) {
+                totalDispatchedInDrop[c1.component_sku] =
+                  (totalDispatchedInDrop[c1.component_sku] || 0) + totalNeeded;
+              } else {
+                const currentPoolAvail = Math.max(0, pool[c1.component_sku] ?? 0);
+                const fromOwn = Math.min(totalNeeded, currentPoolAvail);
+                const remainder = Math.max(0, totalNeeded - fromOwn);
+                if (fromOwn > 0) {
+                  totalDispatchedInDrop[c1.component_sku] =
+                    (totalDispatchedInDrop[c1.component_sku] || 0) + fromOwn;
+                }
+                if (remainder > 0) {
+                  for (let k = 0; k < children.length; k++) {
+                    const ck = children[k];
+                    const reqK = ck.required_qty || 0;
+                    totalDispatchedInDrop[ck.component_sku] =
+                      (totalDispatchedInDrop[ck.component_sku] || 0) +
+                      remainder * reqK;
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -3313,56 +3908,182 @@ const BeautySkuPlanner = () => {
         const currentCompETA: Record<string, number> = {};
         const dispQty = dispatches[String(bundle.id)]?.[dropId] || 0;
 
-        let maxProd = Infinity;
-        const compAvailList: Array<{ sku: string; req: number; etaAvail: number }> =
-          [];
+        const hasSubassembly = comps.some((c) => c.level === 2);
 
-        for (let j = 0; j < comps.length; j++) {
-          const comp = comps[j];
-          const cSku = comp.component_sku;
-          const req = comp.required_qty;
-          const otherDispatched =
-            (totalDispatchedInDrop[cSku] || 0) - dispQty * req;
-          const etaAvail = (pool[cSku] ?? 0) - otherDispatched;
-          const sohAvail = startSOH[cSku] ?? 0;
+        if (!hasSubassembly) {
+          let maxProd = Infinity;
+          const compAvailList: Array<{
+            sku: string;
+            req: number;
+            etaAvail: number;
+          }> = [];
 
-          currentCompSOH[cSku] = sohAvail;
-          currentCompETA[cSku] = etaAvail;
+          for (let j = 0; j < comps.length; j++) {
+            const comp = comps[j];
+            const cSku = comp.component_sku;
+            const req = comp.required_qty;
+            const otherDispatched =
+              (totalDispatchedInDrop[cSku] || 0) - dispQty * req;
+            const etaAvail = (pool[cSku] ?? 0) - otherDispatched;
+            const sohAvail = startSOH[cSku] ?? 0;
 
-          const compMax = Math.floor(Math.max(0, etaAvail) / req);
-          if (compMax < maxProd) {
-            maxProd = compMax;
+            currentCompSOH[cSku] = sohAvail;
+            currentCompETA[cSku] = etaAvail;
+
+            const compMax = Math.floor(Math.max(0, etaAvail) / req);
+            if (compMax < maxProd) {
+              maxProd = compMax;
+            }
+            compAvailList.push({
+              sku: cSku,
+              req,
+              etaAvail,
+            });
           }
-          compAvailList.push({
-            sku: cSku,
-            req,
-            etaAvail,
-          });
-        }
-        if (maxProd === Infinity) maxProd = 0;
+          if (maxProd === Infinity) maxProd = 0;
 
-        const limitingComponents: string[] = [];
-        for (let j = 0; j < compAvailList.length; j++) {
-          const item = compAvailList[j];
-          if (Math.floor(Math.max(0, item.etaAvail) / item.req) === maxProd) {
-            limitingComponents.push(item.sku);
+          const limitingComponents: string[] = [];
+          for (let j = 0; j < compAvailList.length; j++) {
+            const item = compAvailList[j];
+            if (Math.floor(Math.max(0, item.etaAvail) / item.req) === maxProd) {
+              limitingComponents.push(item.sku);
+            }
           }
-        }
 
-        const newEntry: BundleDropCalc = {
-          compSOH: currentCompSOH,
-          compETA: currentCompETA,
-          maxProd: maxProd,
-          limitingComponents: limitingComponents,
-        };
-        const cacheForSku =
-          bundleCalcCacheRef.current[s.sku] ||
-          (bundleCalcCacheRef.current[s.sku] = {});
-        const prevEntry = cacheForSku[dropId];
-        const stableEntry =
-          prevEntry && bundleCalcEqual(prevEntry, newEntry) ? prevEntry : newEntry;
-        cacheForSku[dropId] = stableEntry;
-        bundleCalcs[s.sku] = stableEntry;
+          const newEntry: BundleDropCalc = {
+            compSOH: currentCompSOH,
+            compETA: currentCompETA,
+            maxProd: maxProd,
+            limitingComponents: limitingComponents,
+          };
+          const cacheForSku =
+            bundleCalcCacheRef.current[s.sku] ||
+            (bundleCalcCacheRef.current[s.sku] = {});
+          const prevEntry = cacheForSku[dropId];
+          const stableEntry =
+            prevEntry && bundleCalcEqual(prevEntry, newEntry)
+              ? prevEntry
+              : newEntry;
+          cacheForSku[dropId] = stableEntry;
+          bundleCalcs[s.sku] = stableEntry;
+        } else {
+          // Multi-level In-House:
+          // Deepest level first: compute producible of parent level from deepest raw materials
+          // Then parent level takes own available stock + lowest level producible
+          const l2ByParent: Record<string, BomComponent[]> = {};
+          const l1Comps: BomComponent[] = [];
+          for (let j = 0; j < comps.length; j++) {
+            const comp = comps[j];
+            const cSku = comp.component_sku;
+            currentCompSOH[cSku] = startSOH[cSku] ?? 0;
+            currentCompETA[cSku] = pool[cSku] ?? 0;
+            if (comp.level === 2 && comp.parent_sku) {
+              l2ByParent[comp.parent_sku] = l2ByParent[comp.parent_sku] || [];
+              l2ByParent[comp.parent_sku].push(comp);
+            } else {
+              l1Comps.push(comp);
+            }
+          }
+
+          let maxProd = Infinity;
+          const limitingComponents: string[] = [];
+
+          for (let j = 0; j < l1Comps.length; j++) {
+            const c1 = l1Comps[j];
+            const req1 = c1.required_qty || 0;
+            if (req1 <= 0) continue;
+            const children = l2ByParent[c1.component_sku];
+            const etaAvail1 = Math.max(0, pool[c1.component_sku] ?? 0);
+
+            let totalAvailC1 = etaAvail1;
+            if (children && children.length > 0) {
+              let childProducible = Infinity;
+              for (let k = 0; k < children.length; k++) {
+                const ck = children[k];
+                const rk = ck.required_qty || 0;
+                if (rk > 0) {
+                  const etaAvailK = Math.max(0, pool[ck.component_sku] ?? 0);
+                  const canK = Math.floor(etaAvailK / rk);
+                  if (canK < childProducible) childProducible = canK;
+                }
+              }
+              if (isFinite(childProducible)) totalAvailC1 += childProducible;
+            }
+
+            const canMakeFG = Math.floor(totalAvailC1 / req1);
+            if (canMakeFG < maxProd) {
+              maxProd = canMakeFG;
+            }
+          }
+          if (maxProd === Infinity) maxProd = 0;
+
+          for (let j = 0; j < l1Comps.length; j++) {
+            const c1 = l1Comps[j];
+            const req1 = c1.required_qty || 0;
+            if (req1 <= 0) continue;
+            const children = l2ByParent[c1.component_sku];
+            let totalAvailC1 = Math.max(0, pool[c1.component_sku] ?? 0);
+            if (children && children.length > 0) {
+              let childProducible = Infinity;
+              for (let k = 0; k < children.length; k++) {
+                const ck = children[k];
+                const rk = ck.required_qty || 0;
+                if (rk > 0) {
+                  const etaAvailK = Math.max(0, pool[ck.component_sku] ?? 0);
+                  const canK = Math.floor(etaAvailK / rk);
+                  if (canK < childProducible) childProducible = canK;
+                }
+              }
+              if (isFinite(childProducible)) totalAvailC1 += childProducible;
+            }
+            if (Math.floor(totalAvailC1 / req1) === maxProd) {
+              limitingComponents.push(c1.component_sku);
+              // Also highlight limiting raw materials at Level 2 for this subassembly
+              if (children && children.length > 0) {
+                let childProd = Infinity;
+                for (let k = 0; k < children.length; k++) {
+                  const ck = children[k];
+                  const rk = ck.required_qty || 0;
+                  if (rk > 0) {
+                    const etaAvailK = Math.max(0, pool[ck.component_sku] ?? 0);
+                    const canK = Math.floor(etaAvailK / rk);
+                    if (canK < childProd) childProd = canK;
+                  }
+                }
+                if (!isFinite(childProd) || childProd < 0) childProd = 0;
+
+                for (let k = 0; k < children.length; k++) {
+                  const ck = children[k];
+                  const rk = ck.required_qty || 0;
+                  if (rk > 0) {
+                    const etaAvailK = Math.max(0, pool[ck.component_sku] ?? 0);
+                    const canK = Math.floor(etaAvailK / rk);
+                    if (canK === childProd) {
+                      limitingComponents.push(ck.component_sku);
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          const newEntry: BundleDropCalc = {
+            compSOH: currentCompSOH,
+            compETA: currentCompETA,
+            maxProd: maxProd,
+            limitingComponents: limitingComponents,
+          };
+          const cacheForSku =
+            bundleCalcCacheRef.current[s.sku] ||
+            (bundleCalcCacheRef.current[s.sku] = {});
+          const prevEntry = cacheForSku[dropId];
+          const stableEntry =
+            prevEntry && bundleCalcEqual(prevEntry, newEntry)
+              ? prevEntry
+              : newEntry;
+          cacheForSku[dropId] = stableEntry;
+          bundleCalcs[s.sku] = stableEntry;
+        }
       }
 
       // 4. Update the pool for the next drop
@@ -3650,6 +4371,14 @@ const BeautySkuPlanner = () => {
     () => savedSkus.filter((s) => s.is_bundle).length,
     [savedSkus],
   );
+  const inHouseCount = useMemo(
+    () => savedSkus.filter((s) => !s.is_bundle && s.is_inhouse).length,
+    [savedSkus],
+  );
+  const procuredCount = useMemo(
+    () => savedSkus.filter((s) => !s.is_bundle && !s.is_inhouse).length,
+    [savedSkus],
+  );
   const nonBundleCount = savedSkus.length - bundleCount;
 
   if (isLoading) {
@@ -3732,7 +4461,7 @@ const BeautySkuPlanner = () => {
               </Button>
             </InfoTip>
 
-            {/* SKU Type Filter (All | Bundles | Non-Bundles) */}
+            {/* SKU Type Filter (All | Bundles | In-House | Procured) */}
             <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
               <button
                 onClick={() => setSkuTypeFilter("all")}
@@ -3757,15 +4486,26 @@ const BeautySkuPlanner = () => {
                 Bundles ({bundleCount})
               </button>
               <button
-                onClick={() => setSkuTypeFilter("non-bundles")}
+                onClick={() => setSkuTypeFilter("in-house")}
                 className={cn(
                   "px-3 py-1.5 rounded-md font-medium transition-all",
-                  skuTypeFilter === "non-bundles"
-                    ? "bg-background text-primary shadow-sm font-semibold"
+                  skuTypeFilter === "in-house"
+                    ? "bg-background text-emerald-600 dark:text-emerald-400 shadow-sm font-semibold"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                Non-Bundles ({nonBundleCount})
+                In-House ({inHouseCount})
+              </button>
+              <button
+                onClick={() => setSkuTypeFilter("procured")}
+                className={cn(
+                  "px-3 py-1.5 rounded-md font-medium transition-all",
+                  skuTypeFilter === "procured"
+                    ? "bg-background text-sky-600 dark:text-sky-400 shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Procured ({procuredCount})
               </button>
             </div>
           </div>
@@ -4427,7 +5167,9 @@ const BeautySkuPlanner = () => {
               sortedDrops={sortedDrops}
               receipts={receipts}
               receiptMeta={receiptMeta}
-              sharedBundleIds={sharedPlannerBundlesMap[bundle.id] || []}
+              sharedBundleIds={
+                sharedPlannerBundlesMap[bundle.id] || EMPTY_BUNDLE_IDS
+              }
               calculatedData={calculatedData}
               dispatches={dispatches}
               busy={busy}
@@ -4436,6 +5178,7 @@ const BeautySkuPlanner = () => {
               onOpenTargetDetails={handleOpenTargetDetails}
               isExpanded={expandedSkus.has(s.sku)}
               onToggleExpand={toggleExpand}
+              claimedByComp={compClaimedByOthersMap[bundle.id]}
             />
           );
         })}

@@ -945,6 +945,20 @@ def get_planner_sku_details(user_id, user_role):
         for pb in old_bom_map.get(p_id, []):
             old_bom_skus.add(pb.sku)
 
+    # Batch query Level 2 components for multi-level In-House BOMs
+    l1_comp_ids = list(component_ids)
+    if l1_comp_ids:
+        for bm in BOMMaterial.query.filter(
+            BOMMaterial.parent_id.in_(l1_comp_ids)
+        ).all():
+            new_bom_map.setdefault(bm.parent_id, []).append(bm)
+            component_ids.add(bm.component_id)
+        for pbom in ProductBOM.query.filter(
+            ProductBOM.parent_id.in_(l1_comp_ids)
+        ).all():
+            product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+            component_ids.add(pbom.component_id)
+
     if component_ids or old_bom_skus:
         filters = []
         if component_ids:
@@ -1133,7 +1147,187 @@ def get_planner_sku_details(user_id, user_role):
 
     result = []
     for p in products:
-        if not p.is_bundle:
+        p_is_inhouse = bool(sku_is_inhouse.get(p.sku))
+        p_is_bundle = bool(p.is_bundle)
+        p_is_procured = (not p_is_bundle) and (not p_is_inhouse)
+
+        if p_is_bundle:
+            direct = get_direct_components(
+                p.id,
+                product_by_id,
+                product_by_sku,
+                new_bom_map,
+                product_bom_map,
+                old_bom_map,
+            )
+
+            bundle_in_assembly = in_assembly_by_product_id.get(p.id, 0)
+            bom_components = []
+            calc_qty = 99999999
+            for comp in direct:
+                cp = product_by_id.get(comp["component_id"])
+                if cp:
+                    raw_avail = float(cp.available_stock or 0)
+                    avail = max(0.0, raw_avail)
+                    req = comp["qty_per_unit"]
+                    sys_qty = godown_breakdown_by_pid.get(cp.id, {}).get(
+                        "assembly", 0.0
+                    )
+                    bom_components.append(
+                        {
+                            "component_sku": cp.sku,
+                            "component_name": cp.name,
+                            "required_qty": req,
+                            "available_qty": raw_avail,
+                            "in_assembly_actual_qty": req * bundle_in_assembly,
+                            "in_assembly_system_qty": sys_qty,
+                            "is_bundle_component": True,
+                            "committed_qty": _committed_for(cp.sku),
+                            "is_inhouse": bool(sku_is_inhouse.get(cp.sku)),
+                            "image_url": safe_image_url(cp.image_url),
+                            "own_stock": _own_stock_for(cp),
+                            "godown_stock": float(godown_totals.get(cp.id, 0.0)),
+                            "godown_breakdown": godown_breakdown_by_pid.get(cp.id, {}),
+                            "level": 1,
+                            "parent_sku": p.sku,
+                            "is_leaf": True,
+                            "uom": cp.unit_of_measure or "Nos",
+                        }
+                    )
+                    if req > 0:
+                        limiting = int(avail // req)
+                        if limiting < calc_qty:
+                            calc_qty = limiting
+
+            if calc_qty == 99999999:
+                calc_qty = 0
+            else:
+                calc_qty = max(0, calc_qty)
+
+            result.append(
+                {
+                    "id": p.id,
+                    "sku": p.sku,
+                    "name": p.name,
+                    "image_url": safe_image_url(p.image_url),
+                    "available_qty": p.available_stock or 0,
+                    "in_assembly_qty": bundle_in_assembly,
+                    "calculated_available_qty": calc_qty,
+                    "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
+                    "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
+                    "unallocated_qty": unallocated_by_sku.get(p.sku, 0.0),
+                    "bom_components": bom_components,
+                    "is_bundle": True,
+                    "is_inhouse": p_is_inhouse,
+                    "is_procured": False,
+                }
+            )
+            continue
+
+        if p_is_inhouse:
+            raw_comps = new_bom_map.get(p.id) or product_bom_map.get(p.id) or []
+            bom_components = []
+
+            for c in raw_comps:
+                cid = getattr(c, "component_id", None)
+                creq = getattr(c, "qty_per_unit", None) or 0
+                cp = product_by_id.get(cid)
+                if not cp:
+                    continue
+                sub_raw = new_bom_map.get(cp.id) or product_bom_map.get(cp.id) or []
+                is_sub_leaf = len(sub_raw) == 0
+
+                bom_components.append(
+                    {
+                        "component_sku": cp.sku,
+                        "component_name": cp.name,
+                        "required_qty": creq,
+                        "available_qty": cp.available_stock or 0,
+                        "in_assembly_actual_qty": 0,
+                        "in_assembly_system_qty": 0,
+                        "is_bundle_component": False,
+                        "committed_qty": _committed_for(cp.sku),
+                        "is_inhouse": bool(sku_is_inhouse.get(cp.sku)),
+                        "image_url": safe_image_url(cp.image_url),
+                        "own_stock": _own_stock_for(cp),
+                        "godown_stock": float(godown_totals.get(cp.id, 0.0)),
+                        "godown_breakdown": godown_breakdown_by_pid.get(cp.id, {}),
+                        "level": 1,
+                        "parent_sku": p.sku,
+                        "is_leaf": is_sub_leaf,
+                        "type": (
+                            getattr(cp.type, "value", str(cp.type))
+                            if hasattr(cp, "type")
+                            else None
+                        ),
+                        "uom": cp.unit_of_measure or "Nos",
+                    }
+                )
+
+                if not is_sub_leaf:
+                    for sc in sub_raw:
+                        scid = getattr(sc, "component_id", None)
+                        screq = getattr(sc, "qty_per_unit", None) or 0
+                        scp = product_by_id.get(scid)
+                        if not scp:
+                            continue
+                        bom_components.append(
+                            {
+                                "component_sku": scp.sku,
+                                "component_name": scp.name,
+                                "required_qty": screq,
+                                "available_qty": scp.available_stock or 0,
+                                "in_assembly_actual_qty": 0,
+                                "in_assembly_system_qty": 0,
+                                "is_bundle_component": False,
+                                "committed_qty": _committed_for(scp.sku),
+                                "is_inhouse": bool(sku_is_inhouse.get(scp.sku)),
+                                "image_url": safe_image_url(scp.image_url),
+                                "own_stock": _own_stock_for(scp),
+                                "godown_stock": float(godown_totals.get(scp.id, 0.0)),
+                                "godown_breakdown": godown_breakdown_by_pid.get(
+                                    scp.id, {}
+                                ),
+                                "level": 2,
+                                "parent_sku": cp.sku,
+                                "is_leaf": True,
+                                "type": (
+                                    getattr(scp.type, "value", str(scp.type))
+                                    if hasattr(scp, "type")
+                                    else None
+                                ),
+                                "uom": scp.unit_of_measure or "Nos",
+                            }
+                        )
+
+            if not bom_components:
+                bom_components = [
+                    {
+                        "component_sku": p.sku,
+                        "component_name": p.name,
+                        "required_qty": 1,
+                        "available_qty": p.available_stock or 0,
+                        "in_assembly_actual_qty": 0,
+                        "in_assembly_system_qty": 0,
+                        "is_bundle_component": False,
+                        "committed_qty": _committed_for(p.sku),
+                        "is_inhouse": True,
+                        "image_url": safe_image_url(p.image_url),
+                        "own_stock": _own_stock_for(p),
+                        "godown_stock": float(godown_totals.get(p.id, 0.0)),
+                        "godown_breakdown": godown_breakdown_by_pid.get(p.id, {}),
+                        "level": 1,
+                        "parent_sku": p.sku,
+                        "is_leaf": True,
+                        "type": (
+                            getattr(p.type, "value", str(p.type))
+                            if hasattr(p, "type")
+                            else None
+                        ),
+                        "uom": p.unit_of_measure or "Nos",
+                    }
+                ]
+
             result.append(
                 {
                     "id": p.id,
@@ -1142,75 +1336,19 @@ def get_planner_sku_details(user_id, user_role):
                     "image_url": safe_image_url(p.image_url),
                     "available_qty": p.available_stock or 0,
                     "in_assembly_qty": 0,
-                    "calculated_available_qty": p.available_stock or 0,
+                    "calculated_available_qty": max(0.0, float(p.available_stock or 0)),
                     "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
                     "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
                     "unallocated_qty": unallocated_by_sku.get(p.sku, 0.0),
-                    "bom_components": [
-                        {
-                            "component_sku": p.sku,
-                            "component_name": p.name,
-                            "required_qty": 1,
-                            "available_qty": p.available_stock or 0,
-                            "in_assembly_actual_qty": 0,
-                            "in_assembly_system_qty": 0,
-                            "is_bundle_component": False,
-                            "committed_qty": _committed_for(p.sku),
-                            "is_inhouse": bool(sku_is_inhouse.get(p.sku)),
-                            "image_url": safe_image_url(p.image_url),
-                            "own_stock": _own_stock_for(p),
-                            "godown_stock": float(godown_totals.get(p.id, 0.0)),
-                            "godown_breakdown": godown_breakdown_by_pid.get(p.id, {}),
-                        }
-                    ],
+                    "bom_components": bom_components,
                     "is_bundle": False,
+                    "is_inhouse": True,
+                    "is_procured": False,
                 }
             )
             continue
 
-        direct = get_direct_components(
-            p.id,
-            product_by_id,
-            product_by_sku,
-            new_bom_map,
-            product_bom_map,
-            old_bom_map,
-        )
-
-        bundle_in_assembly = in_assembly_by_product_id.get(p.id, 0)
-        bom_components = []
-        calc_qty = 99999999
-        for comp in direct:
-            cp = product_by_id.get(comp["component_id"])
-            if cp:
-                avail = cp.available_stock or 0
-                req = comp["qty_per_unit"]
-                sys_qty = godown_breakdown_by_pid.get(cp.id, {}).get("assembly", 0.0)
-                bom_components.append(
-                    {
-                        "component_sku": cp.sku,
-                        "component_name": cp.name,
-                        "required_qty": req,
-                        "available_qty": avail,
-                        "in_assembly_actual_qty": req * bundle_in_assembly,
-                        "in_assembly_system_qty": sys_qty,
-                        "is_bundle_component": True,
-                        "committed_qty": _committed_for(cp.sku),
-                        "is_inhouse": bool(sku_is_inhouse.get(cp.sku)),
-                        "image_url": safe_image_url(cp.image_url),
-                        "own_stock": _own_stock_for(cp),
-                        "godown_stock": float(godown_totals.get(cp.id, 0.0)),
-                        "godown_breakdown": godown_breakdown_by_pid.get(cp.id, {}),
-                    }
-                )
-                if req > 0:
-                    limiting = int(avail // req)
-                    if limiting < calc_qty:
-                        calc_qty = limiting
-
-        if calc_qty == 99999999:
-            calc_qty = 0
-
+        # Procured non-bundle
         result.append(
             {
                 "id": p.id,
@@ -1218,13 +1356,40 @@ def get_planner_sku_details(user_id, user_role):
                 "name": p.name,
                 "image_url": safe_image_url(p.image_url),
                 "available_qty": p.available_stock or 0,
-                "in_assembly_qty": bundle_in_assembly,
-                "calculated_available_qty": calc_qty,
+                "in_assembly_qty": 0,
+                "calculated_available_qty": max(0.0, float(p.available_stock or 0)),
                 "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
                 "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
                 "unallocated_qty": unallocated_by_sku.get(p.sku, 0.0),
-                "bom_components": bom_components,
-                "is_bundle": True,
+                "bom_components": [
+                    {
+                        "component_sku": p.sku,
+                        "component_name": p.name,
+                        "required_qty": 1,
+                        "available_qty": p.available_stock or 0,
+                        "in_assembly_actual_qty": 0,
+                        "in_assembly_system_qty": 0,
+                        "is_bundle_component": False,
+                        "committed_qty": _committed_for(p.sku),
+                        "is_inhouse": False,
+                        "image_url": safe_image_url(p.image_url),
+                        "own_stock": _own_stock_for(p),
+                        "godown_stock": float(godown_totals.get(p.id, 0.0)),
+                        "godown_breakdown": godown_breakdown_by_pid.get(p.id, {}),
+                        "level": 1,
+                        "parent_sku": p.sku,
+                        "is_leaf": True,
+                        "type": (
+                            getattr(p.type, "value", str(p.type))
+                            if hasattr(p, "type")
+                            else None
+                        ),
+                        "uom": p.unit_of_measure or "Nos",
+                    }
+                ],
+                "is_bundle": False,
+                "is_inhouse": False,
+                "is_procured": True,
             }
         )
 

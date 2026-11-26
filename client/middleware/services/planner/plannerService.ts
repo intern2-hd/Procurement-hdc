@@ -30,6 +30,8 @@ export interface PlannerSavedSku {
   sku: string;
   name: string;
   is_bundle: boolean;
+  is_inhouse?: boolean;
+  is_procured?: boolean;
   priority?: "DIAMOND" | "HERO" | "NORMAL";
   target_inventory_qty?: number;
   ready_dates?: ReadyDateItem[];
