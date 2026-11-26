@@ -384,11 +384,39 @@ export default function NpdTicketDetailPage() {
   const taskCounts = useMemo(() => {
     const total = tasks.length;
     const completed = tasks.filter((t: any) => t.status === "Completed").length;
-    const inProgress = tasks.filter((t: any) => t.status === "In Progress").length;
-    const overdue = tasks.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated").length;
-    const pending = tasks.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress")).length;
+    const inProgressTasks = tasks.filter((t: any) => t.status === "In Progress");
+    const inProgress = inProgressTasks.length;
+    const inProgressOverdue = inProgressTasks.filter((t: any) => t.is_overdue).length;
+
+    const overdueStatus = tasks.filter(
+      (t: any) => t.status === "Overdue" || t.status === "Escalated"
+    ).length;
+    const pastDueActive = tasks.filter(
+      (t: any) =>
+        t.is_overdue &&
+        t.status !== "Completed" &&
+        t.status !== "Overdue" &&
+        t.status !== "Escalated"
+    ).length;
+    const overdue = overdueStatus + pastDueActive;
+
+    // Count Pending / On Hold strictly so Overdue / Escalated tasks are not double-counted under Pending
+    const onHold = tasks.filter((t: any) => t.status === "On Hold").length;
+    const pendingOnly = tasks.filter((t: any) => t.status === "Pending").length;
+    const pending = pendingOnly + onHold;
     const withImages = tasks.filter((t: any) => Array.isArray(t.reference_images) && t.reference_images.length > 0).length;
-    return { total, completed, inProgress, overdue, pending, withImages };
+    return {
+      total,
+      completed,
+      inProgress,
+      inProgressOverdue,
+      overdue,
+      overdueStatus,
+      pastDueActive,
+      pending,
+      onHold,
+      withImages,
+    };
   }, [tasks]);
 
   // Unique owners present in the actual tasks list
@@ -453,9 +481,14 @@ export default function NpdTicketDetailPage() {
     } else if (taskFilter === "in_progress") {
       result = result.filter((t: any) => t.status === "In Progress");
     } else if (taskFilter === "overdue") {
-      result = result.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated");
+      result = result.filter(
+        (t: any) =>
+          t.status === "Overdue" ||
+          t.status === "Escalated" ||
+          (t.is_overdue && t.status !== "Completed")
+      );
     } else if (taskFilter === "pending") {
-      result = result.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress"));
+      result = result.filter((t: any) => t.status === "Pending" || t.status === "On Hold");
     }
 
     if (taskOwnerFilter !== "all") {
@@ -1855,6 +1888,11 @@ export default function NpdTicketDetailPage() {
                 >
                   <span className="text-[10px] uppercase font-bold text-amber-600 block">Pending</span>
                   <span className="text-xl font-black text-amber-600 mt-0.5 block">{taskCounts.pending}</span>
+                  {taskCounts.onHold > 0 && (
+                    <span className="text-[10px] font-semibold text-amber-600/80 block mt-0.5">
+                      Includes {taskCounts.onHold} On Hold
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1865,6 +1903,11 @@ export default function NpdTicketDetailPage() {
                 >
                   <span className="text-[10px] uppercase font-bold text-blue-600 block">In Progress</span>
                   <span className="text-xl font-black text-blue-600 mt-0.5 block">{taskCounts.inProgress}</span>
+                  {taskCounts.inProgressOverdue > 0 && (
+                    <span className="text-[10px] font-semibold text-rose-500 block mt-0.5">
+                      {taskCounts.inProgressOverdue} past deadline
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1877,6 +1920,15 @@ export default function NpdTicketDetailPage() {
                     <Flame size={12} /> Overdue / Escalated
                   </span>
                   <span className="text-xl font-black text-rose-600 mt-0.5 block">{taskCounts.overdue}</span>
+                  {taskCounts.overdue > 0 && (
+                    <span className="text-[10px] font-semibold text-rose-500/80 block mt-0.5">
+                      {taskCounts.overdueStatus > 0 && taskCounts.pastDueActive > 0
+                        ? `${taskCounts.overdueStatus} status • ${taskCounts.pastDueActive} past due`
+                        : taskCounts.overdueStatus > 0
+                        ? `${taskCounts.overdueStatus} Overdue status`
+                        : `${taskCounts.pastDueActive} past deadline`}
+                    </span>
+                  )}
                 </div>
 
                 <div

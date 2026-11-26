@@ -77,6 +77,9 @@ export interface SkuSupplyChainItem {
     is_priority: boolean;
     remarks: string;
     location: string;
+    rfq_id?: number | null;
+    mr_id?: number | null;
+    po_number?: string | null;
   }>;
 
   // PO & Delivery Timeline
@@ -87,14 +90,21 @@ export interface SkuSupplyChainItem {
   latest_delivery_date?: string | null;
   pos: Array<{
     po_number: string;
+    mr_id?: number | null;
+    pr_ids?: number[];
+    rfq_ids?: number[];
     vendor: string;
     po_date: string | null;
+    po_released_date?: string | null;
+    is_released?: boolean;
     promised_qty: number;
+    received_qty?: number;
     original_promised_dispatch_date: string | null;
     latest_delivery_date: string | null;
     status: string;
     schedules: Array<{
       part_no: number;
+      delivery_label?: string | null;
       planned_qty: number;
       dispatch_qty: number;
       received_qty: number;
@@ -103,8 +113,19 @@ export interface SkuSupplyChainItem {
       receiving_date: string | null;
       actual_dispatch_date?: string | null;
       awb?: string;
+      gate_entry_no?: string | null;
       status: string;
       delay_days: number;
+    }>;
+    receipts?: Array<{
+      ge_no: string;
+      ge_date: string | null;
+      ge_status?: string;
+      received_qty: number | null;
+      grn_number: string | null;
+      grn_date: string | null;
+      pb_number: string | null;
+      pb_date: string | null;
     }>;
   }>;
 
@@ -469,7 +490,7 @@ export default function NpdSkuSupplyChainTracker({
                 {pk.name}
               </p>
             )}
-            <div className="flex items-center gap-2 text-[9px] text-gray-500 mt-0.5">
+            <div className="flex items-center gap-2 text-[9px] text-gray-500 mt-0.5 flex-wrap">
               <span>Ratio: <strong>{pk.bom_qty} {pk.uom}</strong></span>
               {!pk.is_costing_only && (
                 <span>
@@ -479,9 +500,95 @@ export default function NpdSkuSupplyChainTracker({
                   </strong>
                 </span>
               )}
+              {pk.has_po && pk.latest_po_number && (
+                <span className="text-indigo-700 dark:text-indigo-300 font-bold">
+                  PO: {pk.latest_po_number}
+                </span>
+              )}
             </div>
           </button>
         ))}
+      </div>
+    );
+  };
+
+  const getPoStatusBadgeClass = (st?: string) => {
+    const s = (st || "").toLowerCase();
+    if (s.includes("complet") || s.includes("inward received")) {
+      return "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800";
+    }
+    if (s.includes("partial") || s.includes("transit")) {
+      return "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800";
+    }
+    if (s.includes("delay")) {
+      return "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800";
+    }
+    if (s.includes("releas") || s.includes("approv")) {
+      return "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800";
+    }
+    return "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800";
+  };
+
+  const renderPoColumnCell = (item: SkuSupplyChainItem, isParentRow = false) => {
+    if (!item.has_po || !item.pos || item.pos.length === 0) {
+      return isParentRow ? (
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-400">
+          <span className="w-1.5 h-1.5 rounded-full bg-gray-300 dark:bg-gray-600" />
+          No PO Placed
+        </span>
+      ) : (
+        <span className="text-[10px] text-gray-400">No PO</span>
+      );
+    }
+
+    const latestPo = item.pos[0];
+    const latestReceipt = latestPo.receipts && latestPo.receipts.length > 0 ? latestPo.receipts[0] : null;
+
+    return (
+      <div className="space-y-1 min-w-[175px]">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Truck size={12} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+          <span className="font-black text-xs text-gray-900 dark:text-white">
+            {item.latest_po_number}
+          </span>
+          {item.pos.length > 1 && (
+            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
+              +{item.pos.length - 1} more
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
+          <span className={`font-bold px-1.5 py-0.2 rounded border ${getPoStatusBadgeClass(item.latest_po_status)}`}>
+            {item.latest_po_status}
+          </span>
+          {item.latest_delivery_date && (
+            <span className="font-semibold text-gray-500 dark:text-gray-400">
+              Due: {item.latest_delivery_date}
+            </span>
+          )}
+        </div>
+
+        {latestPo.vendor && latestPo.vendor !== "Vendor" && (
+          <p className="text-[10px] text-gray-500 dark:text-gray-400 truncate max-w-[190px]" title={latestPo.vendor}>
+            {latestPo.vendor}
+          </p>
+        )}
+
+        {latestReceipt && (
+          <div className="flex items-center gap-1 flex-wrap text-[9px] font-bold text-emerald-700 dark:text-emerald-400">
+            {latestReceipt.ge_no && (
+              <span className="px-1.5 py-0.2 rounded bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800">
+                {latestReceipt.ge_no}
+              </span>
+            )}
+            {latestReceipt.grn_number && (
+              <span className="px-1.5 py-0.2 rounded bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                {latestReceipt.grn_number}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -940,41 +1047,7 @@ export default function NpdSkuSupplyChainTracker({
 
                         {/* PO Status & Delivery Timeline */}
                         <td className="px-4 py-4">
-                          {parent.has_po && parent.pos.length > 0 ? (
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-1.5">
-                                <Truck size={13} className="text-indigo-600 dark:text-indigo-400" />
-                                <span className="font-black text-xs text-gray-900 dark:text-white">
-                                  {parent.latest_po_number}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-1 flex-wrap">
-                                <span
-                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                                    parent.latest_po_status === "Completed"
-                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                      : parent.latest_po_status === "In-Transit"
-                                      ? "bg-blue-50 text-blue-700 border-blue-200"
-                                      : parent.latest_po_status === "Delayed"
-                                      ? "bg-rose-50 text-rose-700 border-rose-200"
-                                      : "bg-amber-50 text-amber-700 border-amber-200"
-                                  }`}
-                                >
-                                  {parent.latest_po_status}
-                                </span>
-                                {parent.latest_delivery_date && (
-                                  <span className="text-[10px] font-semibold text-gray-500">
-                                    Due: {parent.latest_delivery_date}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-400">
-                              <span className="w-1.5 h-1.5 rounded-full bg-gray-300 dark:bg-gray-600" />
-                              No PO Placed
-                            </span>
-                          )}
+                          {renderPoColumnCell(parent, true)}
                         </td>
 
                         {/* Production / Inventory Tickets */}
@@ -1136,33 +1209,7 @@ export default function NpdSkuSupplyChainTracker({
 
                                 {/* PO Status & Delivery Timeline */}
                                 <td className="px-4 py-3.5">
-                                  {comp.has_po && comp.pos.length > 0 ? (
-                                    <div className="space-y-0.5">
-                                      <span className="font-bold text-xs text-gray-800 dark:text-gray-200 block">
-                                        {comp.latest_po_number}
-                                      </span>
-                                      <div className="flex items-center gap-1 text-[10px]">
-                                        <span
-                                          className={`font-bold ${
-                                            comp.latest_po_status === "Completed"
-                                              ? "text-emerald-600"
-                                              : comp.latest_po_status === "In-Transit"
-                                              ? "text-blue-600"
-                                              : comp.latest_po_status === "Delayed"
-                                              ? "text-rose-600"
-                                              : "text-amber-600"
-                                          }`}
-                                        >
-                                          {comp.latest_po_status}
-                                        </span>
-                                        {comp.latest_delivery_date && (
-                                          <span className="text-gray-400">&bull; {comp.latest_delivery_date}</span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <span className="text-[10px] text-gray-400">No PO</span>
-                                  )}
+                                  {renderPoColumnCell(comp, false)}
                                 </td>
 
                                 {/* Production / Inv Tickets */}
@@ -1289,16 +1336,7 @@ export default function NpdSkuSupplyChainTracker({
 
                                     {/* PO Status */}
                                     <td className="px-4 py-3">
-                                      {sub.has_po && sub.pos.length > 0 ? (
-                                        <div className="space-y-0.5">
-                                          <span className="font-bold text-xs text-gray-800 dark:text-gray-200 block">
-                                            {sub.latest_po_number}
-                                          </span>
-                                          <span className="text-[10px] text-gray-400">{sub.latest_po_status}</span>
-                                        </div>
-                                      ) : (
-                                        <span className="text-[10px] text-gray-400">No PO</span>
-                                      )}
+                                      {renderPoColumnCell(sub, false)}
                                     </td>
 
                                     {/* Production Tickets */}
@@ -1481,21 +1519,7 @@ export default function NpdSkuSupplyChainTracker({
 
                       {/* PO & Delivery Timeline */}
                       <td className="px-4 py-3.5">
-                        {pk.has_po && pk.pos.length > 0 ? (
-                          <div className="space-y-0.5">
-                            <span className="font-bold text-xs text-gray-800 dark:text-gray-200 block">
-                              {pk.latest_po_number}
-                            </span>
-                            <div className="flex items-center gap-1 text-[10px]">
-                              <span className="font-bold text-indigo-600">{pk.latest_po_status}</span>
-                              {pk.latest_delivery_date && (
-                                <span className="text-gray-400">&bull; {pk.latest_delivery_date}</span>
-                              )}
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-gray-400">No PO</span>
-                        )}
+                        {renderPoColumnCell(pk, false)}
                       </td>
 
                       {/* Production / Inv Tickets */}
@@ -1790,10 +1814,20 @@ export default function NpdSkuSupplyChainTracker({
                                   {pr.status}
                                 </span>
                               </div>
-                              <div className="text-[11px] text-gray-500 flex items-center gap-3">
+                              <div className="text-[11px] text-gray-500 flex items-center gap-3 flex-wrap">
                                 <span>Raised: {pr.date || "N/A"}</span>
                                 <span>Target Delivery: {pr.delivery_date || "N/A"}</span>
                                 <span>Location: {pr.location}</span>
+                                {pr.rfq_id && (
+                                  <span className="text-purple-600 dark:text-purple-400 font-bold">
+                                    RFQ #{pr.rfq_id}
+                                  </span>
+                                )}
+                                {pr.po_number && (
+                                  <span className="text-indigo-700 dark:text-indigo-300 font-bold">
+                                    PO: {pr.po_number}
+                                  </span>
+                                )}
                               </div>
                               {pr.remarks && (
                                 <p className="text-[11px] text-gray-600 dark:text-gray-300 italic pt-1">
@@ -1811,27 +1845,43 @@ export default function NpdSkuSupplyChainTracker({
                     {/* PO & DELIVERY TIMELINE SECTION */}
                     <div>
                       <h4 className="text-xs font-black uppercase text-gray-500 tracking-wider mb-2 flex items-center gap-1.5 pt-2">
-                        <Truck size={13} className="text-indigo-600" /> Purchase Orders &amp; Delivery Schedules
+                        <Truck size={13} className="text-indigo-600" /> Purchase Orders, Delivery &amp; GRN Traceability
                       </h4>
                       {selectedDetailItem.pos.length > 0 ? (
                         <div className="space-y-3">
                           {selectedDetailItem.pos.map((po) => (
                             <div
                               key={po.po_number}
-                              className="p-3.5 bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700/60 rounded-xl space-y-2"
+                              className="p-3.5 bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700/60 rounded-xl space-y-2.5"
                             >
-                              <div className="flex items-center justify-between">
+                              <div className="flex items-start justify-between gap-2 flex-wrap">
                                 <div>
-                                  <span className="font-black text-xs text-gray-900 dark:text-white">
-                                    PO #{po.po_number}
-                                  </span>
-                                  <p className="text-[11px] text-gray-500">
-                                    Vendor: <span className="font-bold text-gray-700 dark:text-gray-300">{po.vendor}</span> &bull; PO Date: {po.po_date || "N/A"}
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-black text-xs text-gray-900 dark:text-white">
+                                      {po.po_number}
+                                    </span>
+                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${getPoStatusBadgeClass(po.status)}`}>
+                                      {po.status}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-gray-500 mt-0.5">
+                                    Vendor: <span className="font-bold text-gray-700 dark:text-gray-300">{po.vendor}</span>
+                                    {" "}&bull; PO Date: {po.po_date || "N/A"}
+                                    {po.po_released_date && (
+                                      <> &bull; Released: <span className="font-semibold text-emerald-700 dark:text-emerald-400">{po.po_released_date}</span></>
+                                    )}
                                   </p>
                                 </div>
-                                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                  Promised: {po.promised_qty} {selectedDetailItem.uom}
-                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    Ordered: {po.promised_qty} {selectedDetailItem.uom}
+                                  </span>
+                                  {typeof po.received_qty === "number" && po.received_qty > 0 && (
+                                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      Recv: {po.received_qty} {selectedDetailItem.uom}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
 
                               {/* Schedules Delivery Timeline */}
@@ -1843,15 +1893,20 @@ export default function NpdSkuSupplyChainTracker({
                                   {po.schedules.map((s, sIdx) => (
                                     <div
                                       key={sIdx}
-                                      className="flex items-center justify-between p-2 rounded-lg bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 text-[11px]"
+                                      className="flex items-center justify-between gap-2 flex-wrap p-2 rounded-lg bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 text-[11px]"
                                     >
                                       <div>
                                         <span className="font-bold text-gray-900 dark:text-white">
-                                          Part {s.part_no}: {s.planned_qty} {selectedDetailItem.uom}
+                                          {s.delivery_label || `Part ${s.part_no}`}: {s.planned_qty} {selectedDetailItem.uom}
                                         </span>
                                         <span className="text-gray-400 ml-2">
                                           (Recv: {s.received_qty} &bull; Pending: {s.pending_qty})
                                         </span>
+                                        {s.gate_entry_no && (
+                                          <span className="ml-2 px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                            {s.gate_entry_no}
+                                          </span>
+                                        )}
                                       </div>
                                       <div className="flex items-center gap-2">
                                         <span className="text-gray-500">
@@ -1859,7 +1914,7 @@ export default function NpdSkuSupplyChainTracker({
                                         </span>
                                         <span
                                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                            s.status === "Completed"
+                                            s.status === "Completed" || s.status === "Inward Received"
                                               ? "bg-emerald-100 text-emerald-800"
                                               : s.status === "In-Transit"
                                               ? "bg-blue-100 text-blue-800"
@@ -1870,6 +1925,45 @@ export default function NpdSkuSupplyChainTracker({
                                         >
                                           {s.status}
                                         </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Gate Entry / GRN / Purchase Booking Receipts */}
+                              {po.receipts && po.receipts.length > 0 && (
+                                <div className="space-y-1.5 pt-2 border-t border-gray-200 dark:border-gray-700">
+                                  <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                                    Receiving, GRN &amp; Booking Traceability:
+                                  </span>
+                                  {po.receipts.map((rc, rIdx) => (
+                                    <div
+                                      key={rIdx}
+                                      className="p-2 rounded-lg bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50 text-[11px] flex items-center justify-between gap-2 flex-wrap"
+                                    >
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="font-bold text-emerald-800 dark:text-emerald-300">
+                                          Gate Entry: {rc.ge_no}
+                                        </span>
+                                        {rc.received_qty !== null && (
+                                          <span className="text-gray-600 dark:text-gray-300 font-semibold">
+                                            ({rc.received_qty} {selectedDetailItem.uom})
+                                          </span>
+                                        )}
+                                        {rc.ge_date && <span className="text-gray-400">&bull; {rc.ge_date}</span>}
+                                      </div>
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        {rc.grn_number && (
+                                          <span className="px-2 py-0.5 rounded bg-teal-100 dark:bg-teal-900/50 text-teal-800 dark:text-teal-200 font-bold text-[10px]">
+                                            GRN: {rc.grn_number}{rc.grn_date ? ` (${rc.grn_date})` : ""}
+                                          </span>
+                                        )}
+                                        {rc.pb_number && (
+                                          <span className="px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 font-bold text-[10px]">
+                                            Booked: {rc.pb_number}{rc.pb_date ? ` (${rc.pb_date})` : ""}
+                                          </span>
+                                        )}
                                       </div>
                                     </div>
                                   ))}
