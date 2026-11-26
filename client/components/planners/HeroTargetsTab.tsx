@@ -4587,7 +4587,7 @@ export default function HeroTargetsTab() {
 
       {/* ── Download Template Dialog ── */}
       <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <div className="flex items-center gap-2">
               <div className="p-2 bg-primary/10 rounded-lg text-primary">
@@ -4644,9 +4644,12 @@ export default function HeroTargetsTab() {
                   </Button>
                 </div>
 
-                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
                   {templateMonths.map((item) => {
                     const isSelected = selectedTemplateMonths.includes(item.month);
+                    const cleanMonthName = item.month_name
+                      .replace(/\s*\(New Month\)/gi, "")
+                      .trim();
                     return (
                       <div
                         key={item.month}
@@ -4663,13 +4666,13 @@ export default function HeroTargetsTab() {
                           }
                         }}
                         className={cn(
-                          "flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer",
+                          "flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer gap-3",
                           isSelected
                             ? "bg-primary/5 border-primary/40 shadow-xs"
                             : "bg-background hover:bg-muted/50 border-border",
                         )}
                       >
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
                           <Checkbox
                             id={`tpl-month-${item.month}`}
                             checked={isSelected}
@@ -4687,33 +4690,51 @@ export default function HeroTargetsTab() {
                             }}
                             onClick={(e) => e.stopPropagation()}
                           />
-                          <div>
-                            <div className="flex items-center gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <span className="text-sm font-semibold text-foreground">
-                                {item.month_name}
+                                {cleanMonthName}
                               </span>
                               {item.is_current_month && (
-                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300 shrink-0 whitespace-nowrap">
                                   Current
                                 </span>
                               )}
+                              {item.is_new_month && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300 border border-purple-200 dark:border-purple-800 shrink-0 whitespace-nowrap">
+                                  New Month (Rev 0)
+                                </span>
+                              )}
                             </div>
-                            <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-2">
-                              <span>
-                                Latest:{" "}
-                                <strong className="font-medium text-foreground">
-                                  Rev {item.latest_revision}
-                                </strong>{" "}
-                                ({item.is_locked ? "Locked 🔒" : "Draft ✏️"})
-                              </span>
-                              <span>•</span>
-                              <span>{item.sku_count} targeted SKUs</span>
-                            </div>
+                            {item.is_new_month ? (
+                              <div className="text-[11px] text-muted-foreground mt-0.5">
+                                Starts at Revision 0 with sample format row
+                              </div>
+                            ) : (
+                              <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-2 flex-wrap">
+                                <span>
+                                  Latest:{" "}
+                                  <strong className="font-medium text-foreground">
+                                    Rev {item.latest_revision}
+                                  </strong>{" "}
+                                  ({item.is_locked ? "Locked 🔒" : "Draft ✏️"})
+                                </span>
+                                <span>•</span>
+                                <span>{item.sku_count} targeted SKUs</span>
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        <div className="text-right pl-2">
-                          <span className="text-[11px] font-semibold px-2 py-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                        <div className="text-right pl-3 shrink-0">
+                          <span
+                            className={cn(
+                              "text-[11px] font-semibold px-2.5 py-1 rounded border whitespace-nowrap inline-flex items-center",
+                              item.is_new_month
+                                ? "bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300 border-purple-300 dark:border-purple-800"
+                                : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800",
+                            )}
+                          >
                             Template Rev: {item.target_revision}
                           </span>
                         </div>

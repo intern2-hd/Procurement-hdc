@@ -402,20 +402,64 @@ def _bulk_upsert_hero(payload):
         db.session.execute(stmt)
 
 
+def _floor_int_qty(val):
+    """
+    Parse a quantity value, always taking the floor integer value as float.
+    E.g. 4.6 -> 4.0, 10.9 -> 10.0, 0.9 -> 0.0, '5.8' -> 5.0
+    """
+    if val is None or str(val).strip().lower() in ["nan", "none", "null", ""]:
+        return 0.0
+    try:
+        f_val = float(str(val).strip())
+        return float(math.floor(f_val))
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _format_date_dd_mm_yyyy(d):
+    """
+    Format any date, datetime, or string strictly into DD-MM-YYYY without time.
+    E.g. date(2026, 11, 20) -> "20-11-2026", "2026-11-20 00:00:00" -> "20-11-2026".
+    """
+    if not d:
+        return ""
+    from datetime import datetime, date
+
+    if isinstance(d, (datetime, date)):
+        return d.strftime("%d-%m-%Y")
+    s = str(d).strip()
+    if " " in s:
+        s = s.split()[0].strip()
+    if "T" in s:
+        s = s.split("T")[0].strip()
+    if ":" in s:
+        s = s.replace(":", "-")
+    m_iso = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$", s)
+    if m_iso:
+        yyyy, mm, dd = m_iso.groups()
+        return f"{int(dd):02d}-{int(mm):02d}-{yyyy}"
+    m_dmy = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$", s)
+    if m_dmy:
+        dd, mm, yyyy = m_dmy.groups()
+        return f"{int(dd):02d}-{int(mm):02d}-{yyyy}"
+    return s
+
+
 def _parse_all_ready_dates(val):
     """
     Parse a string or date object into a list of datetime.date objects.
     Enforces Indian date format standard DD-MM-YYYY (e.g. 02-03-2026 is 2nd March 2026).
     Supports multiple comma-separated split dates (e.g. "15-03-2026, 30-03-2026").
+    Robustly handles time components like "20-11-2026 00:00:00", "20:11:2026 00:00:00", and colon separators.
     """
     if not val or str(val).strip().lower() in ["nan", "none", "null", ""]:
         return []
-    from datetime import datetime, timedelta, date, date
+    from datetime import datetime, date
 
-    if isinstance(val, date):
-        return [val]
     if isinstance(val, datetime):
         return [val.date()]
+    if isinstance(val, date):
+        return [val]
 
     val_str = str(val).strip()
     tokens = [t.strip() for t in val_str.split(",") if t.strip()]
@@ -432,13 +476,25 @@ def _parse_all_ready_dates(val):
     ]
 
     for token in tokens:
+        t_clean = token.strip()
+        # Discard time component if present, e.g. "20-11-2026 00:00:00" -> "20-11-2026"
+        if " " in t_clean:
+            t_clean = t_clean.split()[0].strip()
+        if "T" in t_clean:
+            t_clean = t_clean.split("T")[0].strip()
+
+        # Handle colon-separated date parts like "20:11:2026" or "2026:11:20"
+        if ":" in t_clean:
+            t_clean = t_clean.replace(":", "-")
+
         d_obj = None
         for fmt in date_formats:
             try:
-                d_obj = datetime.strptime(token, fmt).date()
+                d_obj = datetime.strptime(t_clean, fmt).date()
                 break
             except ValueError:
                 continue
+
         if d_obj:
             parsed_dates.append(d_obj)
 
@@ -1005,8 +1061,8 @@ def save_hero_targets(user_id, user_role):
         r_date_val = t.get("ready_by_date")
         sku_val = t.get("sku")
         ch_val = t.get("channel")
-        sqty = float(t.get("sales_qty", 0))
-        iqty = float(t.get("inventory_qty", 0))
+        sqty = _floor_int_qty(t.get("sales_qty", 0))
+        iqty = _floor_int_qty(t.get("inventory_qty", 0))
 
         asp_raw = t.get("asp")
         try:
@@ -1108,8 +1164,8 @@ def save_hero_targets(user_id, user_role):
     for t in targets:
         sku = t.get("sku")
         channel = t.get("channel")
-        sqty = float(t.get("sales_qty", 0))
-        iqty = float(t.get("inventory_qty", 0))
+        sqty = _floor_int_qty(t.get("sales_qty", 0))
+        iqty = _floor_int_qty(t.get("inventory_qty", 0))
         asp_val = float(t.get("asp", 0))
         priority_str = t.get("priority", "NORMAL")
         r_date_val = t.get("ready_by_date")
@@ -1840,8 +1896,38 @@ def get_template_months(user_id, user_role):
                     "target_revision": target_rev,
                     "sku_count": sku_count,
                     "is_current_month": (m == cur_m),
+                    "is_new_month": False,
                 }
             )
+
+        # Append next upcoming month as "New Month" (starting at Revision 0)
+        if eligible_months:
+            highest_m = max(eligible_months)
+            try:
+                h_year, h_month = map(int, highest_m.split("-"))
+                if h_month == 12:
+                    next_m_str = f"{h_year + 1:04d}-01"
+                else:
+                    next_m_str = f"{h_year:04d}-{h_month + 1:02d}"
+                next_dt = datetime.strptime(next_m_str, "%Y-%m")
+                next_m_name = next_dt.strftime("%B %Y")
+            except Exception:
+                next_m_str = ""
+                next_m_name = ""
+
+            if next_m_str:
+                result.append(
+                    {
+                        "month": next_m_str,
+                        "month_name": next_m_name,
+                        "latest_revision": 0,
+                        "is_locked": False,
+                        "target_revision": 0,
+                        "sku_count": 0,
+                        "is_current_month": False,
+                        "is_new_month": True,
+                    }
+                )
 
         return APIResponse.respond({"months": result}, 200)
     except Exception as e:
@@ -1953,7 +2039,7 @@ def download_hero_targets_template(user_id, user_role):
 
                     dates = sorted(rd_map.get((sku, ch), []))
                     rd_str = (
-                        ", ".join(d.strftime("%d-%m-%Y") for d in dates)
+                        ", ".join(_format_date_dd_mm_yyyy(d) for d in dates)
                         if dates
                         else ""
                     )
@@ -1987,33 +2073,22 @@ def download_hero_targets_template(user_id, user_role):
                     row.extend([inv_str, sales_str, prio, rd_str, asp_str])
                 all_rows.append(row)
         else:
-            # If no targets exist for this month yet, populate with active candidate SKUs
-            active_products = (
-                db.session.query(Product.sku, Product.asp)
-                .filter(
-                    (Product.type == TypeEnum.finished_goods)
-                    | (Product.is_bundle == True)
-                )
-                .filter(Product.status == ProductStatusEnum.active)
-                .order_by(Product.sku)
-                .all()
+            # For new month (or months with no targets yet), provide only the sample SKU row demonstrating system format
+            sample_m_parts = m.split("-")
+            sample_dd_mm_yyyy = (
+                f"15-{sample_m_parts[1]}-{sample_m_parts[0]}"
+                if len(sample_m_parts) == 2
+                else "15-11-2026"
             )
-            if active_products:
-                for p in active_products:
-                    asp_val = float(p.asp or 0)
-                    asp_str = (
-                        str(int(asp_val)) if asp_val.is_integer() else str(asp_val)
-                    )
-                    row = [p.sku, m, str(target_rev)]
-                    for _ in HERO_CHANNELS:
-                        row.extend(["0", "0", "NORMAL", "", asp_str])
-                    all_rows.append(row)
-            else:
-                # Sample row fallback
-                row = ["HDC-EXAMPLE-001", m, str(target_rev)]
-                for _ in HERO_CHANNELS:
-                    row.extend(["0", "0", "NORMAL", "", "0"])
-                all_rows.append(row)
+            sample_row = ["SAMPLE-SKU-001", m, str(target_rev)]
+            for ch in HERO_CHANNELS:
+                if ch == "Shopify":
+                    sample_row.extend(["100", "100", "HERO", sample_dd_mm_yyyy, "499"])
+                elif ch == "Blinkit":
+                    sample_row.extend(["50", "50", "NORMAL", sample_dd_mm_yyyy, "499"])
+                else:
+                    sample_row.extend(["0", "0", "NORMAL", "", "499"])
+            all_rows.append(sample_row)
 
     out = StringIO()
     writer = csv.writer(out)
@@ -2135,18 +2210,12 @@ def bulk_upload_hero_targets(user_id, user_role):
             ).strip()
 
             if raw_sales and raw_sales.lower() != "nan":
-                try:
-                    if float(raw_sales) > 0:
-                        return True
-                except ValueError:
-                    pass
+                if _floor_int_qty(raw_sales) > 0:
+                    return True
 
             if raw_inv and raw_inv.lower() != "nan":
-                try:
-                    if float(raw_inv) > 0:
-                        return True
-                except ValueError:
-                    pass
+                if _floor_int_qty(raw_inv) > 0:
+                    return True
 
             if raw_rd and raw_rd.lower() != "nan":
                 return True
@@ -2165,11 +2234,12 @@ def bulk_upload_hero_targets(user_id, user_role):
             200,
         )
 
-    # Uppercase the SKUs from the actionable rows in the file
+    # Uppercase the SKUs from the actionable rows in the file, ignoring sample template rows
     skus_in_file = [
         str(x).strip().upper()
         for x in df["sku"].dropna().unique().tolist()
         if str(x).strip()
+        and not str(x).strip().upper().startswith(("SAMPLE", "EXAMPLE"))
     ]
 
     from core.models.product.product import Product, ProductStatusEnum
@@ -2256,6 +2326,9 @@ def bulk_upload_hero_targets(user_id, user_role):
         if not sku and not month:
             continue
 
+        if sku.startswith(("SAMPLE", "EXAMPLE")):
+            continue
+
         if not sku or not month:
             validation_errors.append(f"Row {idx + 2}: SKU and Month are required.")
             continue
@@ -2325,12 +2398,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                 row.get(f"{ch_lower}_sales") or row.get(ch_lower) or ""
             ).strip()
             raw_asp = str(row.get(f"{ch_lower}_asp") or "").strip()
-            sqty = 0.0
-            if raw_sales and raw_sales.lower() != "nan":
-                try:
-                    sqty = float(raw_sales)
-                except ValueError:
-                    sqty = 0.0
+            sqty = _floor_int_qty(raw_sales)
 
             # Guard: validate ASP > 0 when sales target is set (> 0)
             if sqty > 0:
@@ -2349,12 +2417,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                     )
 
             raw_inv = str(row.get(f"{ch_lower}_inventory") or "").strip()
-            new_iqty = 0.0
-            if raw_inv and raw_inv.lower() != "nan":
-                try:
-                    new_iqty = float(raw_inv)
-                except ValueError:
-                    new_iqty = 0.0
+            new_iqty = _floor_int_qty(raw_inv)
             old_target = existing_target_map.get((month, rev_val, sku, ch))
             if not old_target and rev_val > 0:
                 old_target = existing_target_map.get((month, rev_val - 1, sku, ch))
@@ -2492,6 +2555,9 @@ def bulk_upload_hero_targets(user_id, user_role):
         if not sku or not month:
             continue
 
+        if sku.startswith(("SAMPLE", "EXAMPLE")):
+            continue
+
         rev_val = int(float(rev_raw)) if rev_raw and rev_raw.lower() != "nan" else 0
         asp = asp_map.get(sku, 0)
         row_had_value = False
@@ -2523,13 +2589,9 @@ def bulk_upload_hero_targets(user_id, user_role):
             ):
                 continue
 
-            sqty = 0.0
-            iqty = 0.0
+            sqty = _floor_int_qty(raw_sales)
+            iqty = _floor_int_qty(raw_inv)
             ch_asp = 0.0
-            if raw_sales and raw_sales.lower() != "nan":
-                sqty = float(raw_sales)
-            if raw_inv and raw_inv.lower() != "nan":
-                iqty = float(raw_inv)
             if raw_asp and raw_asp.lower() != "nan":
                 try:
                     ch_asp = float(raw_asp)
