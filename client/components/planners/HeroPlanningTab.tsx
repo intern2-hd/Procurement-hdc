@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useRef, useCallback } from "react";
+import React, {
+  useEffect,
+  useState,
+  useMemo,
+  useRef,
+  useCallback,
+  useTransition,
+} from "react";
 import { format } from "date-fns";
 import {
   HeroPlannerService,
@@ -32,6 +39,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Sheet,
   SheetContent,
@@ -73,6 +81,8 @@ import {
   ChevronRight,
   History,
   ArrowRight,
+  SlidersHorizontal,
+  RotateCcw,
 } from "lucide-react";
 
 // ── Helper Formatter ────────────────────────────────────────────────────────
@@ -137,7 +147,7 @@ const RowInput = React.memo(function RowInput({
 
 // ── Priority Icon ───────────────────────────────────────────────────────────
 
-const PriorityIcon = ({ priority }: { priority?: string }) => {
+const PriorityIcon = React.memo(({ priority }: { priority?: string }) => {
   if (priority === "DIAMOND") {
     return (
       <span title="Diamond Priority">
@@ -153,193 +163,200 @@ const PriorityIcon = ({ priority }: { priority?: string }) => {
     );
   }
   return null;
-};
+});
 
 // ── Product Hover Preview Card ──────────────────────────────────────────────
 
-const ProductImageHover = ({
-  sku,
-  name,
-  imageUrl,
-  priority,
-  isBundle,
-}: {
-  sku: string;
-  name?: string;
-  imageUrl?: string | null;
-  priority?: string;
-  isBundle?: boolean;
-}) => (
-  <HoverCard openDelay={150}>
-    <HoverCardTrigger asChild>
-      <div className="flex items-center gap-1 cursor-help group">
-        <span className="font-bold font-mono text-xs group-hover:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
-          {sku}
-        </span>
-        {priority && <PriorityIcon priority={priority} />}
-        {isBundle && (
-          <Badge variant="secondary" className="text-[9px] px-1 py-0 h-3.5">
-            Bundle
-          </Badge>
-        )}
-      </div>
-    </HoverCardTrigger>
-    <HoverCardContent className="w-64 p-2 z-50">
-      {imageUrl ? (
-        <div className="space-y-2">
-          <img
-            src={imageUrl}
-            alt={sku}
-            className="h-60 w-60 object-cover rounded-md border"
-            onError={(e) => {
-              (e.target as HTMLImageElement).src =
-                "https://placehold.co/240x240/27272a/71717a?text=No+Image";
-            }}
-          />
-          {name && (
-            <p className="text-[10px] text-center font-medium text-muted-foreground truncate">
-              {name}
-            </p>
+const ProductImageHover = React.memo(
+  ({
+    sku,
+    name,
+    imageUrl,
+    priority,
+    isBundle,
+  }: {
+    sku: string;
+    name?: string;
+    imageUrl?: string | null;
+    priority?: string;
+    isBundle?: boolean;
+  }) => (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <div className="flex items-center gap-1 cursor-help group">
+          <span className="font-bold font-mono text-xs group-hover:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
+            {sku}
+          </span>
+          {priority && <PriorityIcon priority={priority} />}
+          {isBundle && (
+            <Badge variant="secondary" className="text-[9px] px-1 py-0 h-3.5">
+              Bundle
+            </Badge>
           )}
         </div>
-      ) : (
-        <div className="flex flex-col items-center justify-center h-40 w-full bg-muted/30 rounded-md border border-dashed">
-          <Package2 className="h-8 w-8 text-muted-foreground/20 mb-2" />
-          <p className="text-xs text-muted-foreground">No Preview Available</p>
-        </div>
-      )}
-    </HoverCardContent>
-  </HoverCard>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-64 p-2 z-50">
+        {imageUrl ? (
+          <div className="space-y-2">
+            <img
+              src={imageUrl}
+              alt={sku}
+              className="h-60 w-60 object-cover rounded-md border"
+              onError={(e) => {
+                (e.target as HTMLImageElement).src =
+                  "https://placehold.co/240x240/27272a/71717a?text=No+Image";
+              }}
+            />
+            {name && (
+              <p className="text-[10px] text-center font-medium text-muted-foreground truncate">
+                {name}
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center h-40 w-full bg-muted/30 rounded-md border border-dashed">
+            <Package2 className="h-8 w-8 text-muted-foreground/20 mb-2" />
+            <p className="text-xs text-muted-foreground">No Preview Available</p>
+          </div>
+        )}
+      </HoverCardContent>
+    </HoverCard>
+  ),
 );
 
 // ── In-Transit Quantity Tooltip (strictly filtered by procurement type) ─────
 
-const InTransitHover = ({
-  type,
-  item,
-}: {
-  type: "procured" | "inhouse" | "raw_materials";
-  item: {
-    committed_qty?: number;
-    open_po_qty?: number;
-    pr_pending_qty?: number;
-    ticket_pending_qty?: number;
-    ticket_requested_qty?: number;
-    ticket_completion_qty?: number;
-    open_pl_qty?: number;
-    purchase_list_pending_qty?: number;
-    purchase_list_requested_qty?: number;
-    purchase_list_purchased_qty?: number;
-    po_numbers?: string[];
-  };
-}) => {
-  const total = item.committed_qty || 0;
-  return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
-        <span
-          className={cn(
-            "cursor-help font-medium font-mono text-xs",
-            total > 0
-              ? "text-blue-600 dark:text-blue-400 underline decoration-dotted underline-offset-4"
-              : "text-muted-foreground/60",
-          )}
-        >
-          {total.toLocaleString("en-IN")}
-        </span>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-56 p-2.5 z-50 text-xs space-y-1.5 shadow-md">
-        <div className="font-semibold border-b pb-1 flex justify-between items-center">
-          <span>In-Transit Breakdown</span>
-          <span className="text-primary font-bold">
+const InTransitHover = React.memo(
+  ({
+    type,
+    item,
+  }: {
+    type: "procured" | "inhouse" | "raw_materials";
+    item: {
+      committed_qty?: number;
+      open_po_qty?: number;
+      pr_pending_qty?: number;
+      ticket_pending_qty?: number;
+      ticket_requested_qty?: number;
+      ticket_completion_qty?: number;
+      open_pl_qty?: number;
+      purchase_list_pending_qty?: number;
+      purchase_list_requested_qty?: number;
+      purchase_list_purchased_qty?: number;
+      po_numbers?: string[];
+    };
+  }) => {
+    const total = item.committed_qty || 0;
+    return (
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <span
+            className={cn(
+              "cursor-help font-medium font-mono text-xs",
+              total > 0
+                ? "text-blue-600 dark:text-blue-400 underline decoration-dotted underline-offset-4"
+                : "text-muted-foreground/60",
+            )}
+          >
             {total.toLocaleString("en-IN")}
           </span>
-        </div>
-        <div className="space-y-1.5 text-[11px]">
-          {type === "procured" && (
-            <>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Open PO Balance:</span>
-                <span className="font-medium text-foreground">
-                  {(item.open_po_qty || 0).toLocaleString("en-IN")}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Pending PRs:</span>
-                <span className="font-medium text-foreground">
-                  {(item.pr_pending_qty || 0).toLocaleString("en-IN")}
-                </span>
-              </div>
-              {item.po_numbers && item.po_numbers.length > 0 && (
-                <div
-                  className="text-[10px] text-muted-foreground pt-1 border-t truncate"
-                  title={item.po_numbers.join(", ")}
-                >
-                  POs: {item.po_numbers.slice(0, 3).join(", ")}
-                  {item.po_numbers.length > 3 ? "..." : ""}
-                </div>
-              )}
-            </>
-          )}
-          {type === "inhouse" && (
-            <div className="space-y-1">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Open Tickets Pending:</span>
-                <span className="font-bold text-foreground">
-                  {(item.ticket_pending_qty || 0).toLocaleString("en-IN")}
-                </span>
-              </div>
-              {((item.ticket_requested_qty || 0) > 0 ||
-                (item.ticket_completion_qty || 0) > 0) && (
-                <div className="flex justify-between text-[10px] text-muted-foreground border-t pt-1">
-                  <span>
-                    Req: {(item.ticket_requested_qty || 0).toLocaleString("en-IN")}
-                  </span>
-                  <span>
-                    Completed:{" "}
-                    {(item.ticket_completion_qty || 0).toLocaleString("en-IN")}
+        </HoverCardTrigger>
+        <HoverCardContent className="w-56 p-2.5 z-50 text-xs space-y-1.5 shadow-md">
+          <div className="font-semibold border-b pb-1 flex justify-between items-center">
+            <span>In-Transit Breakdown</span>
+            <span className="text-primary font-bold">
+              {total.toLocaleString("en-IN")}
+            </span>
+          </div>
+          <div className="space-y-1.5 text-[11px]">
+            {type === "procured" && (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Open PO Balance:</span>
+                  <span className="font-medium text-foreground">
+                    {(item.open_po_qty || 0).toLocaleString("en-IN")}
                   </span>
                 </div>
-              )}
-            </div>
-          )}
-          {type === "raw_materials" && (
-            <div className="space-y-1">
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Open PL Pending:</span>
-                <span className="font-bold text-foreground">
-                  {(
-                    item.open_pl_qty ||
-                    item.purchase_list_pending_qty ||
-                    item.committed_qty ||
-                    0
-                  ).toLocaleString("en-IN")}
-                </span>
-              </div>
-              {((item.purchase_list_requested_qty || 0) > 0 ||
-                (item.purchase_list_purchased_qty || 0) > 0) && (
-                <div className="flex justify-between text-[10px] text-muted-foreground border-t pt-1">
-                  <span>
-                    Req:{" "}
-                    {(item.purchase_list_requested_qty || 0).toLocaleString(
-                      "en-IN",
-                    )}
-                  </span>
-                  <span>
-                    Purchased:{" "}
-                    {(item.purchase_list_purchased_qty || 0).toLocaleString(
-                      "en-IN",
-                    )}
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Pending PRs:</span>
+                  <span className="font-medium text-foreground">
+                    {(item.pr_pending_qty || 0).toLocaleString("en-IN")}
                   </span>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-      </HoverCardContent>
-    </HoverCard>
-  );
-};
+                {item.po_numbers && item.po_numbers.length > 0 && (
+                  <div
+                    className="text-[10px] text-muted-foreground pt-1 border-t truncate"
+                    title={item.po_numbers.join(", ")}
+                  >
+                    POs: {item.po_numbers.slice(0, 3).join(", ")}
+                    {item.po_numbers.length > 3 ? "..." : ""}
+                  </div>
+                )}
+              </>
+            )}
+            {type === "inhouse" && (
+              <div className="space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">
+                    Open Tickets Pending:
+                  </span>
+                  <span className="font-bold text-foreground">
+                    {(item.ticket_pending_qty || 0).toLocaleString("en-IN")}
+                  </span>
+                </div>
+                {((item.ticket_requested_qty || 0) > 0 ||
+                  (item.ticket_completion_qty || 0) > 0) && (
+                  <div className="flex justify-between text-[10px] text-muted-foreground border-t pt-1">
+                    <span>
+                      Req:{" "}
+                      {(item.ticket_requested_qty || 0).toLocaleString("en-IN")}
+                    </span>
+                    <span>
+                      Completed:{" "}
+                      {(item.ticket_completion_qty || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+            {type === "raw_materials" && (
+              <div className="space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Open PL Pending:</span>
+                  <span className="font-bold text-foreground">
+                    {(
+                      item.open_pl_qty ||
+                      item.purchase_list_pending_qty ||
+                      item.committed_qty ||
+                      0
+                    ).toLocaleString("en-IN")}
+                  </span>
+                </div>
+                {((item.purchase_list_requested_qty || 0) > 0 ||
+                  (item.purchase_list_purchased_qty || 0) > 0) && (
+                  <div className="flex justify-between text-[10px] text-muted-foreground border-t pt-1">
+                    <span>
+                      Req:{" "}
+                      {(item.purchase_list_requested_qty || 0).toLocaleString(
+                        "en-IN",
+                      )}
+                    </span>
+                    <span>
+                      Purchased:{" "}
+                      {(item.purchase_list_purchased_qty || 0).toLocaleString(
+                        "en-IN",
+                      )}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </HoverCardContent>
+      </HoverCard>
+    );
+  },
+);
 
 // ── Shared Chrome for Derivation Tooltips (like bundle-sku page) ────────────
 
@@ -430,110 +447,335 @@ const TipFooter = ({ children }: { children: React.ReactNode }) => (
 
 // ── Target Derivation Hover & Sidebar Trigger ───────────────────────────────
 
-const TargetDerivationHover = ({
-  item,
-  onOpenChanges,
-}: {
-  item: HeroPlanningItem | any;
-  onOpenChanges: (sku: string | null, name?: string | null) => void;
-}) => {
-  const target = item.total_target ?? item.total_required ?? 0;
-  const delta = item.target_delta;
-  const hasChanges =
-    item.has_target_changes || (delta !== undefined && delta !== 0);
-  const isRm =
-    !item.month_targets &&
-    (item.total_required !== undefined || item.available_stock !== undefined);
+const TargetDerivationHover = React.memo(
+  ({
+    item,
+    onOpenChanges,
+  }: {
+    item: HeroPlanningItem | any;
+    onOpenChanges: (sku: string | null, name?: string | null) => void;
+  }) => {
+    const target = item.total_target ?? item.total_required ?? 0;
+    const delta = item.target_delta;
+    const hasChanges =
+      item.has_target_changes || (delta !== undefined && delta !== 0);
+    const isRm =
+      !item.month_targets &&
+      (item.total_required !== undefined || item.available_stock !== undefined);
 
-  const monthEntries = Object.entries(item.month_targets || {}).filter(
-    ([_, q]) => (q as number) > 0,
-  );
-  const breakdowns = (item.target_breakdown || item.breakdown || []) as any[];
+    const monthEntries = Object.entries(item.month_targets || {}).filter(
+      ([_, q]) => (q as number) > 0,
+    );
+    const breakdowns = (item.target_breakdown || item.breakdown || []) as any[];
 
-  return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
-        <div
-          className="flex flex-col items-end gap-0.5 cursor-pointer select-none group/target"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenChanges(item.sku, item.name);
-          }}
-          title="Click to view target changes history"
-        >
-          <span className="font-semibold text-xs font-mono group-hover/target:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
-            {Number(target.toFixed(2)).toLocaleString("en-IN")}
-          </span>
-          {hasChanges ? (
-            <span
-              className={cn(
-                "inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[10px] font-mono font-medium transition-all group-hover/target:scale-105 border",
-                delta !== undefined && delta > 0
-                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
-                  : delta !== undefined && delta < 0
-                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
-                    : "bg-muted text-muted-foreground border-border",
-              )}
-            >
-              <History className="h-2.5 w-2.5 inline" />
-              <span>
-                {delta !== undefined
-                  ? `${delta > 0 ? "+" : ""}${Number(
-                      delta.toFixed(2),
-                    ).toLocaleString("en-IN")}`
-                  : "Δ Changes"}
+    return (
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <div
+            className="flex flex-col items-end gap-0.5 cursor-pointer select-none group/target"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenChanges(item.sku, item.name);
+            }}
+            title="Click to view target changes history"
+          >
+            <span className="font-semibold text-xs font-mono group-hover/target:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
+              {Number(target.toFixed(2)).toLocaleString("en-IN")}
+            </span>
+            {hasChanges ? (
+              <span
+                className={cn(
+                  "inline-flex items-center gap-0.5 px-1 py-0.2 rounded text-[10px] font-mono font-medium transition-all group-hover/target:scale-105 border",
+                  delta !== undefined && delta > 0
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                    : delta !== undefined && delta < 0
+                      ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                      : "bg-muted text-muted-foreground border-border",
+                )}
+              >
+                <History className="h-2.5 w-2.5 inline" />
+                <span>
+                  {delta !== undefined
+                    ? `${delta > 0 ? "+" : ""}${Number(
+                        delta.toFixed(2),
+                      ).toLocaleString("en-IN")}`
+                    : "Δ Changes"}
+                </span>
               </span>
-            </span>
-          ) : (
-            <span className="text-[9px] text-muted-foreground/30 opacity-0 group-hover/target:opacity-100 flex items-center gap-0.5 transition-opacity">
-              <History className="h-2 w-2" /> history
-            </span>
-          )}
-        </div>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
-        <TipShell className="w-[300px]">
-          <TipHeader
-            label={isRm ? "Total Required Qty" : "Total Target Qty"}
-            value={Number(target.toFixed(2)).toLocaleString("en-IN")}
-            sub={item.uom || "pcs"}
-          />
+            ) : (
+              <span className="text-[9px] text-muted-foreground/30 opacity-0 group-hover/target:opacity-100 flex items-center gap-0.5 transition-opacity">
+                <History className="h-2 w-2" /> history
+              </span>
+            )}
+          </div>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+          <TipShell className="w-[300px]">
+            <TipHeader
+              label={isRm ? "Total Required Qty" : "Total Target Qty"}
+              value={Number(target.toFixed(2)).toLocaleString("en-IN")}
+              sub={item.uom || "pcs"}
+            />
 
-          {monthEntries.length > 0 && (
-            <TipSection title="Month-wise split" scroll={monthEntries.length > 6}>
-              {monthEntries.map(([m, q]) => (
-                <TipRow
-                  key={m}
-                  left={formatMonthLabel(m)}
-                  right={`${Number(Number(q).toFixed(2)).toLocaleString(
-                    "en-IN",
-                  )} pcs`}
-                />
-              ))}
-            </TipSection>
-          )}
+            {monthEntries.length > 0 && (
+              <TipSection title="Month-wise split" scroll={monthEntries.length > 6}>
+                {monthEntries.map(([m, q]) => (
+                  <TipRow
+                    key={m}
+                    left={formatMonthLabel(m)}
+                    right={`${Number(Number(q).toFixed(2)).toLocaleString(
+                      "en-IN",
+                    )} pcs`}
+                  />
+                ))}
+              </TipSection>
+            )}
 
-          {breakdowns.length > 0 && (
-            <TipSection title="Required by" scroll={breakdowns.length > 6}>
-              {breakdowns.map((b, idx) => (
-                <TipRow
-                  key={idx}
-                  left={<span className="font-mono">{b.bundle_sku}</span>}
-                  right={
-                    b.bundle_sku === item.sku ? (
-                      <span className="font-semibold">
-                        {Number(
-                          Number(b.component_total).toFixed(2),
-                        ).toLocaleString("en-IN")}{" "}
-                        pcs
+            {breakdowns.length > 0 && (
+              <TipSection title="Required by" scroll={breakdowns.length > 6}>
+                {breakdowns.map((b, idx) => (
+                  <TipRow
+                    key={idx}
+                    left={<span className="font-mono">{b.bundle_sku}</span>}
+                    right={
+                      b.bundle_sku === item.sku ? (
+                        <span className="font-semibold">
+                          {Number(
+                            Number(b.component_total).toFixed(2),
+                          ).toLocaleString("en-IN")}{" "}
+                          pcs
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-muted-foreground">
+                            {b.bom_qty} ×{" "}
+                            {Number(
+                              Number(b.bundle_target || b.target_qty || 0).toFixed(
+                                2,
+                              ),
+                            ).toLocaleString("en-IN")}
+                          </span>
+                          <span className="font-semibold ml-1">
+                            ={" "}
+                            {Number(
+                              Number(b.component_total).toFixed(2),
+                            ).toLocaleString("en-IN")}
+                          </span>
+                        </>
+                      )
+                    }
+                  />
+                ))}
+              </TipSection>
+            )}
+
+            {hasChanges && (
+              <div className="px-3 py-1.5 bg-primary/5 border-t border-primary/20 flex items-center justify-between text-[10px]">
+                <span className="text-muted-foreground flex items-center gap-1">
+                  <History className="h-3 w-3 text-primary inline" /> Target
+                  adjustment:
+                </span>
+                <span
+                  className={cn(
+                    "font-bold font-mono",
+                    delta && delta > 0 ? "text-emerald-600" : "text-rose-600",
+                  )}
+                >
+                  {delta && delta > 0
+                    ? `+${delta.toLocaleString("en-IN")}`
+                    : delta?.toLocaleString("en-IN")}{" "}
+                  pcs
+                </span>
+              </div>
+            )}
+
+            <TipFooter>
+              {isRm
+                ? "Aggregated In-House Production Requirements (BOM leaf)"
+                : "Hero SKU Targets (inventory qty) × BOM qty per unit"}
+            </TipFooter>
+          </TipShell>
+        </HoverCardContent>
+      </HoverCard>
+    );
+  },
+);
+
+// ── Month-Specific Target Derivation Hover (Required By Split per Month) ────
+
+const MonthTargetDerivationHover = React.memo(
+  ({
+    item,
+    month,
+    targetVal,
+  }: {
+    item: HeroPlanningItem | any;
+    month: string;
+    targetVal: number;
+  }) => {
+    if (targetVal <= 0) {
+      return <span className="font-mono text-xs text-muted-foreground/40">0</span>;
+    }
+
+    const breakdowns = (item.target_breakdown ||
+      item.breakdown ||
+      []) as ComponentTargetBreakdown[];
+    const monthBreakdowns = breakdowns
+      .map((b) => {
+        const compQty = b.by_month?.[month] ?? 0;
+        const bundleQty =
+          b.bundle_by_month?.[month] ??
+          (b.bom_qty > 0 ? compQty / b.bom_qty : compQty);
+        return {
+          ...b,
+          monthCompQty: compQty,
+          monthBundleQty: bundleQty,
+        };
+      })
+      .filter((b) => b.monthCompQty > 0);
+
+    const monthLabel = formatMonthLabel(month);
+
+    return (
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <span className="cursor-help font-mono text-xs font-semibold hover:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
+            {Number(targetVal.toFixed(2)).toLocaleString("en-IN")}
+          </span>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+          <TipShell className="w-[300px]">
+            <TipHeader
+              label={`Target · ${monthLabel}`}
+              value={Number(targetVal.toFixed(2)).toLocaleString("en-IN")}
+              sub={item.uom || "pcs"}
+            />
+
+            <TipSection
+              title={`Required by — ${monthLabel}`}
+              scroll={monthBreakdowns.length > 6}
+            >
+              {monthBreakdowns.length > 0 ? (
+                monthBreakdowns.map((b, idx) => (
+                  <TipRow
+                    key={idx}
+                    left={
+                      <span className="font-mono font-medium text-foreground">
+                        {b.bundle_sku}
                       </span>
-                    ) : (
+                    }
+                    right={
+                      b.bundle_sku === item.sku ? (
+                        <span className="font-semibold">
+                          {Number(b.monthCompQty.toFixed(2)).toLocaleString(
+                            "en-IN",
+                          )}{" "}
+                          pcs
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-muted-foreground">
+                            {b.bom_qty} ×{" "}
+                            {Number(b.monthBundleQty.toFixed(2)).toLocaleString(
+                              "en-IN",
+                            )}
+                          </span>
+                          <span className="font-semibold ml-1">
+                            ={" "}
+                            {Number(b.monthCompQty.toFixed(2)).toLocaleString(
+                              "en-IN",
+                            )}
+                          </span>
+                        </>
+                      )
+                    }
+                  />
+                ))
+              ) : (
+                <TipRow
+                  left="Direct Target"
+                  right={
+                    <span className="font-semibold">
+                      {Number(targetVal.toFixed(2)).toLocaleString("en-IN")} pcs
+                    </span>
+                  }
+                />
+              )}
+            </TipSection>
+
+            <TipFooter>
+              Hero SKU Targets (inventory qty) × BOM qty per unit
+            </TipFooter>
+          </TipShell>
+        </HoverCardContent>
+      </HoverCard>
+    );
+  },
+);
+
+// ── Allocated Quantity Derivation Hover ─────────────────────────────────────
+
+const AllocatedDerivationHover = React.memo(
+  ({ item }: { item: HeroPlanningItem | any }) => {
+    const total = item.allocated_qty || 0;
+    const monthEntries = Object.entries(item.allocated_months || {}).filter(
+      ([_, q]) => (q as number) > 0,
+    );
+    const breakdowns = (item.allocated_breakdown || []) as any[];
+
+    if (total <= 0 && monthEntries.length === 0 && breakdowns.length === 0) {
+      return <span className="font-mono text-xs text-muted-foreground/60">0</span>;
+    }
+
+    return (
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <span
+            className={cn(
+              "cursor-help font-mono text-xs font-semibold",
+              total > 0
+                ? "text-emerald-600 dark:text-emerald-400 underline decoration-dotted decoration-muted-foreground/30 underline-offset-4"
+                : "text-muted-foreground/60",
+            )}
+          >
+            {total.toLocaleString("en-IN")}
+          </span>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+          <TipShell className="w-[300px]">
+            <TipHeader
+              label="Allocated Qty"
+              value={total.toLocaleString("en-IN")}
+              sub="pcs"
+            />
+
+            {monthEntries.length > 0 && (
+              <TipSection title="Month-wise split" scroll={monthEntries.length > 6}>
+                {monthEntries.map(([m, q]) => (
+                  <TipRow
+                    key={m}
+                    left={formatMonthLabel(m)}
+                    right={`${Number(Number(q).toFixed(2)).toLocaleString(
+                      "en-IN",
+                    )} pcs`}
+                  />
+                ))}
+              </TipSection>
+            )}
+
+            {breakdowns.length > 0 && (
+              <TipSection title="Contributed by" scroll={breakdowns.length > 6}>
+                {breakdowns.map((b, idx) => (
+                  <TipRow
+                    key={idx}
+                    left={<span className="font-mono">{b.bundle_sku}</span>}
+                    right={
                       <>
                         <span className="text-muted-foreground">
                           {b.bom_qty} ×{" "}
-                          {Number(
-                            Number(b.bundle_target || b.target_qty || 0).toFixed(2),
-                          ).toLocaleString("en-IN")}
+                          {Number(Number(b.bundle_qty).toFixed(2)).toLocaleString(
+                            "en-IN",
+                          )}
                         </span>
                         <span className="font-semibold ml-1">
                           ={" "}
@@ -542,406 +784,312 @@ const TargetDerivationHover = ({
                           ).toLocaleString("en-IN")}
                         </span>
                       </>
-                    )
-                  }
-                />
-              ))}
-            </TipSection>
-          )}
-
-          {hasChanges && (
-            <div className="px-3 py-1.5 bg-primary/5 border-t border-primary/20 flex items-center justify-between text-[10px]">
-              <span className="text-muted-foreground flex items-center gap-1">
-                <History className="h-3 w-3 text-primary inline" /> Target
-                adjustment:
-              </span>
-              <span
-                className={cn(
-                  "font-bold font-mono",
-                  delta && delta > 0 ? "text-emerald-600" : "text-rose-600",
-                )}
-              >
-                {delta && delta > 0
-                  ? `+${delta.toLocaleString("en-IN")}`
-                  : delta?.toLocaleString("en-IN")}{" "}
-                pcs
-              </span>
-            </div>
-          )}
-
-          <TipFooter>
-            {isRm
-              ? "Aggregated In-House Production Requirements (BOM leaf)"
-              : "Hero SKU Targets (inventory qty) × BOM qty per unit"}
-          </TipFooter>
-        </TipShell>
-      </HoverCardContent>
-    </HoverCard>
-  );
-};
-
-// ── Month-Specific Target Derivation Hover (Required By Split per Month) ────
-
-const MonthTargetDerivationHover = ({
-  item,
-  month,
-  targetVal,
-}: {
-  item: HeroPlanningItem | any;
-  month: string;
-  targetVal: number;
-}) => {
-  if (targetVal <= 0) {
-    return <span className="font-mono text-xs text-muted-foreground/40">0</span>;
-  }
-
-  const breakdowns = (item.target_breakdown ||
-    item.breakdown ||
-    []) as ComponentTargetBreakdown[];
-  const monthBreakdowns = breakdowns
-    .map((b) => {
-      const compQty = b.by_month?.[month] ?? 0;
-      const bundleQty =
-        b.bundle_by_month?.[month] ??
-        (b.bom_qty > 0 ? compQty / b.bom_qty : compQty);
-      return {
-        ...b,
-        monthCompQty: compQty,
-        monthBundleQty: bundleQty,
-      };
-    })
-    .filter((b) => b.monthCompQty > 0);
-
-  const monthLabel = formatMonthLabel(month);
-
-  return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
-        <span className="cursor-help font-mono text-xs font-semibold hover:text-primary transition-colors underline decoration-dotted decoration-muted-foreground/30 underline-offset-4">
-          {Number(targetVal.toFixed(2)).toLocaleString("en-IN")}
-        </span>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
-        <TipShell className="w-[300px]">
-          <TipHeader
-            label={`Target · ${monthLabel}`}
-            value={Number(targetVal.toFixed(2)).toLocaleString("en-IN")}
-            sub={item.uom || "pcs"}
-          />
-
-          <TipSection
-            title={`Required by — ${monthLabel}`}
-            scroll={monthBreakdowns.length > 6}
-          >
-            {monthBreakdowns.length > 0 ? (
-              monthBreakdowns.map((b, idx) => (
-                <TipRow
-                  key={idx}
-                  left={
-                    <span className="font-mono font-medium text-foreground">
-                      {b.bundle_sku}
-                    </span>
-                  }
-                  right={
-                    b.bundle_sku === item.sku ? (
-                      <span className="font-semibold">
-                        {Number(b.monthCompQty.toFixed(2)).toLocaleString("en-IN")}{" "}
-                        pcs
-                      </span>
-                    ) : (
-                      <>
-                        <span className="text-muted-foreground">
-                          {b.bom_qty} ×{" "}
-                          {Number(b.monthBundleQty.toFixed(2)).toLocaleString(
-                            "en-IN",
-                          )}
-                        </span>
-                        <span className="font-semibold ml-1">
-                          ={" "}
-                          {Number(b.monthCompQty.toFixed(2)).toLocaleString(
-                            "en-IN",
-                          )}
-                        </span>
-                      </>
-                    )
-                  }
-                />
-              ))
-            ) : (
-              <TipRow
-                left="Direct Target"
-                right={
-                  <span className="font-semibold">
-                    {Number(targetVal.toFixed(2)).toLocaleString("en-IN")} pcs
-                  </span>
-                }
-              />
+                    }
+                  />
+                ))}
+              </TipSection>
             )}
-          </TipSection>
 
-          <TipFooter>Hero SKU Targets (inventory qty) × BOM qty per unit</TipFooter>
-        </TipShell>
-      </HoverCardContent>
-    </HoverCard>
-  );
-};
-
-// ── Allocated Quantity Derivation Hover ─────────────────────────────────────
-
-const AllocatedDerivationHover = ({ item }: { item: HeroPlanningItem | any }) => {
-  const total = item.allocated_qty || 0;
-  const monthEntries = Object.entries(item.allocated_months || {}).filter(
-    ([_, q]) => (q as number) > 0,
-  );
-  const breakdowns = (item.allocated_breakdown || []) as any[];
-
-  if (total <= 0 && monthEntries.length === 0 && breakdowns.length === 0) {
-    return <span className="font-mono text-xs text-muted-foreground/60">0</span>;
-  }
-
-  return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
-        <span
-          className={cn(
-            "cursor-help font-mono text-xs font-semibold",
-            total > 0
-              ? "text-emerald-600 dark:text-emerald-400 underline decoration-dotted decoration-muted-foreground/30 underline-offset-4"
-              : "text-muted-foreground/60",
-          )}
-        >
-          {total.toLocaleString("en-IN")}
-        </span>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
-        <TipShell className="w-[300px]">
-          <TipHeader
-            label="Allocated Qty"
-            value={total.toLocaleString("en-IN")}
-            sub="pcs"
-          />
-
-          {monthEntries.length > 0 && (
-            <TipSection title="Month-wise split" scroll={monthEntries.length > 6}>
-              {monthEntries.map(([m, q]) => (
-                <TipRow
-                  key={m}
-                  left={formatMonthLabel(m)}
-                  right={`${Number(Number(q).toFixed(2)).toLocaleString(
-                    "en-IN",
-                  )} pcs`}
-                />
-              ))}
-            </TipSection>
-          )}
-
-          {breakdowns.length > 0 && (
-            <TipSection title="Contributed by" scroll={breakdowns.length > 6}>
-              {breakdowns.map((b, idx) => (
-                <TipRow
-                  key={idx}
-                  left={<span className="font-mono">{b.bundle_sku}</span>}
-                  right={
-                    <>
-                      <span className="text-muted-foreground">
-                        {b.bom_qty} ×{" "}
-                        {Number(Number(b.bundle_qty).toFixed(2)).toLocaleString(
-                          "en-IN",
-                        )}
-                      </span>
-                      <span className="font-semibold ml-1">
-                        ={" "}
-                        {Number(
-                          Number(b.component_total).toFixed(2),
-                        ).toLocaleString("en-IN")}
-                      </span>
-                    </>
-                  }
-                />
-              ))}
-            </TipSection>
-          )}
-
-          <TipFooter>Allocated stock × BOM qty per unit</TipFooter>
-        </TipShell>
-      </HoverCardContent>
-    </HoverCard>
-  );
-};
+            <TipFooter>Allocated stock × BOM qty per unit</TipFooter>
+          </TipShell>
+        </HoverCardContent>
+      </HoverCard>
+    );
+  },
+);
 
 // ── Unallocated Quantity Derivation Hover ───────────────────────────────────
 
-const UnallocatedDerivationHover = ({ item }: { item: HeroPlanningItem | any }) => {
-  const total = item.unallocated_qty || 0;
-  const breakdowns = (item.unallocated_breakdown || []) as any[];
+const UnallocatedDerivationHover = React.memo(
+  ({ item }: { item: HeroPlanningItem | any }) => {
+    const total = item.unallocated_qty || 0;
+    const breakdowns = (item.unallocated_breakdown || []) as any[];
 
-  if (total <= 0 && breakdowns.length === 0) {
-    return <span className="font-mono text-xs text-muted-foreground/60">0</span>;
+    if (total <= 0 && breakdowns.length === 0) {
+      return <span className="font-mono text-xs text-muted-foreground/60">0</span>;
+    }
+
+    return (
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <span
+            className={cn(
+              "cursor-help font-mono text-xs",
+              total > 0
+                ? "font-semibold text-blue-600 dark:text-blue-400 underline decoration-dotted decoration-muted-foreground/30 underline-offset-4"
+                : "text-muted-foreground/60",
+            )}
+          >
+            {total.toLocaleString("en-IN")}
+          </span>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+          <TipShell className="w-[300px]">
+            <TipHeader
+              label="Unallocated Qty"
+              value={total.toLocaleString("en-IN")}
+              sub="pcs · live bucket"
+            />
+
+            {breakdowns.length > 0 && (
+              <TipSection title="Contributed by" scroll={breakdowns.length > 6}>
+                {breakdowns.map((b, idx) => (
+                  <TipRow
+                    key={idx}
+                    left={
+                      <div className="flex flex-col">
+                        <span className="font-mono font-medium">
+                          {b.bundle_sku}
+                        </span>
+                        {b.bundle_name && (
+                          <span
+                            className="text-[10px] text-muted-foreground truncate max-w-[140px]"
+                            title={b.bundle_name}
+                          >
+                            {b.bundle_name}
+                          </span>
+                        )}
+                      </div>
+                    }
+                    right={
+                      b.bundle_sku === "Godown Stock" ? (
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                          {Number(
+                            Number(b.component_total).toFixed(2),
+                          ).toLocaleString("en-IN")}{" "}
+                          pcs
+                        </span>
+                      ) : (
+                        <>
+                          <span className="text-muted-foreground">
+                            {b.bom_qty} ×{" "}
+                            {Number(Number(b.bundle_qty).toFixed(2)).toLocaleString(
+                              "en-IN",
+                            )}
+                          </span>
+                          <span className="font-semibold ml-1">
+                            ={" "}
+                            {Number(
+                              Number(b.component_total).toFixed(2),
+                            ).toLocaleString("en-IN")}
+                          </span>
+                        </>
+                      )
+                    }
+                  />
+                ))}
+              </TipSection>
+            )}
+
+            <TipFooter>
+              Opening snapshot + warehouse godowns + finished bundle pool
+            </TipFooter>
+          </TipShell>
+        </HoverCardContent>
+      </HoverCard>
+    );
+  },
+);
+
+// ── Live Physical Stock Hover ──────────────────────────────────────────────────
+
+const LiveStockHover = React.memo(({ item }: { item: any }) => {
+  const stock = item.live_stock ?? item.available_stock ?? 0;
+  const bd = item.godown_breakdown;
+  const vinc = item.vinculum_stock;
+
+  const hasGodown =
+    bd &&
+    ((bd.gujarat !== undefined && bd.gujarat !== 0) ||
+      (bd.manufacturing !== undefined && bd.manufacturing !== 0) ||
+      (bd.assembly !== undefined && bd.assembly !== 0));
+  const hasVinculum = vinc !== undefined && vinc !== null;
+
+  if (!hasGodown && !hasVinculum) {
+    return (
+      <span className="font-mono text-xs text-muted-foreground">
+        {Number(stock.toFixed(2)).toLocaleString("en-IN")}
+      </span>
+    );
   }
 
   return (
     <HoverCard openDelay={150}>
       <HoverCardTrigger asChild>
-        <span
-          className={cn(
-            "cursor-help font-mono text-xs",
-            total > 0
-              ? "font-semibold text-blue-600 dark:text-blue-400 underline decoration-dotted decoration-muted-foreground/30 underline-offset-4"
-              : "text-muted-foreground/60",
-          )}
-        >
-          {total.toLocaleString("en-IN")}
-        </span>
-      </HoverCardTrigger>
-      <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
-        <TipShell className="w-[300px]">
-          <TipHeader
-            label="Unallocated Qty"
-            value={total.toLocaleString("en-IN")}
-            sub="pcs · live bucket"
-          />
-
-          {breakdowns.length > 0 && (
-            <TipSection title="Contributed by" scroll={breakdowns.length > 6}>
-              {breakdowns.map((b, idx) => (
-                <TipRow
-                  key={idx}
-                  left={<span className="font-mono">{b.bundle_sku}</span>}
-                  right={
-                    <>
-                      <span className="text-muted-foreground">
-                        {b.bom_qty} ×{" "}
-                        {Number(Number(b.bundle_qty).toFixed(2)).toLocaleString(
-                          "en-IN",
-                        )}
-                      </span>
-                      <span className="font-semibold ml-1">
-                        ={" "}
-                        {Number(
-                          Number(b.component_total).toFixed(2),
-                        ).toLocaleString("en-IN")}
-                      </span>
-                    </>
-                  }
-                />
-              ))}
-            </TipSection>
-          )}
-
-          <TipFooter>
-            Unallocated bucket balance × BOM qty per unit — one pool, not
-            month-scoped
-          </TipFooter>
-        </TipShell>
-      </HoverCardContent>
-    </HoverCard>
-  );
-};
-
-// ── Shortage Quantity Derivation Hover ──────────────────────────────────────
-
-const ShortageDerivationHover = ({ item }: { item: HeroPlanningItem | any }) => {
-  const shortage = item.shortage_qty ?? item.net_required ?? 0;
-  const target = item.total_target ?? item.total_required ?? 0;
-  const alloc = item.allocated_qty || 0;
-  const unalloc = item.unallocated_qty || 0;
-  const committed = item.committed_qty || 0;
-  const availStock = item.available_stock || 0;
-  const isRm = !alloc && !unalloc && item.available_stock !== undefined;
-
-  return (
-    <HoverCard openDelay={150}>
-      <HoverCardTrigger asChild>
-        <span
-          className={cn(
-            "cursor-help font-mono font-bold text-xs underline decoration-dotted decoration-muted-foreground/30 underline-offset-4",
-            shortage > 0
-              ? "text-rose-600 dark:text-rose-400"
-              : "text-muted-foreground/60",
-          )}
-        >
-          {shortage.toLocaleString("en-IN")}
+        <span className="cursor-help font-mono text-xs underline decoration-dotted decoration-muted-foreground/40 underline-offset-4 text-emerald-600 dark:text-emerald-400 font-medium">
+          {Number(stock.toFixed(2)).toLocaleString("en-IN")}
         </span>
       </HoverCardTrigger>
       <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
         <TipShell className="w-[280px]">
           <TipHeader
-            label="Shortage Qty"
-            value={shortage.toLocaleString("en-IN")}
+            label="Live Physical Stock"
+            value={Number(stock.toFixed(2)).toLocaleString("en-IN")}
             sub={item.uom || "pcs"}
           />
-
-          <TipSection title="Calculation Breakdown">
-            <TipRow
-              left={isRm ? "Total Required" : "Total Target"}
-              right={
-                <span className="font-semibold">
-                  +{Number(target.toFixed(2)).toLocaleString("en-IN")}
-                </span>
-              }
-            />
-            {isRm ? (
+          <TipSection title="Stock Locations">
+            {hasVinculum && (
               <TipRow
-                left="Available Stock"
+                left="Vinculum Available"
                 right={
-                  <span className="text-muted-foreground">
-                    −{Number(availStock.toFixed(2)).toLocaleString("en-IN")}
+                  <span className="font-semibold text-foreground">
+                    {Number(Number(vinc).toFixed(2)).toLocaleString("en-IN")}
                   </span>
                 }
               />
-            ) : (
+            )}
+            {hasGodown && (
               <>
                 <TipRow
-                  left="Allocated Cover"
+                  left="Gujarat Godown"
                   right={
-                    <span className="text-muted-foreground">
-                      −{Number(alloc.toFixed(2)).toLocaleString("en-IN")}
+                    <span>
+                      {Number((bd.gujarat || 0).toFixed(2)).toLocaleString("en-IN")}
                     </span>
                   }
                 />
                 <TipRow
-                  left="Unallocated Pool"
+                  left="Mfg Unit"
                   right={
-                    <span className="text-muted-foreground">
-                      −{Number(unalloc.toFixed(2)).toLocaleString("en-IN")}
+                    <span>
+                      {Number((bd.manufacturing || 0).toFixed(2)).toLocaleString(
+                        "en-IN",
+                      )}
+                    </span>
+                  }
+                />
+                <TipRow
+                  left="Assembly Unit"
+                  right={
+                    <span>
+                      {Number((bd.assembly || 0).toFixed(2)).toLocaleString(
+                        "en-IN",
+                      )}
                     </span>
                   }
                 />
               </>
             )}
-            <TipRow
-              left={isRm ? "In-Transit (Purchase Lists)" : "In-Transit (Committed)"}
-              right={
-                <span className="text-muted-foreground">
-                  −{Number(committed.toFixed(2)).toLocaleString("en-IN")}
-                </span>
-              }
-            />
-            <div className="pt-1 mt-1 border-t flex justify-between font-bold text-xs">
-              <span className="text-foreground">Net Shortage:</span>
-              <span
-                className={cn(
-                  shortage > 0
-                    ? "text-rose-600 dark:text-rose-400"
-                    : "text-emerald-600",
-                )}
-              >
-                = {Number(shortage.toFixed(2)).toLocaleString("en-IN")}{" "}
-                {item.uom || "pcs"}
-              </span>
-            </div>
           </TipSection>
-
           <TipFooter>
-            {isRm
-              ? "max(0, Total Required − Available Stock − In-Transit)"
-              : "max(0, Target − Allocated − Unallocated − Committed)"}
+            Live warehouse stock (reference only, does not affect shortage).
           </TipFooter>
         </TipShell>
       </HoverCardContent>
     </HoverCard>
   );
-};
+});
+
+const GodownStockHover = LiveStockHover;
+
+// ── Shortage Quantity Derivation Hover ──────────────────────────────────────
+
+const ShortageDerivationHover = React.memo(
+  ({ item }: { item: HeroPlanningItem | any }) => {
+    const shortage = item.shortage_qty ?? item.net_required ?? 0;
+    const target = item.total_target ?? item.total_required ?? 0;
+    const alloc = item.allocated_qty || 0;
+    const unalloc = item.unallocated_qty || 0;
+    const committed = item.committed_qty || 0;
+    const availStock = item.available_stock || 0;
+    const isRm = !alloc && !unalloc && item.available_stock !== undefined;
+
+    return (
+      <HoverCard openDelay={150}>
+        <HoverCardTrigger asChild>
+          <span
+            className={cn(
+              "cursor-help font-mono font-bold text-xs underline decoration-dotted decoration-muted-foreground/30 underline-offset-4",
+              shortage > 0
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-muted-foreground/60",
+            )}
+          >
+            {shortage.toLocaleString("en-IN")}
+          </span>
+        </HoverCardTrigger>
+        <HoverCardContent className="w-auto p-0 z-50 shadow-lg">
+          <TipShell className="w-[280px]">
+            <TipHeader
+              label="Shortage Qty"
+              value={shortage.toLocaleString("en-IN")}
+              sub={item.uom || "pcs"}
+            />
+
+            <TipSection title="Calculation Breakdown">
+              <TipRow
+                left={isRm ? "Total Required" : "Total Target"}
+                right={
+                  <span className="font-semibold">
+                    +{Number(target.toFixed(2)).toLocaleString("en-IN")}
+                  </span>
+                }
+              />
+              {isRm ? (
+                <TipRow
+                  left="Available Stock"
+                  right={
+                    <span className="text-muted-foreground">
+                      −{Number(availStock.toFixed(2)).toLocaleString("en-IN")}
+                    </span>
+                  }
+                />
+              ) : (
+                <>
+                  <TipRow
+                    left="Allocated Cover"
+                    right={
+                      <span className="text-muted-foreground">
+                        −{Number(alloc.toFixed(2)).toLocaleString("en-IN")}
+                      </span>
+                    }
+                  />
+                  <TipRow
+                    left="Unallocated Pool"
+                    right={
+                      <span className="text-muted-foreground">
+                        −{Number(unalloc.toFixed(2)).toLocaleString("en-IN")}
+                      </span>
+                    }
+                  />
+                </>
+              )}
+              <TipRow
+                left={
+                  isRm ? "In-Transit (Purchase Lists)" : "In-Transit (Committed)"
+                }
+                right={
+                  <span className="text-muted-foreground">
+                    −{Number(committed.toFixed(2)).toLocaleString("en-IN")}
+                  </span>
+                }
+              />
+              <div className="pt-1 mt-1 border-t flex justify-between font-bold text-xs">
+                <span className="text-foreground">Net Shortage:</span>
+                <span
+                  className={cn(
+                    shortage > 0
+                      ? "text-rose-600 dark:text-rose-400"
+                      : "text-emerald-600",
+                  )}
+                >
+                  = {Number(shortage.toFixed(2)).toLocaleString("en-IN")}{" "}
+                  {item.uom || "pcs"}
+                </span>
+              </div>
+            </TipSection>
+
+            <TipFooter>
+              {isRm
+                ? "max(0, Total Required − Available Stock − In-Transit)"
+                : "max(0, Target − Allocated − Unallocated − Committed)"}
+            </TipFooter>
+          </TipShell>
+        </HoverCardContent>
+      </HoverCard>
+    );
+  },
+);
 
 // ── Target Changes History Sidebar (Sheet) — Single SKU + Global Feed ───────
 
@@ -1335,7 +1483,7 @@ function TargetChangesSidebar({
 
 // ── Status Badge Component ──────────────────────────────────────────────────
 
-const StatusBadge = ({ item }: { item: HeroPlanningItem | any }) => {
+const StatusBadge = React.memo(({ item }: { item: HeroPlanningItem | any }) => {
   const code =
     item.status_code ||
     (item.shortage_qty > 0
@@ -1484,53 +1632,919 @@ const StatusBadge = ({ item }: { item: HeroPlanningItem | any }) => {
       </HoverCardContent>
     </HoverCard>
   );
-};
+});
 
 // ── Interactive Sort Header ─────────────────────────────────────────────────
 
-const SortHeader = ({
-  title,
-  columnKey,
-  currentSortKey,
-  currentSortDir,
-  onSort,
-  align = "left",
-  className,
-}: {
-  title: string;
-  columnKey: string;
-  currentSortKey: string;
-  currentSortDir: "asc" | "desc";
-  onSort: (key: string) => void;
-  align?: "left" | "right" | "center";
-  className?: string;
-}) => {
-  const isSorted = currentSortKey === columnKey;
+const SortHeader = React.memo(
+  ({
+    title,
+    columnKey,
+    currentSortKey,
+    currentSortDir,
+    onSort,
+    align = "left",
+    className,
+  }: {
+    title: string;
+    columnKey: string;
+    currentSortKey: string;
+    currentSortDir: "asc" | "desc";
+    onSort: (key: string) => void;
+    align?: "left" | "right" | "center";
+    className?: string;
+  }) => {
+    const isSorted = currentSortKey === columnKey;
+    return (
+      <div
+        onClick={() => onSort(columnKey)}
+        className={cn(
+          "cursor-pointer select-none inline-flex items-center gap-1 hover:text-foreground transition-colors group",
+          align === "right" && "justify-end w-full",
+          align === "center" && "justify-center w-full",
+          className,
+        )}
+      >
+        <span>{title}</span>
+        <span className="text-[10px]">
+          {isSorted ? (
+            currentSortDir === "asc" ? (
+              <ChevronUp className="h-3 w-3 text-primary shrink-0" />
+            ) : (
+              <ChevronDown className="h-3 w-3 text-primary shrink-0" />
+            )
+          ) : (
+            <ArrowUpDown className="h-2.5 w-2.5 opacity-0 group-hover:opacity-60 transition-opacity shrink-0" />
+          )}
+        </span>
+      </div>
+    );
+  },
+);
+
+// ── Column Visibility Controls ──────────────────────────────────────────────
+
+export interface PlanningColumnVisibility {
+  target: boolean;
+  months: boolean;
+  allocated: boolean;
+  unallocated: boolean;
+  live_stock: boolean;
+  in_transit: boolean;
+  shortage: boolean;
+  ready_date: boolean;
+  status: boolean;
+  plan_qty: boolean;
+}
+
+const defaultColVis: PlanningColumnVisibility = {
+  target: true,
+  months: true,
+  allocated: true,
+  unallocated: true,
+  live_stock: true,
+  in_transit: true,
+  shortage: true,
+  ready_date: true,
+  status: true,
+  plan_qty: true,
+};
+
+const ColumnVisibilityMenu = React.memo(
+  ({
+    colVis,
+    onToggle,
+    onReset,
+  }: {
+    colVis: PlanningColumnVisibility;
+    onToggle: (col: keyof PlanningColumnVisibility) => void;
+    onReset: () => void;
+  }) => {
+    const [localColVis, setLocalColVis] = useState(colVis);
+    const [, startTransition] = useTransition();
+
+    useEffect(() => {
+      setLocalColVis(colVis);
+    }, [colVis]);
+
+    const handleToggle = (key: keyof PlanningColumnVisibility) => {
+      // 1. Immediately toggle the local state so the popover reacts with 0ms latency
+      setLocalColVis((prev) => ({ ...prev, [key]: !prev[key] }));
+      // 2. Schedule the heavy table re-layout smoothly
+      startTransition(() => {
+        onToggle(key);
+      });
+    };
+
+    const columns: { key: keyof PlanningColumnVisibility; label: string }[] = [
+      { key: "target", label: "Total Target / Required" },
+      { key: "months", label: "Month Target Breakdowns" },
+      { key: "allocated", label: "Allocated Qty" },
+      { key: "unallocated", label: "Unallocated Qty" },
+      { key: "live_stock", label: "Live Stock" },
+      { key: "in_transit", label: "In-Transit (PO / PR / Ticket)" },
+      { key: "shortage", label: "Shortage" },
+      { key: "ready_date", label: "Ready Date" },
+      { key: "status", label: "Status & Delays" },
+      { key: "plan_qty", label: "Plan Qty" },
+    ];
+
+    const hiddenCount = Object.values(localColVis).filter((v) => !v).length;
+
+    return (
+      <Popover>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 text-xs font-semibold hover:bg-muted transition-colors"
+            title="Toggle Column Visibility"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Columns</span>
+            {hiddenCount > 0 && (
+              <Badge
+                variant="secondary"
+                className="text-[10px] px-1.5 py-0 h-4 bg-amber-500/10 text-amber-600 font-bold"
+              >
+                -{hiddenCount}
+              </Badge>
+            )}
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-56 p-2 z-50 text-xs shadow-xl" align="end">
+          <div className="flex items-center justify-between pb-2 mb-2 border-b">
+            <span className="font-semibold text-foreground">Column Visibility</span>
+            <button
+              onClick={onReset}
+              className="text-[10px] text-muted-foreground hover:text-primary transition-colors flex items-center gap-1"
+              title="Reset to all visible"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset
+            </button>
+          </div>
+          <div className="space-y-1 max-h-60 overflow-y-auto pr-1">
+            {columns.map(({ key, label }) => {
+              const isChecked = localColVis[key];
+              return (
+                <div
+                  key={key}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggle(key);
+                  }}
+                  className="flex items-center gap-2 px-1.5 py-1 rounded hover:bg-muted cursor-pointer transition-colors select-none"
+                >
+                  <Checkbox
+                    checked={isChecked}
+                    onCheckedChange={() => handleToggle(key)}
+                    onClick={(e) => e.stopPropagation()}
+                    className="h-3.5 w-3.5 pointer-events-none"
+                  />
+                  <span
+                    className={cn(
+                      "text-xs",
+                      !isChecked && "text-muted-foreground line-through",
+                    )}
+                  >
+                    {label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </PopoverContent>
+      </Popover>
+    );
+  },
+);
+
+// ── Memoized Table Row Components ───────────────────────────────────────────
+
+interface ProcuredTableRowProps {
+  item: HeroPlanningItem;
+  isSelected: boolean;
+  planQty: number;
+  months: string[];
+  colVis: PlanningColumnVisibility;
+  isAllowedToRaise: boolean;
+  onToggleSelect: (sku: string) => void;
+  onPlanQtyChange: (sku: string, val: number) => void;
+  onToggleProcurementType: (sku: string, val: string) => void;
+  onOpenBomModal: (sku: string, planQty: number) => void;
+  onOpenTargetChanges: (sku: string | null, name?: string | null) => void;
+  onRaisePR: (sku: string, name?: string, qty?: number, shortage?: number) => void;
+}
+
+const ProcuredTableRow = React.memo(function ProcuredTableRow({
+  item,
+  isSelected,
+  planQty,
+  months,
+  colVis,
+  isAllowedToRaise,
+  onToggleSelect,
+  onPlanQtyChange,
+  onToggleProcurementType,
+  onOpenBomModal,
+  onOpenTargetChanges,
+  onRaisePR,
+}: ProcuredTableRowProps) {
+  const shortage = item.shortage_qty || 0;
+  const readyDate = item.earliest_ready_by_date || item.ready_by_date;
+
   return (
-    <div
-      onClick={() => onSort(columnKey)}
+    <TableRow
       className={cn(
-        "cursor-pointer select-none inline-flex items-center gap-1 hover:text-foreground transition-colors group",
-        align === "right" && "justify-end w-full",
-        align === "center" && "justify-center w-full",
-        className,
+        "transition-colors",
+        isSelected && "bg-muted/30",
+        shortage > 0 && "hover:bg-rose-50/20 dark:hover:bg-rose-950/20",
       )}
     >
-      <span>{title}</span>
-      <span className="text-[10px]">
-        {isSorted ? (
-          currentSortDir === "asc" ? (
-            <ChevronUp className="h-3 w-3 text-primary shrink-0" />
-          ) : (
-            <ChevronDown className="h-3 w-3 text-primary shrink-0" />
-          )
-        ) : (
-          <ArrowUpDown className="h-2.5 w-2.5 opacity-0 group-hover:opacity-60 transition-opacity shrink-0" />
+      <TableCell className="text-center sticky left-0 z-10 bg-card group-hover:bg-muted/40">
+        <Checkbox
+          checked={isSelected}
+          onCheckedChange={() => onToggleSelect(item.sku)}
+        />
+      </TableCell>
+
+      {/* Combined SKU, Product, and Procurement Type Cell (Frozen) */}
+      <TableCell className="align-middle py-2 sticky left-10 z-10 bg-card group-hover:bg-muted/40 border-r border-border/40 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.1)]">
+        <ProductImageHover
+          sku={item.sku}
+          name={item.name}
+          imageUrl={item.image_url}
+          priority={item.priority}
+          isBundle={item.is_bundle}
+        />
+        {item.name && (
+          <p
+            className="text-[10px] text-muted-foreground truncate max-w-[180px] mt-0.5"
+            title={item.name}
+          >
+            {item.name}
+          </p>
         )}
-      </span>
-    </div>
+        <div className="mt-1 flex items-center gap-1">
+          <Select
+            value="Procured"
+            onValueChange={(val) => onToggleProcurementType(item.sku, val)}
+          >
+            <SelectTrigger className="h-5 text-[10px] w-20 px-1 py-0 font-medium">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="Procured" className="text-[10px]">
+                Procured
+              </SelectItem>
+              <SelectItem value="In-House" className="text-[10px]">
+                In-House
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {item.has_bom && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
+              title="View BOM"
+              onClick={() => onOpenBomModal(item.sku, planQty)}
+            >
+              <Layers className="h-3 w-3" />
+            </Button>
+          )}
+        </div>
+      </TableCell>
+
+      {colVis.target && (
+        <TableCell className="text-right">
+          <TargetDerivationHover item={item} onOpenChanges={onOpenTargetChanges} />
+        </TableCell>
+      )}
+
+      {colVis.months &&
+        months.map((m) => {
+          const targetVal = item.month_targets?.[m] || 0;
+          return (
+            <TableCell key={m} className="text-right">
+              <MonthTargetDerivationHover
+                item={item}
+                month={m}
+                targetVal={targetVal}
+              />
+            </TableCell>
+          );
+        })}
+
+      {colVis.allocated && (
+        <TableCell className="text-right">
+          <AllocatedDerivationHover item={item} />
+        </TableCell>
+      )}
+
+      {colVis.unallocated && (
+        <TableCell className="text-right">
+          <UnallocatedDerivationHover item={item} />
+        </TableCell>
+      )}
+
+      {colVis.live_stock && (
+        <TableCell className="text-right">
+          <LiveStockHover item={item} />
+        </TableCell>
+      )}
+
+      {colVis.in_transit && (
+        <TableCell className="text-right">
+          <InTransitHover type="procured" item={item} />
+        </TableCell>
+      )}
+
+      {colVis.shortage && (
+        <TableCell className="text-right">
+          <ShortageDerivationHover item={item} />
+        </TableCell>
+      )}
+
+      {colVis.ready_date && (
+        <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
+          {readyDate
+            ? (() => {
+                try {
+                  const d = new Date(readyDate);
+                  return !isNaN(d.getTime()) ? format(d, "d MMM yyyy") : readyDate;
+                } catch {
+                  return readyDate;
+                }
+              })()
+            : "-"}
+        </TableCell>
+      )}
+
+      {colVis.status && (
+        <TableCell className="text-center">
+          <StatusBadge item={item} />
+        </TableCell>
+      )}
+
+      {colVis.plan_qty && (
+        <TableCell className="text-right">
+          <RowInput
+            value={planQty}
+            onChange={(val) => onPlanQtyChange(item.sku, val)}
+          />
+        </TableCell>
+      )}
+
+      <TableCell className="text-center">
+        <div className="flex items-center justify-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "h-7 w-7 p-0 transition-colors",
+              item.has_target_changes
+                ? "text-primary hover:bg-primary/15"
+                : "text-muted-foreground/50 hover:text-foreground",
+            )}
+            title={
+              item.has_target_changes
+                ? `Target Modified (${
+                    item.target_delta && item.target_delta > 0
+                      ? `+${item.target_delta}`
+                      : item.target_delta ?? "changes"
+                  }). Click to view history.`
+                : "View Target History"
+            }
+            onClick={() => onOpenTargetChanges(item.sku, item.name)}
+          >
+            <History className="h-3.5 w-3.5" />
+          </Button>
+          {isAllowedToRaise && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0 text-emerald-600 hover:bg-emerald-50"
+              title="Raise PR for this SKU"
+              onClick={() => onRaisePR(item.sku, item.name, planQty, shortage)}
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      </TableCell>
+    </TableRow>
   );
-};
+});
+
+interface InhouseTableRowProps {
+  item: HeroPlanningItem;
+  isSelected: boolean;
+  isExpanded: boolean;
+  isLoadingBom: boolean;
+  bomNodes?: any[];
+  planQty: number;
+  months: string[];
+  colVis: PlanningColumnVisibility;
+  visibleColCount: number;
+  isAllowedToRaise: boolean;
+  onToggleSelect: (sku: string) => void;
+  onToggleBom: (item: HeroPlanningItem) => void;
+  onPlanQtyChange: (sku: string, val: number) => void;
+  onToggleProcurementType: (sku: string, val: string) => void;
+  onOpenTargetChanges: (sku: string | null, name?: string | null) => void;
+  onRaiseTicket: (
+    sku: string,
+    name?: string,
+    qty?: number,
+    shortage?: number,
+  ) => void;
+}
+
+const InhouseTableRow = React.memo(function InhouseTableRow({
+  item,
+  isSelected,
+  isExpanded,
+  isLoadingBom,
+  bomNodes,
+  planQty,
+  months,
+  colVis,
+  visibleColCount,
+  isAllowedToRaise,
+  onToggleSelect,
+  onToggleBom,
+  onPlanQtyChange,
+  onToggleProcurementType,
+  onOpenTargetChanges,
+  onRaiseTicket,
+}: InhouseTableRowProps) {
+  const shortage = item.shortage_qty || 0;
+  const readyDate = item.earliest_ready_by_date || item.ready_by_date;
+
+  return (
+    <React.Fragment>
+      <TableRow
+        className={cn(
+          "transition-colors",
+          isSelected && "bg-muted/30",
+          isExpanded && "bg-muted/20 border-b-0",
+          shortage > 0 && "hover:bg-rose-50/20 dark:hover:bg-rose-950/20",
+        )}
+      >
+        <TableCell className="text-center sticky left-0 z-10 bg-card group-hover:bg-muted/40">
+          <Checkbox
+            checked={isSelected}
+            onCheckedChange={() => onToggleSelect(item.sku)}
+          />
+        </TableCell>
+
+        {/* Combined SKU, Product, and Procurement Type Cell (Frozen) */}
+        <TableCell className="align-middle py-2 sticky left-10 z-10 bg-card group-hover:bg-muted/40 border-r border-border/40 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.1)]">
+          <div className="flex items-start gap-1">
+            {item.has_bom ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5 -ml-1 mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+                title={isExpanded ? "Collapse BOM" : "Expand BOM"}
+                onClick={() => onToggleBom(item)}
+              >
+                {isLoadingBom ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                ) : isExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-primary" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            ) : (
+              <div className="w-4 shrink-0" />
+            )}
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <ProductImageHover
+                  sku={item.sku}
+                  name={item.name}
+                  imageUrl={item.image_url}
+                  priority={item.priority}
+                  isBundle={item.is_bundle}
+                />
+                {!item.has_bom && (
+                  <Badge
+                    variant="outline"
+                    className="text-[9px] text-destructive bg-destructive/10 border-destructive/20 h-4 px-1 py-0 whitespace-nowrap"
+                  >
+                    BOM Missing
+                  </Badge>
+                )}
+              </div>
+              {item.name && (
+                <p
+                  className="text-[10px] text-muted-foreground truncate max-w-[180px] mt-0.5"
+                  title={item.name}
+                >
+                  {item.name}
+                </p>
+              )}
+              <div className="mt-1 flex items-center gap-1">
+                <Select
+                  value="In-House"
+                  onValueChange={(val) => onToggleProcurementType(item.sku, val)}
+                >
+                  <SelectTrigger className="h-5 text-[10px] w-20 px-1 py-0 font-medium">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Procured" className="text-[10px]">
+                      Procured
+                    </SelectItem>
+                    <SelectItem value="In-House" className="text-[10px]">
+                      In-House
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+        </TableCell>
+
+        {colVis.target && (
+          <TableCell className="text-right">
+            <TargetDerivationHover
+              item={item}
+              onOpenChanges={onOpenTargetChanges}
+            />
+          </TableCell>
+        )}
+
+        {colVis.months &&
+          months.map((m) => {
+            const targetVal = item.month_targets?.[m] || 0;
+            return (
+              <TableCell key={m} className="text-right">
+                <MonthTargetDerivationHover
+                  item={item}
+                  month={m}
+                  targetVal={targetVal}
+                />
+              </TableCell>
+            );
+          })}
+
+        {colVis.allocated && (
+          <TableCell className="text-right">
+            <AllocatedDerivationHover item={item} />
+          </TableCell>
+        )}
+
+        {colVis.unallocated && (
+          <TableCell className="text-right">
+            <UnallocatedDerivationHover item={item} />
+          </TableCell>
+        )}
+
+        {colVis.live_stock && (
+          <TableCell className="text-right">
+            <LiveStockHover item={item} />
+          </TableCell>
+        )}
+
+        {colVis.in_transit && (
+          <TableCell className="text-right">
+            <InTransitHover type="inhouse" item={item} />
+          </TableCell>
+        )}
+
+        {colVis.shortage && (
+          <TableCell className="text-right">
+            <ShortageDerivationHover item={item} />
+          </TableCell>
+        )}
+
+        {colVis.ready_date && (
+          <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
+            {readyDate
+              ? (() => {
+                  try {
+                    const d = new Date(readyDate);
+                    return !isNaN(d.getTime())
+                      ? format(d, "d MMM yyyy")
+                      : readyDate;
+                  } catch {
+                    return readyDate;
+                  }
+                })()
+              : "-"}
+          </TableCell>
+        )}
+
+        {colVis.status && (
+          <TableCell className="text-center">
+            <StatusBadge item={item} />
+          </TableCell>
+        )}
+
+        {colVis.plan_qty && (
+          <TableCell className="text-right">
+            <RowInput
+              value={planQty}
+              onChange={(val) => onPlanQtyChange(item.sku, val)}
+            />
+          </TableCell>
+        )}
+
+        <TableCell className="text-center">
+          <div className="flex items-center justify-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                "h-7 w-7 p-0 transition-colors",
+                item.has_target_changes
+                  ? "text-primary hover:bg-primary/15"
+                  : "text-muted-foreground/50 hover:text-foreground",
+              )}
+              title={
+                item.has_target_changes
+                  ? `Target Modified (${
+                      item.target_delta && item.target_delta > 0
+                        ? `+${item.target_delta}`
+                        : item.target_delta ?? "changes"
+                    }). Click to view history.`
+                  : "View Target History"
+              }
+              onClick={() => onOpenTargetChanges(item.sku, item.name)}
+            >
+              <History className="h-3.5 w-3.5" />
+            </Button>
+            {isAllowedToRaise && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 p-0 text-blue-600 hover:bg-blue-50"
+                title="Raise Ticket for this SKU"
+                onClick={() =>
+                  onRaiseTicket(item.sku, item.name, planQty, shortage)
+                }
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
+        </TableCell>
+      </TableRow>
+
+      {/* Inline BOM Expanded Sub-Table */}
+      {isExpanded && bomNodes && (
+        <TableRow className="bg-muted/5 hover:bg-muted/5 border-t-0">
+          <TableCell colSpan={visibleColCount} className="p-0 border-b">
+            <div className="pl-10 py-3 pr-4 border-l-4 border-l-primary/40 bg-muted/10">
+              <Table className="border rounded-md bg-background overflow-hidden shadow-sm text-xs">
+                <TableHeader className="bg-muted/50">
+                  <TableRow>
+                    <TableHead className="py-2 text-xs">Component</TableHead>
+                    <TableHead className="py-2 text-xs text-right">
+                      Per Unit
+                    </TableHead>
+                    <TableHead className="py-2 text-xs text-right">
+                      Required
+                    </TableHead>
+                    <TableHead className="py-2 text-xs text-right">
+                      Available
+                    </TableHead>
+                    <TableHead className="py-2 text-xs text-right font-bold text-rose-600">
+                      Net Req
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {bomNodes.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={5}
+                        className="text-center text-xs text-muted-foreground py-3"
+                      >
+                        No valid components found in BOM.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    bomNodes.map((node, i) => {
+                      const lvl =
+                        parseInt(String(node.level).replace("L-", "")) || 1;
+                      const indent = (lvl - 1) * 20;
+                      return (
+                        <TableRow key={`${node.sku}-${i}`}>
+                          <TableCell
+                            className="py-1.5"
+                            style={{ paddingLeft: `${indent + 8}px` }}
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-mono font-medium">
+                                {node.level}
+                              </span>
+                              <ProductImageHover
+                                sku={node.sku}
+                                name={node.name}
+                                imageUrl={node.image_url}
+                              />
+                              {node.name && (
+                                <span
+                                  className="text-[10px] text-muted-foreground truncate max-w-[200px]"
+                                  title={node.name}
+                                >
+                                  {node.name}
+                                </span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right font-mono text-xs">
+                            {node.qty_per_unit} {node.uom || ""}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right font-mono text-xs">
+                            {node.total_required?.toLocaleString("en-IN")}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right font-mono text-xs text-muted-foreground">
+                            {node.available_stock?.toLocaleString("en-IN")}
+                          </TableCell>
+                          <TableCell className="py-1.5 text-right font-mono text-xs font-bold text-rose-600">
+                            {node.net_required?.toLocaleString("en-IN")}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </TableCell>
+        </TableRow>
+      )}
+    </React.Fragment>
+  );
+});
+
+interface RawMaterialTableRowProps {
+  rm: any;
+  isSelected: boolean;
+  planQty: number;
+  colVis: PlanningColumnVisibility;
+  isAllowedToRaise: boolean;
+  onToggleSelect: (sku: string) => void;
+  onPlanQtyChange: (sku: string, val: number) => void;
+  onOpenTargetChanges: (sku: string | null, name?: string | null) => void;
+  onRaisePurchaseList: (
+    sku: string,
+    name?: string,
+    qty?: number,
+    shortage?: number,
+  ) => void;
+}
+
+const RawMaterialTableRow = React.memo(function RawMaterialTableRow({
+  rm,
+  isSelected,
+  planQty,
+  colVis,
+  isAllowedToRaise,
+  onToggleSelect,
+  onPlanQtyChange,
+  onOpenTargetChanges,
+  onRaisePurchaseList,
+}: RawMaterialTableRowProps) {
+  const shortage = rm.shortage_qty || 0;
+  const readyDate = rm.earliest_ready_by_date || rm.ready_by_date;
+
+  return (
+    <TableRow
+      className={cn(
+        "transition-colors",
+        isSelected && "bg-muted/30",
+        shortage > 0 && "hover:bg-rose-50/20 dark:hover:bg-rose-950/20",
+      )}
+    >
+      <TableCell className="text-center sticky left-0 z-10 bg-card group-hover:bg-muted/40">
+        <Checkbox
+          checked={isSelected}
+          onCheckedChange={() => onToggleSelect(rm.sku)}
+        />
+      </TableCell>
+
+      {/* Component SKU & Name (Frozen) */}
+      <TableCell className="align-middle py-2 sticky left-10 z-10 bg-card group-hover:bg-muted/40 border-r border-border/40 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.1)]">
+        <ProductImageHover
+          sku={rm.sku}
+          name={rm.name}
+          imageUrl={rm.image_url}
+          priority={rm.priority}
+        />
+        {rm.name && (
+          <p
+            className="text-[10px] text-muted-foreground truncate max-w-[200px] mt-0.5"
+            title={rm.name}
+          >
+            {rm.name}
+          </p>
+        )}
+      </TableCell>
+
+      {colVis.target && (
+        <TableCell className="text-right">
+          <TargetDerivationHover item={rm} onOpenChanges={onOpenTargetChanges} />
+        </TableCell>
+      )}
+
+      {colVis.live_stock && (
+        <TableCell className="text-right">
+          <GodownStockHover item={rm} />
+        </TableCell>
+      )}
+
+      {colVis.in_transit && (
+        <TableCell className="text-right">
+          <InTransitHover type="raw_materials" item={rm} />
+        </TableCell>
+      )}
+
+      {colVis.shortage && (
+        <TableCell className="text-right">
+          <ShortageDerivationHover item={rm} />
+        </TableCell>
+      )}
+
+      {colVis.ready_date && (
+        <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
+          {readyDate
+            ? (() => {
+                try {
+                  const d = new Date(readyDate);
+                  return !isNaN(d.getTime()) ? format(d, "d MMM yyyy") : readyDate;
+                } catch {
+                  return readyDate;
+                }
+              })()
+            : "-"}
+        </TableCell>
+      )}
+
+      {colVis.status && (
+        <TableCell className="text-center">
+          <StatusBadge item={rm} />
+        </TableCell>
+      )}
+
+      {colVis.plan_qty && (
+        <TableCell className="text-right">
+          <RowInput
+            value={planQty}
+            onChange={(val) => onPlanQtyChange(rm.sku, val)}
+          />
+        </TableCell>
+      )}
+
+      <TableCell className="text-center">
+        <div className="flex items-center justify-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className={cn(
+              "h-7 w-7 p-0 transition-colors",
+              rm.has_target_changes
+                ? "text-primary hover:bg-primary/15"
+                : "text-muted-foreground/50 hover:text-foreground",
+            )}
+            title={
+              rm.has_target_changes
+                ? `Target Modified (${
+                    rm.target_delta && rm.target_delta > 0
+                      ? `+${rm.target_delta}`
+                      : rm.target_delta ?? "changes"
+                  }). Click to view history.`
+                : "View Target History"
+            }
+            onClick={() => onOpenTargetChanges(rm.sku, rm.name)}
+          >
+            <History className="h-3.5 w-3.5" />
+          </Button>
+          {isAllowedToRaise && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 w-7 p-0 text-purple-600 hover:bg-purple-50"
+              title="Raise Purchase List for this Raw Material"
+              onClick={() =>
+                onRaisePurchaseList(rm.sku, rm.name, planQty, shortage)
+              }
+            >
+              <ShoppingCart className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+});
 
 // ── Main HeroPlanningTab Component ──────────────────────────────────────────
 
@@ -1562,6 +2576,32 @@ export default function HeroPlanningTab() {
   const [shortageOnly, setShortageOnly] = useState<boolean>(false);
   const [changesOnly, setChangesOnly] = useState<boolean>(false);
 
+  // Column Visibility State (persisted in localStorage)
+  const [colVis, setColVis] = useState<PlanningColumnVisibility>(() => {
+    try {
+      const saved = localStorage.getItem("hero_planner_col_vis");
+      if (saved) return { ...defaultColVis, ...JSON.parse(saved) };
+    } catch {}
+    return defaultColVis;
+  });
+
+  const handleToggleColumn = useCallback((col: keyof PlanningColumnVisibility) => {
+    setColVis((prev) => {
+      const next = { ...prev, [col]: !prev[col] };
+      try {
+        localStorage.setItem("hero_planner_col_vis", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleResetColumns = useCallback(() => {
+    setColVis(defaultColVis);
+    try {
+      localStorage.removeItem("hero_planner_col_vis");
+    } catch {}
+  }, []);
+
   // Interactive Sorting
   const [sortKey, setSortKey] = useState<string>("priority");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -1577,6 +2617,8 @@ export default function HeroPlanningTab() {
           "total_required",
           "allocated_qty",
           "unallocated_qty",
+          "live_stock",
+          "available_stock",
           "committed_qty",
           "shortage_qty",
           "plan_qty",
@@ -1624,35 +2666,44 @@ export default function HeroPlanningTab() {
   const [bomCache, setBomCache] = useState<Record<string, HeroBOMNode[]>>({});
   const [loadingSku, setLoadingSku] = useState<string | null>(null);
 
-  const toggleBom = async (item: HeroPlanningItem) => {
-    if (expandedSkus.has(item.sku)) {
-      setExpandedSkus((prev) => {
-        const next = new Set(prev);
-        next.delete(item.sku);
-        return next;
-      });
-      return;
-    }
+  const inhousePlanQtysRef = useRef(inhousePlanQtys);
+  useEffect(() => {
+    inhousePlanQtysRef.current = inhousePlanQtys;
+  }, [inhousePlanQtys]);
 
-    const planQty = inhousePlanQtys[item.sku] ?? item.shortage_qty ?? 1;
-
-    if (!bomCache[item.sku]) {
-      setLoadingSku(item.sku);
-      try {
-        const tree = await HeroPlannerService.getPlanningBomTree(
-          item.sku,
-          Math.max(1, planQty),
-        );
-        setBomCache((prev) => ({ ...prev, [item.sku]: tree || [] }));
-      } catch {
-        toast.error(`Failed to load BOM for ${item.sku}`);
-      } finally {
-        setLoadingSku(null);
+  const toggleBom = useCallback(
+    async (item: HeroPlanningItem) => {
+      if (expandedSkus.has(item.sku)) {
+        setExpandedSkus((prev) => {
+          const next = new Set(prev);
+          next.delete(item.sku);
+          return next;
+        });
+        return;
       }
-    }
 
-    setExpandedSkus((prev) => new Set(prev).add(item.sku));
-  };
+      const planQty =
+        inhousePlanQtysRef.current[item.sku] ?? item.shortage_qty ?? 1;
+
+      if (!bomCache[item.sku]) {
+        setLoadingSku(item.sku);
+        try {
+          const tree = await HeroPlannerService.getPlanningBomTree(
+            item.sku,
+            Math.max(1, planQty),
+          );
+          setBomCache((prev) => ({ ...prev, [item.sku]: tree || [] }));
+        } catch {
+          toast.error(`Failed to load BOM for ${item.sku}`);
+        } finally {
+          setLoadingSku(null);
+        }
+      }
+
+      setExpandedSkus((prev) => new Set(prev).add(item.sku));
+    },
+    [expandedSkus, bomCache],
+  );
 
   // Raising confirmation modal
   const [raiseModalOpen, setRaiseModalOpen] = useState(false);
@@ -1879,6 +2930,10 @@ export default function HeroPlanningTab() {
             diff = (a.allocated_qty || 0) - (b.allocated_qty || 0);
           } else if (sortKey === "unallocated_qty") {
             diff = (a.unallocated_qty || 0) - (b.unallocated_qty || 0);
+          } else if (sortKey === "live_stock" || sortKey === "available_stock") {
+            const stockA = a.live_stock ?? a.available_stock ?? 0;
+            const stockB = b.live_stock ?? b.available_stock ?? 0;
+            diff = stockA - stockB;
           } else if (sortKey === "committed_qty") {
             diff = (a.committed_qty || 0) - (b.committed_qty || 0);
           } else if (sortKey === "shortage_qty") {
@@ -1960,77 +3015,171 @@ export default function HeroPlanningTab() {
     [filterAndSortItems, calculatedRawMaterials],
   );
 
+  const visibleColCount = useMemo(() => {
+    return (
+      2 + // Checkbox + SKU & Product
+      (colVis.target ? 1 : 0) +
+      (colVis.months ? months.length : 0) +
+      (colVis.allocated ? 1 : 0) +
+      (colVis.unallocated ? 1 : 0) +
+      (colVis.live_stock ? 1 : 0) +
+      (colVis.in_transit ? 1 : 0) +
+      (colVis.shortage ? 1 : 0) +
+      (colVis.ready_date ? 1 : 0) +
+      (colVis.status ? 1 : 0) +
+      (colVis.plan_qty ? 1 : 0) +
+      1 // Action
+    );
+  }, [colVis, months.length]);
+
+  const visibleRmColCount = useMemo(() => {
+    return (
+      2 + // Checkbox + Component SKU
+      (colVis.target ? 1 : 0) +
+      (colVis.live_stock ? 1 : 0) +
+      (colVis.in_transit ? 1 : 0) +
+      (colVis.shortage ? 1 : 0) +
+      (colVis.ready_date ? 1 : 0) +
+      (colVis.status ? 1 : 0) +
+      (colVis.plan_qty ? 1 : 0) +
+      1 // Action
+    );
+  }, [colVis]);
+
   // ── Procurement Type Toggle (Row Level) ─────────────────────────────────────
 
-  const handleToggleProcurementType = async (sku: string, newType: string) => {
-    if (isUpdatingTypeRef.current) return;
-    isUpdatingTypeRef.current = true;
-    hasUserEditedInhousePlanQtysRef.current = true;
-    try {
-      await HeroPlannerService.updateProcurementType(sku, newType);
-      toast.success(`Updated ${sku} to ${newType}`);
+  const handleToggleProcurementType = useCallback(
+    async (sku: string, newType: string) => {
+      if (isUpdatingTypeRef.current) return;
+      isUpdatingTypeRef.current = true;
+      hasUserEditedInhousePlanQtysRef.current = true;
+      try {
+        await HeroPlannerService.updateProcurementType(sku, newType);
+        toast.success(`Updated ${sku} to ${newType}`);
 
-      if (newType === "In-House") {
-        const item = procuredItems.find((p) => p.sku === sku);
-        if (item) {
-          const updated: HeroPlanningItem = {
-            ...item,
-            is_inhouse: true,
-            procurement_types: ["In-House"],
-          };
-          setProcuredItems((prev) => prev.filter((p) => p.sku !== sku));
-          setInhouseItems((prev) => [...prev, updated]);
+        if (newType === "In-House") {
+          setProcuredItems((prevProcured) => {
+            const item = prevProcured.find((p) => p.sku === sku);
+            if (item) {
+              const updated: HeroPlanningItem = {
+                ...item,
+                is_inhouse: true,
+                procurement_types: ["In-House"],
+              };
+              setInhouseItems((prevInhouse) => [...prevInhouse, updated]);
+              return prevProcured.filter((p) => p.sku !== sku);
+            }
+            return prevProcured;
+          });
           setSelectedProcured((prev) => {
             const next = new Set(prev);
             next.delete(sku);
             return next;
           });
-        }
-      } else {
-        const item = inhouseItems.find((p) => p.sku === sku);
-        if (item) {
-          const updated: HeroPlanningItem = {
-            ...item,
-            is_inhouse: false,
-            procurement_types: ["Procured"],
-          };
-          setInhouseItems((prev) => prev.filter((p) => p.sku !== sku));
-          setProcuredItems((prev) => [...prev, updated]);
+        } else {
+          setInhouseItems((prevInhouse) => {
+            const item = prevInhouse.find((p) => p.sku === sku);
+            if (item) {
+              const updated: HeroPlanningItem = {
+                ...item,
+                is_inhouse: false,
+                procurement_types: ["Procured"],
+              };
+              setProcuredItems((prevProcured) => [...prevProcured, updated]);
+              return prevInhouse.filter((p) => p.sku !== sku);
+            }
+            return prevInhouse;
+          });
           setSelectedInhouse((prev) => {
             const next = new Set(prev);
             next.delete(sku);
             return next;
           });
         }
+      } catch (err: any) {
+        toast.error(
+          err?.body?.message || `Failed to update procurement type for ${sku}`,
+        );
+      } finally {
+        isUpdatingTypeRef.current = false;
       }
-    } catch (err: any) {
-      toast.error(
-        err?.body?.message || `Failed to update procurement type for ${sku}`,
-      );
-    } finally {
-      isUpdatingTypeRef.current = false;
-    }
-  };
+    },
+    [],
+  );
 
   // ── BOM Modal ───────────────────────────────────────────────────────────────
 
-  const handleOpenBomModal = async (sku: string, requiredQty: number) => {
-    setBomSku(sku);
-    setBomModalOpen(true);
-    setBomLoading(true);
-    try {
-      const nodes = await HeroPlannerService.getPlanningBomTree(
-        sku,
-        Math.max(1, requiredQty),
-      );
-      setBomNodes(nodes || []);
-    } catch (err: any) {
-      toast.error(err?.body?.message || "Failed to load BOM components");
-      setBomNodes([]);
-    } finally {
-      setBomLoading(false);
-    }
-  };
+  const handleOpenBomModal = useCallback(
+    async (sku: string, requiredQty: number) => {
+      setBomSku(sku);
+      setBomModalOpen(true);
+      setBomLoading(true);
+      try {
+        const nodes = await HeroPlannerService.getPlanningBomTree(
+          sku,
+          Math.max(1, requiredQty),
+        );
+        setBomNodes(nodes || []);
+      } catch (err: any) {
+        toast.error(err?.body?.message || "Failed to load BOM components");
+        setBomNodes([]);
+      } finally {
+        setBomLoading(false);
+      }
+    },
+    [],
+  );
+
+  // ── Stable Row Callbacks (memoized for instantaneous table interaction) ────
+
+  const toggleRowSelectProcured = useCallback((sku: string) => {
+    setSelectedProcured((prev) => {
+      const next = new Set(prev);
+      if (next.has(sku)) next.delete(sku);
+      else next.add(sku);
+      return next;
+    });
+  }, []);
+
+  const toggleRowSelectInhouse = useCallback((sku: string) => {
+    setSelectedInhouse((prev) => {
+      const next = new Set(prev);
+      if (next.has(sku)) next.delete(sku);
+      else next.add(sku);
+      return next;
+    });
+  }, []);
+
+  const toggleRowSelectRm = useCallback((sku: string) => {
+    setSelectedRm((prev) => {
+      const next = new Set(prev);
+      if (next.has(sku)) next.delete(sku);
+      else next.add(sku);
+      return next;
+    });
+  }, []);
+
+  const handlePlanQtyChangeProcured = useCallback((sku: string, val: number) => {
+    setProcuredPlanQtys((prev) => ({
+      ...prev,
+      [sku]: val,
+    }));
+  }, []);
+
+  const handlePlanQtyChangeInhouse = useCallback((sku: string, val: number) => {
+    hasUserEditedInhousePlanQtysRef.current = true;
+    setInhousePlanQtys((prev) => ({
+      ...prev,
+      [sku]: val,
+    }));
+  }, []);
+
+  const handlePlanQtyChangeRm = useCallback((sku: string, val: number) => {
+    setRmPlanQtys((prev) => ({
+      ...prev,
+      [sku]: val,
+    }));
+  }, []);
 
   // ── Selection Handlers ──────────────────────────────────────────────────────
 
@@ -2159,6 +3308,37 @@ export default function HeroPlanningTab() {
     setRaiseRemarks("");
     setRaiseModalOpen(true);
   };
+
+  const handleRaisePRSingle = useCallback(
+    (sku: string, name?: string, qty?: number, shortage?: number) => {
+      handleStartRaise("PR", { sku, name, qty: qty || 0, shortage: shortage || 0 });
+    },
+    [],
+  );
+
+  const handleRaiseTicketSingle = useCallback(
+    (sku: string, name?: string, qty?: number, shortage?: number) => {
+      handleStartRaise("TICKET", {
+        sku,
+        name,
+        qty: qty || 0,
+        shortage: shortage || 0,
+      });
+    },
+    [],
+  );
+
+  const handleRaiseRmSingle = useCallback(
+    (sku: string, name?: string, qty?: number, shortage?: number) => {
+      handleStartRaise("PURCHASE_LIST", {
+        sku,
+        name,
+        qty: qty || 0,
+        shortage: shortage || 0,
+      });
+    },
+    [],
+  );
 
   // ── Confirm Raising Dispatch ────────────────────────────────────────────────
 
@@ -2495,6 +3675,13 @@ export default function HeroPlanningTab() {
               </Button>
             )}
 
+            {/* Column Visibility Menu */}
+            <ColumnVisibilityMenu
+              colVis={colVis}
+              onToggle={handleToggleColumn}
+              onReset={handleResetColumns}
+            />
+
             {/* Refresh Icon */}
             <Button
               variant="ghost"
@@ -2530,7 +3717,7 @@ export default function HeroPlanningTab() {
                 <Table className="relative min-w-[1000px] text-xs">
                   <TableHeader className="sticky top-0 bg-muted/90 backdrop-blur z-20 shadow-sm">
                     <TableRow>
-                      <TableHead className="w-10 text-center">
+                      <TableHead className="w-10 text-center sticky left-0 z-30 bg-muted shadow-sm">
                         <Checkbox
                           checked={
                             filteredProcured.length > 0 &&
@@ -2540,8 +3727,8 @@ export default function HeroPlanningTab() {
                         />
                       </TableHead>
 
-                      {/* Combined SKU & Product & Type Column */}
-                      <TableHead className="min-w-[190px]">
+                      {/* Combined SKU & Product & Type Column (Frozen) */}
+                      <TableHead className="min-w-[190px] sticky left-10 z-30 bg-muted border-r border-border/40 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.1)]">
                         <SortHeader
                           title="SKU & Product"
                           columnKey="sku"
@@ -2551,109 +3738,139 @@ export default function HeroPlanningTab() {
                         />
                       </TableHead>
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="Total Target"
-                          columnKey="total_target"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
-
-                      {months.map((m) => (
-                        <TableHead
-                          key={m}
-                          className="text-right min-w-[90px] font-semibold"
-                        >
+                      {colVis.target && (
+                        <TableHead className="text-right w-24">
                           <SortHeader
-                            title={formatMonthLabel(m)}
-                            columnKey={m}
+                            title="Total Target"
+                            columnKey="total_target"
                             align="right"
                             currentSortKey={sortKey}
                             currentSortDir={sortDir}
                             onSort={handleSort}
                           />
                         </TableHead>
-                      ))}
+                      )}
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="Allocated"
-                          columnKey="allocated_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.months &&
+                        months.map((m) => (
+                          <TableHead
+                            key={m}
+                            className="text-right min-w-[90px] font-semibold"
+                          >
+                            <SortHeader
+                              title={formatMonthLabel(m)}
+                              columnKey={m}
+                              align="right"
+                              currentSortKey={sortKey}
+                              currentSortDir={sortDir}
+                              onSort={handleSort}
+                            />
+                          </TableHead>
+                        ))}
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="Unallocated"
-                          columnKey="unallocated_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.allocated && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="Allocated"
+                            columnKey="allocated_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="In-Transit"
-                          columnKey="committed_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.unallocated && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="Unallocated"
+                            columnKey="unallocated_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-24 font-bold text-rose-600 dark:text-rose-400">
-                        <SortHeader
-                          title="Shortage"
-                          columnKey="shortage_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.live_stock && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="Live Stock"
+                            columnKey="live_stock"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-center w-28">
-                        <SortHeader
-                          title="Ready Date"
-                          columnKey="ready_by_date"
-                          align="center"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.in_transit && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="In-Transit"
+                            columnKey="committed_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-center w-28">
-                        <SortHeader
-                          title="Status"
-                          columnKey="status_code"
-                          align="center"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.shortage && (
+                        <TableHead className="text-right w-24 font-bold text-rose-600 dark:text-rose-400">
+                          <SortHeader
+                            title="Shortage"
+                            columnKey="shortage_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-28">
-                        <SortHeader
-                          title="Plan Qty"
-                          columnKey="plan_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.ready_date && (
+                        <TableHead className="text-center w-28">
+                          <SortHeader
+                            title="Ready Date"
+                            columnKey="ready_by_date"
+                            align="center"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
+
+                      {colVis.status && (
+                        <TableHead className="text-center w-28">
+                          <SortHeader
+                            title="Status"
+                            columnKey="status_code"
+                            align="center"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
+
+                      {colVis.plan_qty && (
+                        <TableHead className="text-right w-28">
+                          <SortHeader
+                            title="Plan Qty"
+                            columnKey="plan_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
                       <TableHead className="text-center w-16">Action</TableHead>
                     </TableRow>
@@ -2662,215 +3879,32 @@ export default function HeroPlanningTab() {
                     {filteredProcured.length === 0 ? (
                       <TableRow>
                         <TableCell
-                          colSpan={11 + months.length}
+                          colSpan={visibleColCount}
                           className="h-32 text-center text-muted-foreground"
                         >
                           No procured hero SKUs match the current filters.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      filteredProcured.map((item) => {
-                        const isSelected = selectedProcured.has(item.sku);
-                        const planQty =
-                          procuredPlanQtys[item.sku] ?? item.shortage_qty ?? 0;
-                        const shortage = item.shortage_qty || 0;
-                        const readyDate =
-                          item.earliest_ready_by_date || item.ready_by_date;
-
-                        return (
-                          <TableRow
-                            key={item.sku}
-                            className={cn(
-                              "transition-colors",
-                              isSelected && "bg-muted/30",
-                              shortage > 0 &&
-                                "hover:bg-rose-50/20 dark:hover:bg-rose-950/20",
-                            )}
-                          >
-                            <TableCell className="text-center">
-                              <Checkbox
-                                checked={isSelected}
-                                onCheckedChange={() =>
-                                  toggleRowSelect("procured", item.sku)
-                                }
-                              />
-                            </TableCell>
-
-                            {/* Combined SKU, Product, and Procurement Type Cell */}
-                            <TableCell className="align-middle py-2">
-                              <ProductImageHover
-                                sku={item.sku}
-                                name={item.name}
-                                imageUrl={item.image_url}
-                                priority={item.priority}
-                                isBundle={item.is_bundle}
-                              />
-                              {item.name && (
-                                <p
-                                  className="text-[10px] text-muted-foreground truncate max-w-[180px] mt-0.5"
-                                  title={item.name}
-                                >
-                                  {item.name}
-                                </p>
-                              )}
-                              <div className="mt-1 flex items-center gap-1">
-                                <Select
-                                  value="Procured"
-                                  onValueChange={(val) =>
-                                    handleToggleProcurementType(item.sku, val)
-                                  }
-                                >
-                                  <SelectTrigger className="h-5 text-[10px] w-20 px-1 py-0 font-medium">
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    <SelectItem
-                                      value="Procured"
-                                      className="text-[10px]"
-                                    >
-                                      Procured
-                                    </SelectItem>
-                                    <SelectItem
-                                      value="In-House"
-                                      className="text-[10px]"
-                                    >
-                                      In-House
-                                    </SelectItem>
-                                  </SelectContent>
-                                </Select>
-                                {item.has_bom && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-5 w-5 p-0 text-muted-foreground hover:text-foreground"
-                                    title="View BOM"
-                                    onClick={() =>
-                                      handleOpenBomModal(item.sku, planQty)
-                                    }
-                                  >
-                                    <Layers className="h-3 w-3" />
-                                  </Button>
-                                )}
-                              </div>
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <TargetDerivationHover
-                                item={item}
-                                onOpenChanges={handleOpenTargetChanges}
-                              />
-                            </TableCell>
-
-                            {months.map((m) => {
-                              const targetVal = item.month_targets?.[m] || 0;
-                              return (
-                                <TableCell key={m} className="text-right">
-                                  <MonthTargetDerivationHover
-                                    item={item}
-                                    month={m}
-                                    targetVal={targetVal}
-                                  />
-                                </TableCell>
-                              );
-                            })}
-
-                            <TableCell className="text-right">
-                              <AllocatedDerivationHover item={item} />
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <UnallocatedDerivationHover item={item} />
-                            </TableCell>
-
-                            {/* In-Transit: strictly Open POs and Pending PRs */}
-                            <TableCell className="text-right">
-                              <InTransitHover type="procured" item={item} />
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <ShortageDerivationHover item={item} />
-                            </TableCell>
-
-                            <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
-                              {readyDate
-                                ? (() => {
-                                    try {
-                                      const d = new Date(readyDate);
-                                      return !isNaN(d.getTime())
-                                        ? format(d, "d MMM yyyy")
-                                        : readyDate;
-                                    } catch {
-                                      return readyDate;
-                                    }
-                                  })()
-                                : "-"}
-                            </TableCell>
-
-                            <TableCell className="text-center">
-                              <StatusBadge item={item} />
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <RowInput
-                                value={planQty}
-                                onChange={(val) =>
-                                  setProcuredPlanQtys((prev) => ({
-                                    ...prev,
-                                    [item.sku]: val,
-                                  }))
-                                }
-                              />
-                            </TableCell>
-
-                            <TableCell className="text-center">
-                              <div className="flex items-center justify-center gap-1">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className={cn(
-                                    "h-7 w-7 p-0 transition-colors",
-                                    item.has_target_changes
-                                      ? "text-primary hover:bg-primary/15"
-                                      : "text-muted-foreground/50 hover:text-foreground",
-                                  )}
-                                  title={
-                                    item.has_target_changes
-                                      ? `Target Modified (${
-                                          item.target_delta && item.target_delta > 0
-                                            ? `+${item.target_delta}`
-                                            : item.target_delta ?? "changes"
-                                        }). Click to view history.`
-                                      : "View Target History"
-                                  }
-                                  onClick={() =>
-                                    handleOpenTargetChanges(item.sku, item.name)
-                                  }
-                                >
-                                  <History className="h-3.5 w-3.5" />
-                                </Button>
-                                {isAllowedToRaise && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-7 w-7 p-0 text-emerald-600 hover:bg-emerald-50"
-                                    title="Raise PR for this SKU"
-                                    onClick={() =>
-                                      handleStartRaise("PR", {
-                                        sku: item.sku,
-                                        name: item.name,
-                                        qty: planQty,
-                                        shortage,
-                                      })
-                                    }
-                                  >
-                                    <ShoppingCart className="h-3.5 w-3.5" />
-                                  </Button>
-                                )}
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })
+                      filteredProcured.map((item) => (
+                        <ProcuredTableRow
+                          key={item.sku}
+                          item={item}
+                          isSelected={selectedProcured.has(item.sku)}
+                          planQty={
+                            procuredPlanQtys[item.sku] ?? item.shortage_qty ?? 0
+                          }
+                          months={months}
+                          colVis={colVis}
+                          isAllowedToRaise={isAllowedToRaise}
+                          onToggleSelect={toggleRowSelectProcured}
+                          onPlanQtyChange={handlePlanQtyChangeProcured}
+                          onToggleProcurementType={handleToggleProcurementType}
+                          onOpenBomModal={handleOpenBomModal}
+                          onOpenTargetChanges={handleOpenTargetChanges}
+                          onRaisePR={handleRaisePRSingle}
+                        />
+                      ))
                     )}
                   </TableBody>
                 </Table>
@@ -2917,7 +3951,7 @@ export default function HeroPlanningTab() {
                 <Table className="relative min-w-[1000px] text-xs">
                   <TableHeader className="sticky top-0 bg-muted/90 backdrop-blur z-20 shadow-sm">
                     <TableRow>
-                      <TableHead className="w-10 text-center">
+                      <TableHead className="w-10 text-center sticky left-0 z-30 bg-muted shadow-sm">
                         <Checkbox
                           checked={
                             filteredInhouse.length > 0 &&
@@ -2927,8 +3961,8 @@ export default function HeroPlanningTab() {
                         />
                       </TableHead>
 
-                      {/* Combined SKU & Product & Type Column */}
-                      <TableHead className="min-w-[210px]">
+                      {/* Combined SKU & Product & Type Column (Frozen) */}
+                      <TableHead className="min-w-[210px] sticky left-10 z-30 bg-muted border-r border-border/40 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.1)]">
                         <SortHeader
                           title="SKU & Product"
                           columnKey="sku"
@@ -2938,109 +3972,139 @@ export default function HeroPlanningTab() {
                         />
                       </TableHead>
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="Total Target"
-                          columnKey="total_target"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
-
-                      {months.map((m) => (
-                        <TableHead
-                          key={m}
-                          className="text-right min-w-[90px] font-semibold"
-                        >
+                      {colVis.target && (
+                        <TableHead className="text-right w-24">
                           <SortHeader
-                            title={formatMonthLabel(m)}
-                            columnKey={m}
+                            title="Total Target"
+                            columnKey="total_target"
                             align="right"
                             currentSortKey={sortKey}
                             currentSortDir={sortDir}
                             onSort={handleSort}
                           />
                         </TableHead>
-                      ))}
+                      )}
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="Allocated"
-                          columnKey="allocated_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.months &&
+                        months.map((m) => (
+                          <TableHead
+                            key={m}
+                            className="text-right min-w-[90px] font-semibold"
+                          >
+                            <SortHeader
+                              title={formatMonthLabel(m)}
+                              columnKey={m}
+                              align="right"
+                              currentSortKey={sortKey}
+                              currentSortDir={sortDir}
+                              onSort={handleSort}
+                            />
+                          </TableHead>
+                        ))}
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="Unallocated"
-                          columnKey="unallocated_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.allocated && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="Allocated"
+                            columnKey="allocated_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="In-Transit"
-                          columnKey="committed_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.unallocated && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="Unallocated"
+                            columnKey="unallocated_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-24 font-bold text-rose-600 dark:text-rose-400">
-                        <SortHeader
-                          title="Shortage"
-                          columnKey="shortage_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.live_stock && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="Live Stock"
+                            columnKey="live_stock"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-center w-28">
-                        <SortHeader
-                          title="Ready Date"
-                          columnKey="ready_by_date"
-                          align="center"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.in_transit && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="In-Transit"
+                            columnKey="committed_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-center w-28">
-                        <SortHeader
-                          title="Status"
-                          columnKey="status_code"
-                          align="center"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.shortage && (
+                        <TableHead className="text-right w-24 font-bold text-rose-600 dark:text-rose-400">
+                          <SortHeader
+                            title="Shortage"
+                            columnKey="shortage_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-28">
-                        <SortHeader
-                          title="Plan Qty"
-                          columnKey="plan_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.ready_date && (
+                        <TableHead className="text-center w-28">
+                          <SortHeader
+                            title="Ready Date"
+                            columnKey="ready_by_date"
+                            align="center"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
+
+                      {colVis.status && (
+                        <TableHead className="text-center w-28">
+                          <SortHeader
+                            title="Status"
+                            columnKey="status_code"
+                            align="center"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
+
+                      {colVis.plan_qty && (
+                        <TableHead className="text-right w-28">
+                          <SortHeader
+                            title="Plan Qty"
+                            columnKey="plan_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
                       <TableHead className="text-center w-16">Action</TableHead>
                     </TableRow>
@@ -3049,347 +4113,36 @@ export default function HeroPlanningTab() {
                     {filteredInhouse.length === 0 ? (
                       <TableRow>
                         <TableCell
-                          colSpan={11 + months.length}
+                          colSpan={visibleColCount}
                           className="h-32 text-center text-muted-foreground"
                         >
                           No in-house hero SKUs match the current filters.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      filteredInhouse.map((item) => {
-                        const isSelected = selectedInhouse.has(item.sku);
-                        const planQty =
-                          inhousePlanQtys[item.sku] ?? item.shortage_qty ?? 0;
-                        const shortage = item.shortage_qty || 0;
-                        const readyDate =
-                          item.earliest_ready_by_date || item.ready_by_date;
-                        const isExpanded = expandedSkus.has(item.sku);
-
-                        return (
-                          <React.Fragment key={item.sku}>
-                            <TableRow
-                              className={cn(
-                                "transition-colors",
-                                isSelected && "bg-muted/30",
-                                isExpanded && "bg-muted/20 border-b-0",
-                                shortage > 0 &&
-                                  "hover:bg-rose-50/20 dark:hover:bg-rose-950/20",
-                              )}
-                            >
-                              <TableCell className="text-center">
-                                <Checkbox
-                                  checked={isSelected}
-                                  onCheckedChange={() =>
-                                    toggleRowSelect("inhouse", item.sku)
-                                  }
-                                />
-                              </TableCell>
-
-                              {/* Combined SKU, Product, and Procurement Type Cell */}
-                              <TableCell className="align-middle py-2">
-                                <div className="flex items-start gap-1">
-                                  {item.has_bom ? (
-                                    <Button
-                                      variant="ghost"
-                                      size="icon"
-                                      className="h-5 w-5 -ml-1 mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
-                                      title={
-                                        isExpanded ? "Collapse BOM" : "Expand BOM"
-                                      }
-                                      onClick={() => toggleBom(item)}
-                                    >
-                                      {loadingSku === item.sku ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                                      ) : isExpanded ? (
-                                        <ChevronDown className="h-3.5 w-3.5 text-primary" />
-                                      ) : (
-                                        <ChevronRight className="h-3.5 w-3.5" />
-                                      )}
-                                    </Button>
-                                  ) : (
-                                    <div className="w-4 shrink-0" />
-                                  )}
-                                  <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <ProductImageHover
-                                        sku={item.sku}
-                                        name={item.name}
-                                        imageUrl={item.image_url}
-                                        priority={item.priority}
-                                        isBundle={item.is_bundle}
-                                      />
-                                      {!item.has_bom && (
-                                        <Badge
-                                          variant="outline"
-                                          className="text-[9px] text-destructive bg-destructive/10 border-destructive/20 h-4 px-1 py-0 whitespace-nowrap"
-                                        >
-                                          BOM Missing
-                                        </Badge>
-                                      )}
-                                    </div>
-                                    {item.name && (
-                                      <p
-                                        className="text-[10px] text-muted-foreground truncate max-w-[180px] mt-0.5"
-                                        title={item.name}
-                                      >
-                                        {item.name}
-                                      </p>
-                                    )}
-                                    <div className="mt-1 flex items-center gap-1">
-                                      <Select
-                                        value="In-House"
-                                        onValueChange={(val) =>
-                                          handleToggleProcurementType(item.sku, val)
-                                        }
-                                      >
-                                        <SelectTrigger className="h-5 text-[10px] w-20 px-1 py-0 font-medium">
-                                          <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                          <SelectItem
-                                            value="Procured"
-                                            className="text-[10px]"
-                                          >
-                                            Procured
-                                          </SelectItem>
-                                          <SelectItem
-                                            value="In-House"
-                                            className="text-[10px]"
-                                          >
-                                            In-House
-                                          </SelectItem>
-                                        </SelectContent>
-                                      </Select>
-                                    </div>
-                                  </div>
-                                </div>
-                              </TableCell>
-
-                              <TableCell className="text-right">
-                                <TargetDerivationHover
-                                  item={item}
-                                  onOpenChanges={handleOpenTargetChanges}
-                                />
-                              </TableCell>
-
-                              {months.map((m) => {
-                                const targetVal = item.month_targets?.[m] || 0;
-                                return (
-                                  <TableCell key={m} className="text-right">
-                                    <MonthTargetDerivationHover
-                                      item={item}
-                                      month={m}
-                                      targetVal={targetVal}
-                                    />
-                                  </TableCell>
-                                );
-                              })}
-
-                              <TableCell className="text-right">
-                                <AllocatedDerivationHover item={item} />
-                              </TableCell>
-
-                              <TableCell className="text-right">
-                                <UnallocatedDerivationHover item={item} />
-                              </TableCell>
-
-                              {/* In-Transit: strictly Open Production Tickets */}
-                              <TableCell className="text-right">
-                                <InTransitHover type="inhouse" item={item} />
-                              </TableCell>
-
-                              <TableCell className="text-right">
-                                <ShortageDerivationHover item={item} />
-                              </TableCell>
-
-                              <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
-                                {readyDate
-                                  ? (() => {
-                                      try {
-                                        const d = new Date(readyDate);
-                                        return !isNaN(d.getTime())
-                                          ? format(d, "d MMM yyyy")
-                                          : readyDate;
-                                      } catch {
-                                        return readyDate;
-                                      }
-                                    })()
-                                  : "-"}
-                              </TableCell>
-
-                              <TableCell className="text-center">
-                                <StatusBadge item={item} />
-                              </TableCell>
-
-                              <TableCell className="text-right">
-                                <RowInput
-                                  value={planQty}
-                                  onChange={(val) => {
-                                    hasUserEditedInhousePlanQtysRef.current = true;
-                                    setInhousePlanQtys((prev) => ({
-                                      ...prev,
-                                      [item.sku]: val,
-                                    }));
-                                  }}
-                                />
-                              </TableCell>
-
-                              <TableCell className="text-center">
-                                <div className="flex items-center justify-center gap-1">
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className={cn(
-                                      "h-7 w-7 p-0 transition-colors",
-                                      item.has_target_changes
-                                        ? "text-primary hover:bg-primary/15"
-                                        : "text-muted-foreground/50 hover:text-foreground",
-                                    )}
-                                    title={
-                                      item.has_target_changes
-                                        ? `Target Modified (${
-                                            item.target_delta &&
-                                            item.target_delta > 0
-                                              ? `+${item.target_delta}`
-                                              : item.target_delta ?? "changes"
-                                          }). Click to view history.`
-                                        : "View Target History"
-                                    }
-                                    onClick={() =>
-                                      handleOpenTargetChanges(item.sku, item.name)
-                                    }
-                                  >
-                                    <History className="h-3.5 w-3.5" />
-                                  </Button>
-                                  {isAllowedToRaise && (
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-7 w-7 p-0 text-blue-600 hover:bg-blue-50"
-                                      title="Raise Ticket for this SKU"
-                                      onClick={() =>
-                                        handleStartRaise("TICKET", {
-                                          sku: item.sku,
-                                          name: item.name,
-                                          qty: planQty,
-                                          shortage,
-                                        })
-                                      }
-                                    >
-                                      <ClipboardList className="h-3.5 w-3.5" />
-                                    </Button>
-                                  )}
-                                </div>
-                              </TableCell>
-                            </TableRow>
-
-                            {/* Inline BOM Expanded Sub-Table */}
-                            {isExpanded && bomCache[item.sku] && (
-                              <TableRow className="bg-muted/5 hover:bg-muted/5 border-t-0">
-                                <TableCell
-                                  colSpan={11 + months.length}
-                                  className="p-0 border-b"
-                                >
-                                  <div className="pl-10 py-3 pr-4 border-l-4 border-l-primary/40 bg-muted/10">
-                                    <Table className="border rounded-md bg-background overflow-hidden shadow-sm text-xs">
-                                      <TableHeader className="bg-muted/50">
-                                        <TableRow>
-                                          <TableHead className="py-2 text-xs">
-                                            Component
-                                          </TableHead>
-                                          <TableHead className="py-2 text-xs text-right">
-                                            Per Unit
-                                          </TableHead>
-                                          <TableHead className="py-2 text-xs text-right">
-                                            Required
-                                          </TableHead>
-                                          <TableHead className="py-2 text-xs text-right">
-                                            Available
-                                          </TableHead>
-                                          <TableHead className="py-2 text-xs text-right font-bold text-rose-600">
-                                            Net Req
-                                          </TableHead>
-                                        </TableRow>
-                                      </TableHeader>
-                                      <TableBody>
-                                        {bomCache[item.sku].length === 0 ? (
-                                          <TableRow>
-                                            <TableCell
-                                              colSpan={5}
-                                              className="text-center text-xs text-muted-foreground py-3"
-                                            >
-                                              No valid components found in BOM.
-                                            </TableCell>
-                                          </TableRow>
-                                        ) : (
-                                          bomCache[item.sku].map((node, i) => {
-                                            const lvl =
-                                              parseInt(
-                                                String(node.level).replace(
-                                                  "L-",
-                                                  "",
-                                                ),
-                                              ) || 1;
-                                            const indent = (lvl - 1) * 20;
-                                            return (
-                                              <TableRow key={`${node.sku}-${i}`}>
-                                                <TableCell
-                                                  className="py-1.5"
-                                                  style={{
-                                                    paddingLeft: `${indent + 8}px`,
-                                                  }}
-                                                >
-                                                  <div className="flex items-center gap-2">
-                                                    <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-mono font-medium">
-                                                      {node.level}
-                                                    </span>
-                                                    <ProductImageHover
-                                                      sku={node.sku}
-                                                      name={node.name}
-                                                      imageUrl={node.image_url}
-                                                    />
-                                                    {node.name && (
-                                                      <span
-                                                        className="text-[10px] text-muted-foreground truncate max-w-[200px]"
-                                                        title={node.name}
-                                                      >
-                                                        {node.name}
-                                                      </span>
-                                                    )}
-                                                  </div>
-                                                </TableCell>
-                                                <TableCell className="py-1.5 text-right font-mono text-xs">
-                                                  {node.qty_per_unit}{" "}
-                                                  {node.uom || ""}
-                                                </TableCell>
-                                                <TableCell className="py-1.5 text-right font-mono text-xs">
-                                                  {node.total_required?.toLocaleString(
-                                                    "en-IN",
-                                                  )}
-                                                </TableCell>
-                                                <TableCell className="py-1.5 text-right font-mono text-xs text-muted-foreground">
-                                                  {node.available_stock?.toLocaleString(
-                                                    "en-IN",
-                                                  )}
-                                                </TableCell>
-                                                <TableCell className="py-1.5 text-right font-mono text-xs font-bold text-rose-600">
-                                                  {node.net_required?.toLocaleString(
-                                                    "en-IN",
-                                                  )}
-                                                </TableCell>
-                                              </TableRow>
-                                            );
-                                          })
-                                        )}
-                                      </TableBody>
-                                    </Table>
-                                  </div>
-                                </TableCell>
-                              </TableRow>
-                            )}
-                          </React.Fragment>
-                        );
-                      })
+                      filteredInhouse.map((item) => (
+                        <InhouseTableRow
+                          key={item.sku}
+                          item={item}
+                          isSelected={selectedInhouse.has(item.sku)}
+                          isExpanded={expandedSkus.has(item.sku)}
+                          isLoadingBom={loadingSku === item.sku}
+                          bomNodes={bomCache[item.sku]}
+                          planQty={
+                            inhousePlanQtys[item.sku] ?? item.shortage_qty ?? 0
+                          }
+                          months={months}
+                          colVis={colVis}
+                          visibleColCount={visibleColCount}
+                          isAllowedToRaise={isAllowedToRaise}
+                          onToggleSelect={toggleRowSelectInhouse}
+                          onToggleBom={toggleBom}
+                          onPlanQtyChange={handlePlanQtyChangeInhouse}
+                          onToggleProcurementType={handleToggleProcurementType}
+                          onOpenTargetChanges={handleOpenTargetChanges}
+                          onRaiseTicket={handleRaiseTicketSingle}
+                        />
+                      ))
                     )}
                   </TableBody>
                 </Table>
@@ -3405,7 +4158,7 @@ export default function HeroPlanningTab() {
                 <Table className="relative min-w-[950px] text-xs">
                   <TableHeader className="sticky top-0 bg-muted/90 backdrop-blur z-20 shadow-sm">
                     <TableRow>
-                      <TableHead className="w-10 text-center">
+                      <TableHead className="w-10 text-center sticky left-0 z-30 bg-muted shadow-sm">
                         <Checkbox
                           checked={
                             filteredRawMaterials.length > 0 &&
@@ -3415,7 +4168,8 @@ export default function HeroPlanningTab() {
                         />
                       </TableHead>
 
-                      <TableHead className="min-w-[200px]">
+                      {/* Component SKU & Name (Frozen) */}
+                      <TableHead className="min-w-[200px] sticky left-10 z-30 bg-muted border-r border-border/40 shadow-[2px_0_4px_-2px_rgba(0,0,0,0.1)]">
                         <SortHeader
                           title="Component SKU & Name"
                           columnKey="sku"
@@ -3425,82 +4179,96 @@ export default function HeroPlanningTab() {
                         />
                       </TableHead>
 
-                      <TableHead className="text-right w-28">
-                        <SortHeader
-                          title="Total Required"
-                          columnKey="total_required"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.target && (
+                        <TableHead className="text-right w-28">
+                          <SortHeader
+                            title="Total Required"
+                            columnKey="total_required"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-24">
-                        <SortHeader
-                          title="Live Stock"
-                          columnKey="available_stock"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.live_stock && (
+                        <TableHead className="text-right w-24">
+                          <SortHeader
+                            title="Live Stock"
+                            columnKey="available_stock"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-28">
-                        <SortHeader
-                          title="In-Transit (PL)"
-                          columnKey="committed_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.in_transit && (
+                        <TableHead className="text-right w-28">
+                          <SortHeader
+                            title="In-Transit (PL)"
+                            columnKey="committed_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-24 font-bold text-rose-600 dark:text-rose-400">
-                        <SortHeader
-                          title="Shortage"
-                          columnKey="shortage_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.shortage && (
+                        <TableHead className="text-right w-24 font-bold text-rose-600 dark:text-rose-400">
+                          <SortHeader
+                            title="Shortage"
+                            columnKey="shortage_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-center w-28">
-                        <SortHeader
-                          title="Ready Date"
-                          columnKey="ready_by_date"
-                          align="center"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.ready_date && (
+                        <TableHead className="text-center w-28">
+                          <SortHeader
+                            title="Ready Date"
+                            columnKey="ready_by_date"
+                            align="center"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-center w-28">
-                        <SortHeader
-                          title="Status"
-                          columnKey="status_code"
-                          align="center"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.status && (
+                        <TableHead className="text-center w-28">
+                          <SortHeader
+                            title="Status"
+                            columnKey="status_code"
+                            align="center"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
-                      <TableHead className="text-right w-28">
-                        <SortHeader
-                          title="Plan Qty"
-                          columnKey="plan_qty"
-                          align="right"
-                          currentSortKey={sortKey}
-                          currentSortDir={sortDir}
-                          onSort={handleSort}
-                        />
-                      </TableHead>
+                      {colVis.plan_qty && (
+                        <TableHead className="text-right w-28">
+                          <SortHeader
+                            title="Plan Qty"
+                            columnKey="plan_qty"
+                            align="right"
+                            currentSortKey={sortKey}
+                            currentSortDir={sortDir}
+                            onSort={handleSort}
+                          />
+                        </TableHead>
+                      )}
 
                       <TableHead className="text-center w-16">Action</TableHead>
                     </TableRow>
@@ -3509,156 +4277,27 @@ export default function HeroPlanningTab() {
                     {filteredRawMaterials.length === 0 ? (
                       <TableRow>
                         <TableCell
-                          colSpan={10}
+                          colSpan={visibleRmColCount}
                           className="h-32 text-center text-muted-foreground"
                         >
                           No raw material requirements found.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      filteredRawMaterials.map((rm) => {
-                        const isSelected = selectedRm.has(rm.sku);
-                        const planQty = rmPlanQtys[rm.sku] ?? rm.shortage_qty ?? 0;
-                        const shortage = rm.shortage_qty || 0;
-                        const readyDate =
-                          rm.earliest_ready_by_date || rm.ready_by_date;
-
-                        return (
-                          <TableRow
-                            key={rm.sku}
-                            className={cn(
-                              "transition-colors",
-                              isSelected && "bg-muted/30",
-                              shortage > 0 &&
-                                "hover:bg-rose-50/20 dark:hover:bg-rose-950/20",
-                            )}
-                          >
-                            <TableCell className="text-center">
-                              <Checkbox
-                                checked={isSelected}
-                                onCheckedChange={() =>
-                                  toggleRowSelect("raw_materials", rm.sku)
-                                }
-                              />
-                            </TableCell>
-
-                            <TableCell className="align-middle py-2">
-                              <ProductImageHover
-                                sku={rm.sku}
-                                name={rm.name}
-                                imageUrl={rm.image_url}
-                                priority={rm.priority}
-                              />
-                              {rm.name && (
-                                <p
-                                  className="text-[10px] text-muted-foreground truncate max-w-[200px] mt-0.5"
-                                  title={rm.name}
-                                >
-                                  {rm.name}
-                                </p>
-                              )}
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <TargetDerivationHover
-                                item={rm}
-                                onOpenChanges={handleOpenTargetChanges}
-                              />
-                            </TableCell>
-
-                            <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                              {(rm.available_stock || 0).toLocaleString("en-IN")}
-                            </TableCell>
-
-                            {/* In-Transit: strictly Open Purchase Lists */}
-                            <TableCell className="text-right">
-                              <InTransitHover type="raw_materials" item={rm} />
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <ShortageDerivationHover item={rm} />
-                            </TableCell>
-
-                            <TableCell className="text-center text-[11px] text-muted-foreground whitespace-nowrap">
-                              {readyDate
-                                ? (() => {
-                                    try {
-                                      const d = new Date(readyDate);
-                                      return !isNaN(d.getTime())
-                                        ? format(d, "d MMM yyyy")
-                                        : readyDate;
-                                    } catch {
-                                      return readyDate;
-                                    }
-                                  })()
-                                : "-"}
-                            </TableCell>
-
-                            <TableCell className="text-center">
-                              <StatusBadge item={rm} />
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <RowInput
-                                value={planQty}
-                                onChange={(val) =>
-                                  setRmPlanQtys((prev) => ({
-                                    ...prev,
-                                    [rm.sku]: val,
-                                  }))
-                                }
-                              />
-                            </TableCell>
-
-                            <TableCell className="text-center">
-                              <div className="flex items-center justify-center gap-1">
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className={cn(
-                                    "h-7 w-7 p-0 transition-colors",
-                                    rm.has_target_changes
-                                      ? "text-primary hover:bg-primary/15"
-                                      : "text-muted-foreground/50 hover:text-foreground",
-                                  )}
-                                  title={
-                                    rm.has_target_changes
-                                      ? `Target Modified (${
-                                          rm.target_delta && rm.target_delta > 0
-                                            ? `+${rm.target_delta}`
-                                            : rm.target_delta ?? "changes"
-                                        }). Click to view history.`
-                                      : "View Target History"
-                                  }
-                                  onClick={() =>
-                                    handleOpenTargetChanges(rm.sku, rm.name)
-                                  }
-                                >
-                                  <History className="h-3.5 w-3.5" />
-                                </Button>
-                                {isAllowedToRaise && (
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-7 w-7 p-0 text-purple-600 hover:bg-purple-50"
-                                    title="Raise Purchase List for this Raw Material"
-                                    onClick={() =>
-                                      handleStartRaise("PURCHASE_LIST", {
-                                        sku: rm.sku,
-                                        name: rm.name,
-                                        qty: planQty,
-                                        shortage,
-                                      })
-                                    }
-                                  >
-                                    <ShoppingCart className="h-3.5 w-3.5" />
-                                  </Button>
-                                )}
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })
+                      filteredRawMaterials.map((rm) => (
+                        <RawMaterialTableRow
+                          key={rm.sku}
+                          rm={rm}
+                          isSelected={selectedRm.has(rm.sku)}
+                          planQty={rmPlanQtys[rm.sku] ?? rm.shortage_qty ?? 0}
+                          colVis={colVis}
+                          isAllowedToRaise={isAllowedToRaise}
+                          onToggleSelect={toggleRowSelectRm}
+                          onPlanQtyChange={handlePlanQtyChangeRm}
+                          onOpenTargetChanges={handleOpenTargetChanges}
+                          onRaisePurchaseList={handleRaiseRmSingle}
+                        />
+                      ))
                     )}
                   </TableBody>
                 </Table>
