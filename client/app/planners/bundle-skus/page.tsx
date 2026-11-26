@@ -1041,16 +1041,26 @@ const CoverTipContent = ({
         {breakdown.map((b) => (
           <TipRow
             key={b.bundleSku}
-            left={<span className="font-mono">{b.bundleSku}</span>}
+            left={
+              <span className="font-mono">
+                {b.bundleSku === "Godown Stock" ? "Warehouse Stock" : b.bundleSku}
+              </span>
+            }
             right={
-              <>
-                <span className="text-muted-foreground">
-                  {b.bomQty} × {b.bundleQty.toLocaleString()}
+              b.bundleSku === "Godown Stock" ? (
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                  {b.componentTotal.toLocaleString()} pcs
                 </span>
-                <span className="font-semibold ml-1">
-                  = {b.componentTotal.toLocaleString()}
-                </span>
-              </>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">
+                    {b.bomQty} × {b.bundleQty.toLocaleString()}
+                  </span>
+                  <span className="font-semibold ml-1">
+                    = {b.componentTotal.toLocaleString()}
+                  </span>
+                </>
+              )
             }
           />
         ))}
@@ -2265,7 +2275,7 @@ const BeautySkuPlanner = () => {
         PlannerService.getDrops(forceSync),
         PlannerService.getSavedSkus(),
         PlannerService.getPlannerData(),
-        PlannerService.getPlannerSkuDetails(),
+        PlannerService.getPlannerSkuDetails(forceSync),
         OrderSkuService.getLastTallySyncTime(),
         OrderSkuService.getLastStockUploadTime(),
       ]);
@@ -2552,6 +2562,9 @@ const BeautySkuPlanner = () => {
       }
     > = {};
 
+    const compOwnStockMap: Record<string, number> = {};
+    const compHasParentBundle: Record<string, boolean> = {};
+
     savedSkus.forEach((s) => {
       const bundle = bundleDetails[s.sku];
       if (!bundle?.bom_components) return;
@@ -2603,6 +2616,19 @@ const BeautySkuPlanner = () => {
         entry.committedQty = c.committed_qty || 0;
         entry.isInhouse = Boolean(c.is_inhouse);
 
+        if (bundle.is_bundle) {
+          compHasParentBundle[c.component_sku] = true;
+        }
+
+        if (c.own_stock != null) {
+          compOwnStockMap[c.component_sku] = c.own_stock;
+        } else if (
+          c.available_qty != null &&
+          compOwnStockMap[c.component_sku] === undefined
+        ) {
+          compOwnStockMap[c.component_sku] = c.available_qty;
+        }
+
         // Month splits always span every target month, regardless of scope
         Object.entries(perMonth).forEach(([m, qty]) => {
           if (qty > 0) {
@@ -2638,7 +2664,7 @@ const BeautySkuPlanner = () => {
           });
         }
 
-        if (bundleUnallocated > 0) {
+        if (bundle.is_bundle && bundleUnallocated > 0) {
           const compUnalloc = bomQty * bundleUnallocated;
           entry.unallocatedQty += compUnalloc;
           entry.unallocatedBreakdown.push({
@@ -2646,6 +2672,14 @@ const BeautySkuPlanner = () => {
             bomQty,
             bundleQty: bundleUnallocated,
             componentTotal: compUnalloc,
+          });
+        } else if (!bundle.is_bundle && scopedTarget > 0 && bundleUnallocated > 0) {
+          entry.unallocatedQty += bundleUnallocated;
+          entry.unallocatedBreakdown.push({
+            bundleSku: bundle.sku,
+            bomQty: 1,
+            bundleQty: bundleUnallocated,
+            componentTotal: bundleUnallocated,
           });
         }
       });
@@ -2663,6 +2697,20 @@ const BeautySkuPlanner = () => {
 
     const map: Record<string, ComponentTargetData> = {};
     Object.entries(acc).forEach(([compSku, v]) => {
+      // Incorporate component's own physical warehouse stock into unallocated pool if it has parent bundles
+      if (compHasParentBundle[compSku]) {
+        const ownStock = compOwnStockMap[compSku] ?? 0;
+        if (ownStock > 0) {
+          v.unallocatedQty += ownStock;
+          v.unallocatedBreakdown.push({
+            bundleSku: "Godown Stock",
+            bomQty: 1,
+            bundleQty: ownStock,
+            componentTotal: ownStock,
+          });
+        }
+      }
+
       map[compSku] = {
         totalQty: v.totalQty,
         breakdown: v.breakdown.sort((a, b) => b.componentTotal - a.componentTotal),
@@ -3122,7 +3170,7 @@ const BeautySkuPlanner = () => {
             total={data.unallocatedQty}
             sub="pcs · live bucket"
             breakdown={data.unallocatedBreakdown}
-            footer="Unallocated bucket balance × BOM qty per unit — one pool, not month-scoped"
+            footer="Bundle unallocated × BOM qty + Component warehouse stock — one pool, not month-scoped"
           />
         );
       }

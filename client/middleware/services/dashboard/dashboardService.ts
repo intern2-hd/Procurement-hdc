@@ -73,6 +73,14 @@ export interface BomComponent {
   /** True when the component's procurement type is In-House. */
   is_inhouse?: boolean;
   image_url: string | null;
+  /** Component's own available warehouse stock (opening snapshot / godowns). */
+  own_stock?: number;
+  godown_stock?: number;
+  godown_breakdown?: {
+    gujarat?: number;
+    manufacturing?: number;
+    assembly?: number;
+  };
 }
 
 export interface BundleProduct {

@@ -856,9 +856,14 @@ def get_planner_sku_details(user_id, user_role):
     ONLY for the hero target SKUs, avoiding full catalog scans.
     """
     try:
-        cached = cache.get("planner_skus_details") if cache else None
-        if cached:
-            return APIResponse.respond(cached, 200)
+        force = (
+            request.args.get("sync", "false").lower() == "true"
+            or request.args.get("force", "false").lower() == "true"
+        )
+        if not force:
+            cached = cache.get("planner_skus_details") if cache else None
+            if cached:
+                return APIResponse.respond(cached, 200)
     except Exception:
         pass
 
@@ -968,12 +973,21 @@ def get_planner_sku_details(user_id, user_role):
     from core.models.planner.hero_sku_targets import (
         HeroAllocationBucket,
         HeroSKUAllocationLog,
+        HeroMonthlySnapshot,
     )
     from core.models.procurement.open_purchase_order import OpenPurchaseOrder
     from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
     from core.models.procurement.mr import MR
     from core.models.procurement.pr import PR
-    from core.models.product.product import ProductProcurementType, ProcurementType
+    from core.models.product.product import (
+        ProductProcurementType,
+        ProcurementType,
+        TypeEnum,
+    )
+    from core.apis.planner.hero_planner import (
+        _fetch_positive_godown_stock_by_product_ids,
+        GODOWN_STOCK_LOCATIONS,
+    )
     import datetime as _dt
 
     current_month_str = _dt.datetime.now().strftime("%Y-%m")
@@ -981,6 +995,28 @@ def get_planner_sku_details(user_id, user_role):
     all_product_ids = list(product_by_id.keys())
     all_skus = list(product_by_sku.keys())
     pid_to_sku = {pid: prod.sku for pid, prod in product_by_id.items()}
+
+    # Positive godown stock across Gujarat, Manufacturing Unit Ahmedabad, and Assembly Unit Ahmedabad
+    godown_totals, godown_breakdown_by_pid = (
+        _fetch_positive_godown_stock_by_product_ids(all_product_ids)
+    )
+
+    # Month-end snapshot baseline for current month
+    snapshot_rows = (
+        db.session.query(HeroMonthlySnapshot)
+        .filter(HeroMonthlySnapshot.month == current_month_str)
+        .all()
+    )
+    snapshot_map = {r.sku: float(r.captured_stock or 0) for r in snapshot_rows}
+
+    def _own_stock_for(prod):
+        if not prod:
+            return 0.0
+        if prod.sku in snapshot_map:
+            return float(snapshot_map[prod.sku] or 0.0)
+        if prod.type == TypeEnum.finished_goods:
+            return float(prod.available_stock or 0.0)
+        return float(godown_totals.get(prod.id, 0.0))
 
     # Unallocated = live bucket balance (month-end stock snapshot + inwards,
     # less what is already reserved).  One row per SKU.
@@ -1122,6 +1158,9 @@ def get_planner_sku_details(user_id, user_role):
                             "committed_qty": _committed_for(p.sku),
                             "is_inhouse": bool(sku_is_inhouse.get(p.sku)),
                             "image_url": safe_image_url(p.image_url),
+                            "own_stock": _own_stock_for(p),
+                            "godown_stock": float(godown_totals.get(p.id, 0.0)),
+                            "godown_breakdown": godown_breakdown_by_pid.get(p.id, {}),
                         }
                     ],
                     "is_bundle": False,
@@ -1146,7 +1185,7 @@ def get_planner_sku_details(user_id, user_role):
             if cp:
                 avail = cp.available_stock or 0
                 req = comp["qty_per_unit"]
-                sys_qty = godown_assembly_by_product_id.get(cp.id, 0.0)
+                sys_qty = godown_breakdown_by_pid.get(cp.id, {}).get("assembly", 0.0)
                 bom_components.append(
                     {
                         "component_sku": cp.sku,
@@ -1159,6 +1198,9 @@ def get_planner_sku_details(user_id, user_role):
                         "committed_qty": _committed_for(cp.sku),
                         "is_inhouse": bool(sku_is_inhouse.get(cp.sku)),
                         "image_url": safe_image_url(cp.image_url),
+                        "own_stock": _own_stock_for(cp),
+                        "godown_stock": float(godown_totals.get(cp.id, 0.0)),
+                        "godown_breakdown": godown_breakdown_by_pid.get(cp.id, {}),
                     }
                 )
                 if req > 0:

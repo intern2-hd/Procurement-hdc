@@ -126,10 +126,13 @@ export class PlannerService {
     });
   }
 
-  public static getPlannerSkuDetails(): CancelablePromise<any[]> {
+  public static getPlannerSkuDetails(
+    forceSync: boolean = false,
+  ): CancelablePromise<any[]> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/planner/skus/details",
+      query: forceSync ? { sync: true } : undefined,
     });
   }
 
