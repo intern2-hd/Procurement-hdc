@@ -64,17 +64,41 @@ export interface MarginRow {
   fmt?: RowFmt;
 }
 
+export type MarginStatus = "Draft" | "Pending Approval" | "Approved" | "Rejected";
+
 export interface MarginCalculatorItem {
   id: string;
   name: string;
   channel?: string;
   rows: MarginRow[];
+  status?: MarginStatus;
+  submitted_by?: number;
+  submitted_by_name?: string;
+  submitted_at?: string;
+  submission_notes?: string;
+  approved_by?: number;
+  approved_by_name?: string;
+  approved_at?: string;
+  approval_remarks?: string;
+  reapproval_required?: boolean;
+  last_approved_by_name?: string;
+  last_approved_at?: string;
+}
+
+export interface MarginChannelSummary {
+  total: number;
+  approved: number;
+  pending: number;
+  rejected: number;
+  draft: number;
+  reapproval_required: number;
 }
 
 export interface MarginDocData {
   id?: number;
   npd_ticket_id: number;
-  status: "Draft" | "Pending Approval" | "Approved" | "Rejected";
+  status: MarginStatus;
+  channel_summary?: MarginChannelSummary;
   calculators: MarginCalculatorItem[];
   submitted_by?: number;
   submitted_by_name?: string;
@@ -368,7 +392,7 @@ export default function NpdMarginCalculatorTab({
   const [approvalRemarks, setApprovalRemarks] = useState("");
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectRemarks, setRejectRemarks] = useState("");
-  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [unlockedCalcIds, setUnlockedCalcIds] = useState<Record<string, boolean>>({});
 
   // Active formula cursor reference
   const activeFormulaRef = useRef<{ calcId: string; rowId: string; el: HTMLInputElement } | null>(null);
@@ -431,13 +455,66 @@ export default function NpdMarginCalculatorTab({
     }
   }, [marginDoc]);
 
-  const docStatus = marginDoc?.status || "Draft";
-  const isSheetLocked = (docStatus === "Pending Approval" || docStatus === "Approved") && !isUnlocked;
-
-  // Track active calculator object
+  // Track active calculator object & its independent channel status
   const activeCalc = useMemo(() => {
     return calculators.find((c) => c.id === activeCalcId) || calculators[0] || null;
   }, [calculators, activeCalcId]);
+
+  const activeStatus: MarginStatus =
+    (activeCalc?.status as MarginStatus) || (marginDoc?.status as MarginStatus) || "Draft";
+  const isActiveUnlocked = Boolean(activeCalc?.id && unlockedCalcIds[activeCalc.id]);
+  const isSheetLocked =
+    isReadOnly || ((activeStatus === "Pending Approval" || activeStatus === "Approved") && !isActiveUnlocked);
+
+  // Compute live channel approval summary
+  const channelSummary = useMemo<MarginChannelSummary>(() => {
+    const counts: MarginChannelSummary = {
+      total: calculators.length,
+      approved: 0,
+      pending: 0,
+      rejected: 0,
+      draft: 0,
+      reapproval_required: 0,
+    };
+    calculators.forEach((c) => {
+      const st = (c.status as MarginStatus) || (marginDoc?.status as MarginStatus) || "Draft";
+      if (st === "Approved") counts.approved += 1;
+      else if (st === "Pending Approval") counts.pending += 1;
+      else if (st === "Rejected") counts.rejected += 1;
+      else counts.draft += 1;
+      if (c.reapproval_required) counts.reapproval_required += 1;
+    });
+    return counts;
+  }, [calculators, marginDoc?.status]);
+
+  // Flag an approved channel for re-approval as soon as its content is modified
+  const markCalcEdited = (c: MarginCalculatorItem): MarginCalculatorItem => {
+    const st = (c.status as MarginStatus) || (marginDoc?.status as MarginStatus) || "Draft";
+    if (st === "Approved") {
+      return {
+        ...c,
+        status: "Draft",
+        reapproval_required: true,
+        last_approved_by_name: c.approved_by_name || c.last_approved_by_name || marginDoc?.approved_by_name,
+        last_approved_at: c.approved_at || c.last_approved_at || marginDoc?.approved_at,
+        approved_by: undefined,
+        approved_by_name: undefined,
+        approved_at: undefined,
+        approval_remarks: undefined,
+        submitted_by: undefined,
+        submitted_by_name: undefined,
+        submitted_at: undefined,
+        submission_notes: undefined,
+      };
+    }
+    if (st === "Pending Approval") {
+      return {
+        ...c,
+        status: "Draft",
+      };
+    }
+    return c;
+  };
 
   // Mutations
   const saveMutation = useMutation({
@@ -448,6 +525,7 @@ export default function NpdMarginCalculatorTab({
     },
     onSuccess: (res: any) => {
       setIsDirty(false);
+      setUnlockedCalcIds({});
       const savedDoc = extractMarginDoc(res);
       if (savedDoc?.calculators?.length) {
         setCalculators(savedDoc.calculators);
@@ -463,6 +541,7 @@ export default function NpdMarginCalculatorTab({
   const submitMutation = useMutation({
     mutationFn: async () => {
       return await NpdTicketServices.submitMarginCalculator(ticketId, {
+        calculator_id: activeCalc?.id,
         submission_notes: submissionNotes,
         calculators: calculators,
       });
@@ -471,12 +550,17 @@ export default function NpdMarginCalculatorTab({
       setSubmitDialogOpen(false);
       setSubmissionNotes("");
       setIsDirty(false);
+      if (activeCalc?.id) {
+        setUnlockedCalcIds((prev) => ({ ...prev, [activeCalc.id]: false }));
+      }
       const submittedDoc = extractMarginDoc(res);
       if (submittedDoc?.calculators?.length) {
         setCalculators(submittedDoc.calculators);
       }
       queryClient.invalidateQueries({ queryKey: ["npd-margin-calculator", ticketId] });
-      toast.success("Submitted for review! Email sent to Vivek Sir & Utsav.");
+      toast.success(
+        `Submitted "${activeCalc?.name || "Channel"}" for review! Email sent to Vivek Sir & Utsav.`
+      );
     },
     onError: (err: any) => {
       toast.error(err?.message || "Failed to submit for approval");
@@ -486,19 +570,24 @@ export default function NpdMarginCalculatorTab({
   const approveMutation = useMutation({
     mutationFn: async () => {
       return await NpdTicketServices.approveMarginCalculator(ticketId, {
+        calculator_id: activeCalc?.id,
         approval_remarks: approvalRemarks,
       });
     },
     onSuccess: (res: any) => {
       setApproveDialogOpen(false);
       setApprovalRemarks("");
-      setIsUnlocked(false);
+      if (activeCalc?.id) {
+        setUnlockedCalcIds((prev) => ({ ...prev, [activeCalc.id]: false }));
+      }
       const approvedDoc = extractMarginDoc(res);
       if (approvedDoc?.calculators?.length) {
         setCalculators(approvedDoc.calculators);
       }
       queryClient.invalidateQueries({ queryKey: ["npd-margin-calculator", ticketId] });
-      toast.success("Margin calculator approved! Confirmation email dispatched.");
+      toast.success(
+        `"${activeCalc?.name || "Channel"}" approved! Confirmation email dispatched.`
+      );
     },
     onError: (err: any) => {
       toast.error(err?.message || "Failed to approve margin calculator");
@@ -508,18 +597,24 @@ export default function NpdMarginCalculatorTab({
   const rejectMutation = useMutation({
     mutationFn: async () => {
       return await NpdTicketServices.rejectMarginCalculator(ticketId, {
+        calculator_id: activeCalc?.id,
         approval_remarks: rejectRemarks,
       });
     },
     onSuccess: (res: any) => {
       setRejectDialogOpen(false);
       setRejectRemarks("");
+      if (activeCalc?.id) {
+        setUnlockedCalcIds((prev) => ({ ...prev, [activeCalc.id]: false }));
+      }
       const rejectedDoc = extractMarginDoc(res);
       if (rejectedDoc?.calculators?.length) {
         setCalculators(rejectedDoc.calculators);
       }
       queryClient.invalidateQueries({ queryKey: ["npd-margin-calculator", ticketId] });
-      toast.success("Revision requested! Notification sent to submitter.");
+      toast.success(
+        `Revision requested for "${activeCalc?.name || "Channel"}". Notification sent to submitter.`
+      );
     },
     onError: (err: any) => {
       toast.error(err?.message || "Failed to reject margin calculator");
@@ -554,6 +649,8 @@ export default function NpdMarginCalculatorTab({
       name: tmpl.name,
       channel: tmpl.channel || undefined,
       rows: newRows,
+      status: "Draft",
+      reapproval_required: false,
     };
 
     setCalculators((prev) => [...prev, newCalc]);
@@ -573,6 +670,8 @@ export default function NpdMarginCalculatorTab({
         { id: uid(), name: "Discount %", type: "pct", value: "0" },
         { id: uid(), name: "Selling Price", type: "calc", formula: "#r1# - (#r1# * #r2#)", fmt: "num" },
       ],
+      status: "Draft",
+      reapproval_required: false,
     };
     setCalculators((prev) => [...prev, newCalc]);
     setActiveCalcId(newCalc.id);
@@ -620,7 +719,7 @@ export default function NpdMarginCalculatorTab({
               value: copVal,
             });
           }
-          return { ...c, rows };
+          return markCalcEdited({ ...c, rows });
         })
       );
 
@@ -651,6 +750,8 @@ export default function NpdMarginCalculatorTab({
       name: `${calc.name || "Calculator"} (Copy)`,
       channel: calc.channel,
       rows: newRows,
+      status: "Draft",
+      reapproval_required: false,
     };
 
     const idx = calculators.indexOf(calc);
@@ -688,7 +789,7 @@ export default function NpdMarginCalculatorTab({
 
   const handleUpdateCalcName = (calcId: string, name: string) => {
     setCalculators((prev) =>
-      prev.map((c) => (c.id === calcId ? { ...c, name } : c))
+      prev.map((c) => (c.id === calcId ? markCalcEdited({ ...c, name }) : c))
     );
     setIsDirty(true);
   };
@@ -700,7 +801,7 @@ export default function NpdMarginCalculatorTab({
       prev.map((c) => {
         if (c.id !== activeCalc.id) return c;
         const rows = c.rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r));
-        return { ...c, rows };
+        return markCalcEdited({ ...c, rows });
       })
     );
     setIsDirty(true);
@@ -726,7 +827,7 @@ export default function NpdMarginCalculatorTab({
         const rows = [...c.rows];
         if (atIndex == null) rows.push(newR);
         else rows.splice(atIndex, 0, newR);
-        return { ...c, rows };
+        return markCalcEdited({ ...c, rows });
       })
     );
     setIsDirty(true);
@@ -744,7 +845,7 @@ export default function NpdMarginCalculatorTab({
         const rows = [...c.rows];
         const [moved] = rows.splice(idx, 1);
         rows.splice(targetIdx, 0, moved);
-        return { ...c, rows };
+        return markCalcEdited({ ...c, rows });
       })
     );
     setIsDirty(true);
@@ -755,7 +856,7 @@ export default function NpdMarginCalculatorTab({
     setCalculators((prev) =>
       prev.map((c) => {
         if (c.id !== activeCalc.id) return c;
-        return { ...c, rows: c.rows.filter((x) => x.id !== rowId) };
+        return markCalcEdited({ ...c, rows: c.rows.filter((x) => x.id !== rowId) });
       })
     );
     setIsDirty(true);
@@ -868,27 +969,40 @@ export default function NpdMarginCalculatorTab({
 
               <span
                 className={`text-xs font-black px-3.5 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 shadow-sm ${
-                  docStatus === "Approved"
+                  activeStatus === "Approved"
                     ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800"
-                    : docStatus === "Pending Approval"
+                    : activeStatus === "Pending Approval"
                     ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 animate-pulse"
-                    : docStatus === "Rejected"
+                    : activeStatus === "Rejected"
                     ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800"
+                    : activeCalc?.reapproval_required
+                    ? "bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-300 dark:border-orange-800"
                     : "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-300 dark:border-purple-800"
                 }`}
               >
-                {docStatus === "Approved" && <CheckCircle2 size={14} />}
-                {docStatus === "Pending Approval" && <Clock size={14} />}
-                {docStatus === "Rejected" && <XCircle size={14} />}
-                {docStatus === "Draft" && <Edit3 size={14} />}
-                {docStatus === "Approved"
-                  ? "APPROVED TEMPLATE"
-                  : docStatus === "Pending Approval"
+                {activeStatus === "Approved" && <CheckCircle2 size={14} />}
+                {activeStatus === "Pending Approval" && <Clock size={14} />}
+                {activeStatus === "Rejected" && <XCircle size={14} />}
+                {activeStatus === "Draft" && activeCalc?.reapproval_required && <AlertCircle size={14} />}
+                {activeStatus === "Draft" && !activeCalc?.reapproval_required && <Edit3 size={14} />}
+                {activeCalc ? `${activeCalc.channel || activeCalc.name}: ` : ""}
+                {activeStatus === "Approved"
+                  ? "APPROVED"
+                  : activeStatus === "Pending Approval"
                   ? "PENDING REVIEW"
-                  : docStatus === "Rejected"
-                  ? "CHANGES REQUESTED"
-                  : "DRAFT TEMPLATE"}
+                  : activeStatus === "Rejected"
+                  ? "REVISION NEEDED"
+                  : activeCalc?.reapproval_required
+                  ? "RE-APPROVAL NEEDED"
+                  : "DRAFT"}
               </span>
+
+              {channelSummary.total > 0 && (
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700">
+                  {channelSummary.approved}/{channelSummary.total} Channels Approved
+                  {channelSummary.pending > 0 ? ` • ${channelSummary.pending} Pending` : ""}
+                </span>
+              )}
 
               {isDirty && (
                 <span className="text-[11px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200">
@@ -897,7 +1011,7 @@ export default function NpdMarginCalculatorTab({
               )}
             </div>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              Interactive ledger model for Blinkit, Hamleys, Amazon & retail channel pricing. Build dynamic formulas, verify margin thresholds, and submit for executive approval.
+              Channel-wise margin approval ledger. Each channel sheet is submitted and approved independently; modifying an approved channel automatically triggers re-approval for that channel only.
             </p>
           </div>
 
@@ -944,34 +1058,37 @@ export default function NpdMarginCalculatorTab({
             <button
               type="button"
               onClick={() => saveMutation.mutate(calculators)}
-              disabled={saveMutation.isPending || isSheetLocked || calculators.length === 0}
+              disabled={saveMutation.isPending || isReadOnly || calculators.length === 0 || (isSheetLocked && !isDirty)}
               className="px-4 py-2 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-300 dark:border-purple-800 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 disabled:opacity-40"
             >
               <Save size={14} />
               {saveMutation.isPending ? "Saving..." : "Save Draft"}
             </button>
 
-            {/* Submit for Review & Approval Button */}
-            {docStatus !== "Approved" && calculators.length > 0 && (
+            {/* Submit active channel for Review & Approval Button */}
+            {!isReadOnly && activeCalc && activeStatus !== "Approved" && (
               <button
                 type="button"
                 onClick={() => setSubmitDialogOpen(true)}
                 disabled={submitMutation.isPending}
                 className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold shadow-md shadow-purple-500/25 active:scale-95 transition-all flex items-center gap-1.5"
               >
-                <Send size={14} /> Submit for Review
+                <Send size={14} />{" "}
+                {activeCalc.reapproval_required || activeStatus === "Rejected"
+                  ? "Re-submit Channel"
+                  : "Submit Channel"}
               </button>
             )}
 
-            {/* Approver Controls (Vivek Sir / Admin) */}
-            {isApprover && docStatus === "Pending Approval" && (
+            {/* Approver Controls (Vivek Sir / Admin) for active channel */}
+            {isApprover && activeCalc && activeStatus === "Pending Approval" && (
               <>
                 <button
                   type="button"
                   onClick={() => setApproveDialogOpen(true)}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-500/25 active:scale-95 transition-all flex items-center gap-1.5"
                 >
-                  <ShieldCheck size={14} /> Approve Margin Sheet
+                  <ShieldCheck size={14} /> Approve Channel
                 </button>
                 <button
                   type="button"
@@ -983,32 +1100,60 @@ export default function NpdMarginCalculatorTab({
               </>
             )}
 
-            {/* Unlock Button for Approved sheets (Admin/Approver only) */}
-            {docStatus === "Approved" && isApprover && (
+            {/* Unlock / Edit Approved channel (automatically requires re-approval on edit) */}
+            {!isReadOnly && activeCalc && activeStatus === "Approved" && (
               <button
                 type="button"
-                onClick={() => setIsUnlocked(!isUnlocked)}
-                className="px-3 py-2 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5"
+                onClick={() =>
+                  setUnlockedCalcIds((prev) => ({
+                    ...prev,
+                    [activeCalc.id]: !prev[activeCalc.id],
+                  }))
+                }
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 border ${
+                  isActiveUnlocked
+                    ? "bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300"
+                    : "bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700"
+                }`}
               >
-                {isUnlocked ? <Lock size={14} /> : <Unlock size={14} />}
-                {isUnlocked ? "Lock Sheet" : "Unlock for Revision"}
+                {isActiveUnlocked ? <Lock size={14} /> : <Unlock size={14} />}
+                {isActiveUnlocked ? "Lock Channel" : "Unlock to Revise"}
               </button>
             )}
           </div>
         </div>
 
-        {/* Status Notification Alerts */}
-        {docStatus === "Approved" && (
-          <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-xl p-3.5 flex items-center gap-3 text-xs text-emerald-800 dark:text-emerald-200">
-            <CheckCircle2 size={18} className="text-emerald-600 flex-shrink-0" />
+        {/* Status Notification Alerts (Scoped to active channel) */}
+        {activeCalc && activeStatus === "Approved" && (
+          <div
+            className={`border rounded-xl p-3.5 flex items-center gap-3 text-xs ${
+              isActiveUnlocked
+                ? "bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200"
+                : "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200"
+            }`}
+          >
+            {isActiveUnlocked ? (
+              <AlertCircle size={18} className="text-amber-600 flex-shrink-0" />
+            ) : (
+              <CheckCircle2 size={18} className="text-emerald-600 flex-shrink-0" />
+            )}
             <div className="flex-1">
-              <span className="font-bold">Approved Template for NPD Ticket #{ticketId}!</span>{" "}
+              <span className="font-bold">
+                {isActiveUnlocked
+                  ? `Unlocked for Revision: ${activeCalc.name}`
+                  : `Approved Channel (${activeCalc.name}) for NPD Ticket #${ticketId}`}
+              </span>{" "}
               <span>
-                Approved by {marginDoc?.approved_by_name || "Approver"} on{" "}
-                {marginDoc?.approved_at ? formatDateGlobal(marginDoc.approved_at) : "N/A"}.
-                {marginDoc?.approval_remarks && (
+                {isActiveUnlocked
+                  ? "Editing any value, formula, or row in this channel will automatically reset its status to Draft and require fresh approval (other approved channels stay locked & approved)."
+                  : `Approved by ${activeCalc.approved_by_name || marginDoc?.approved_by_name || "Approver"} on ${
+                      activeCalc.approved_at || marginDoc?.approved_at
+                        ? formatDateGlobal(activeCalc.approved_at || marginDoc?.approved_at)
+                        : "N/A"
+                    }.`}
+                {!isActiveUnlocked && (activeCalc.approval_remarks || marginDoc?.approval_remarks) && (
                   <span className="italic block mt-0.5 text-emerald-700 dark:text-emerald-300">
-                    Remarks: "{marginDoc.approval_remarks}"
+                    Remarks: "{activeCalc.approval_remarks || marginDoc?.approval_remarks}"
                   </span>
                 )}
               </span>
@@ -1021,43 +1166,60 @@ export default function NpdMarginCalculatorTab({
           </div>
         )}
 
-        {docStatus === "Pending Approval" && (
+        {activeCalc && activeStatus === "Pending Approval" && (
           <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-xl p-3.5 flex items-center gap-3 text-xs text-amber-800 dark:text-amber-200">
             <Clock size={18} className="text-amber-600 flex-shrink-0 animate-spin" />
             <div className="flex-1">
-              <span className="font-bold">Pending Review & Approval</span> — Submitted by{" "}
-              {marginDoc?.submitted_by_name || "Team Member"} on{" "}
-              {marginDoc?.submitted_at ? formatDateGlobal(marginDoc.submitted_at) : "N/A"}. Vivek Sir (
+              <span className="font-bold">
+                Pending Review: {activeCalc.name}
+                {activeCalc.reapproval_required ? " (Re-approval after edits)" : ""}
+              </span>{" "}
+              — Submitted by {activeCalc.submitted_by_name || marginDoc?.submitted_by_name || "Team Member"} on{" "}
+              {activeCalc.submitted_at || marginDoc?.submitted_at
+                ? formatDateGlobal(activeCalc.submitted_at || marginDoc?.submitted_at)
+                : "N/A"}
+              . Vivek Sir (
               <code className="text-amber-900 font-mono text-[11px]">vivek.pawar@hairdramacompany.com</code>) & Utsav (
               <code className="text-amber-900 font-mono text-[11px]">utsav@hairdramacompany.com</code>) have been notified.
-              {marginDoc?.submission_notes && (
+              {(activeCalc.submission_notes || marginDoc?.submission_notes) && (
                 <span className="block mt-0.5 text-amber-700 italic">
-                  Notes: "{marginDoc.submission_notes}"
+                  Notes: "{activeCalc.submission_notes || marginDoc?.submission_notes}"
                 </span>
               )}
             </div>
           </div>
         )}
 
-        {docStatus === "Rejected" && (
+        {activeCalc && activeStatus === "Rejected" && (
           <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900 rounded-xl p-3.5 flex items-center gap-3 text-xs text-rose-800 dark:text-rose-200">
             <AlertCircle size={18} className="text-rose-600 flex-shrink-0" />
             <div className="flex-1">
-              <span className="font-bold">Revision Requested!</span> Please update the margin parameters and re-submit.
-              {marginDoc?.approval_remarks && (
+              <span className="font-bold">Revision Requested for {activeCalc.name}!</span> Please update the margin parameters and re-submit this channel.
+              {(activeCalc.approval_remarks || marginDoc?.approval_remarks) && (
                 <span className="block mt-0.5 text-rose-700 font-semibold">
-                  Feedback from Approver: "{marginDoc.approval_remarks}"
+                  Feedback from Approver: "{activeCalc.approval_remarks || marginDoc?.approval_remarks}"
                 </span>
               )}
             </div>
           </div>
         )}
 
-        {docStatus === "Draft" && calculators.length > 0 && (
+        {activeCalc && activeStatus === "Draft" && activeCalc.reapproval_required && (
+          <div className="bg-orange-50 dark:bg-orange-950/30 border border-orange-200 dark:border-orange-900 rounded-xl p-3.5 flex items-center gap-3 text-xs text-orange-900 dark:text-orange-200">
+            <AlertCircle size={18} className="text-orange-600 flex-shrink-0" />
+            <div className="flex-1">
+              <span className="font-bold">Re-approval Required for {activeCalc.name}</span> — This channel was edited after its previous approval
+              {activeCalc.last_approved_by_name ? ` (previously approved by ${activeCalc.last_approved_by_name}` : ""}
+              {activeCalc.last_approved_at ? ` on ${formatDateGlobal(activeCalc.last_approved_at)})` : activeCalc.last_approved_by_name ? ")" : ""}. Save your changes and click <b>Re-submit Channel</b> to obtain fresh approval.
+            </div>
+          </div>
+        )}
+
+        {activeCalc && activeStatus === "Draft" && !activeCalc.reapproval_required && calculators.length > 0 && (
           <div className="bg-purple-50/60 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-900/40 rounded-xl p-3 flex items-center gap-3 text-xs text-purple-900 dark:text-purple-200">
             <Edit3 size={16} className="text-purple-600 flex-shrink-0" />
             <div className="flex-1">
-              <span className="font-bold">Draft Margin Sheet for NPD Ticket #{ticketId}</span> — Fill in your channel input parameters (MRP, customer discount %, etc.) in the <b>Value / Result</b> column. Calculation formulas are fixed from the template. Click <b>Save Draft</b> to keep changes or <b>Submit for Review</b> to request management approval.
+              <span className="font-bold">Draft Channel ({activeCalc.name}) for NPD Ticket #{ticketId}</span> — Fill in your channel input parameters (MRP, customer discount %, etc.) in the <b>Value / Result</b> column. Click <b>Save Draft</b> to keep changes or <b>Submit Channel</b> to send this channel for approval.
             </div>
           </div>
         )}
@@ -1075,6 +1237,8 @@ export default function NpdMarginCalculatorTab({
             </span>
             {calculators.map((c, i) => {
               const isActive = c.id === activeCalcId;
+              const chStatus: MarginStatus =
+                (c.status as MarginStatus) || (marginDoc?.status as MarginStatus) || "Draft";
               return (
                 <button
                   key={c.id}
@@ -1089,20 +1253,58 @@ export default function NpdMarginCalculatorTab({
                   <span>{c.name || `Calculator ${i + 1}`}</span>
                   {c.channel && (
                     <span
-                      className={`text-[9px] px-1.5 py-0.2 rounded font-black uppercase ${
+                      className={`text-[9px] px-1.5 py-0.5 rounded font-black uppercase ${
                         isActive ? "bg-purple-700 text-purple-100" : "bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
                       }`}
                     >
                       {c.channel}
                     </span>
                   )}
+                  <span
+                    title={`Channel status: ${chStatus}${c.reapproval_required ? " (Re-approval required)" : ""}`}
+                    className={`text-[9px] px-1.5 py-0.5 rounded-full font-black uppercase inline-flex items-center gap-1 ${
+                      chStatus === "Approved"
+                        ? isActive
+                          ? "bg-emerald-400 text-emerald-950"
+                          : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                        : chStatus === "Pending Approval"
+                        ? isActive
+                          ? "bg-amber-300 text-amber-950"
+                          : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
+                        : chStatus === "Rejected"
+                        ? isActive
+                          ? "bg-rose-300 text-rose-950"
+                          : "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                        : c.reapproval_required
+                        ? isActive
+                          ? "bg-orange-300 text-orange-950"
+                          : "bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300"
+                        : isActive
+                        ? "bg-purple-800 text-purple-100"
+                        : "bg-gray-200 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
+                    }`}
+                  >
+                    {chStatus === "Approved" && <CheckCircle2 size={10} />}
+                    {chStatus === "Pending Approval" && <Clock size={10} />}
+                    {chStatus === "Rejected" && <XCircle size={10} />}
+                    {chStatus === "Draft" && c.reapproval_required && <AlertCircle size={10} />}
+                    {chStatus === "Approved"
+                      ? "Approved"
+                      : chStatus === "Pending Approval"
+                      ? "Pending"
+                      : chStatus === "Rejected"
+                      ? "Revise"
+                      : c.reapproval_required
+                      ? "Re-approve"
+                      : "Draft"}
+                  </span>
                 </button>
               );
             })}
           </div>
 
           {/* Add Channel from Template Button */}
-          {!isSheetLocked && (
+          {!isReadOnly && (
             <div className="flex items-center gap-2 flex-shrink-0">
               <button
                 type="button"
@@ -1512,17 +1714,20 @@ export default function NpdMarginCalculatorTab({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Send size={18} className="text-purple-600" /> Submit Margins for Approval
+              <Send size={18} className="text-purple-600" />{" "}
+              {activeCalc?.reapproval_required
+                ? `Re-submit "${activeCalc?.name}" for Approval`
+                : `Submit "${activeCalc?.name || "Channel"}" for Approval`}
             </DialogTitle>
             <DialogDescription className="text-xs">
-              This will lock the margin calculations and send an executive email review request to:
+              This will lock only the <b>{activeCalc?.name || "selected channel"}</b> sheet and send an executive email review request to:
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 py-2 text-xs">
             <div className="bg-purple-50 dark:bg-purple-950/40 p-3 rounded-xl border border-purple-200 dark:border-purple-900 space-y-1">
               <p className="font-bold text-purple-900 dark:text-purple-300">
-                Approver & Notification Recipients:
+                Channel: {activeCalc?.name} {activeCalc?.channel ? `(${activeCalc.channel})` : ""}
               </p>
               <div className="space-y-0.5 text-purple-800 dark:text-purple-200 font-mono text-[11px]">
                 <div>• Vivek Pawar (<code className="font-bold">vivek.pawar@hairdramacompany.com</code>)</div>
@@ -1571,10 +1776,10 @@ export default function NpdMarginCalculatorTab({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-emerald-700">
-              <ShieldCheck size={20} /> Approve Margin Calculations
+              <ShieldCheck size={20} /> Approve "{activeCalc?.name || "Channel"}"
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Approving confirms these channel margin structures for production and retail onboarding.
+              Approving confirms this channel margin structure ({activeCalc?.channel || activeCalc?.name}) independently without altering other channels.
             </DialogDescription>
           </DialogHeader>
 
@@ -1620,10 +1825,10 @@ export default function NpdMarginCalculatorTab({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-rose-600">
-              <RotateCcw size={18} /> Request Margin Revision
+              <RotateCcw size={18} /> Request Revision: "{activeCalc?.name || "Channel"}"
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Provide feedback for the team on why the margins require adjustments.
+              Provide feedback for the team on why <b>{activeCalc?.name || "this channel"}</b> requires adjustments.
             </DialogDescription>
           </DialogHeader>
 

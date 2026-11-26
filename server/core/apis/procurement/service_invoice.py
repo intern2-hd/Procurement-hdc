@@ -1,3 +1,4 @@
+import hmac
 import io
 import ipaddress
 import os
@@ -20,6 +21,11 @@ from core.libs.azure_blob import delete_blob, get_sas_url, upload_file_bytes
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
+from core.libs.service_invoice_email import (
+    build_service_invoice_summary_report,
+    normalize_recipient_emails,
+    send_service_invoice_summary_email,
+)
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.models.procurement.service_invoice import (
     ServiceInvoice,
@@ -822,3 +828,255 @@ def get_service_invoice_file(user_id, user_role, invoice_id):
         as_attachment=False,
         download_name=invoice.invoice_file_name,
     )
+
+
+def _authorize_cron_request():
+    """Validates X-API-KEY or Bearer token against server API_KEY / CRON_SECRET."""
+    provided_token = request.headers.get("X-API-KEY")
+    if not provided_token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            provided_token = auth_header.split(" ", 1)[1].strip()
+
+    if not provided_token:
+        return APIResponse.respond({"message": "API key is missing"}, 401)
+
+    configured_secrets = [
+        secret.strip()
+        for secret in (os.getenv("API_KEY"), os.getenv("CRON_SECRET"))
+        if secret and secret.strip()
+    ]
+    if not configured_secrets:
+        return APIResponse.respond(
+            {
+                "message": (
+                    "Cron authentication key is not configured on the server "
+                    "(set API_KEY or CRON_SECRET)."
+                )
+            },
+            500,
+        )
+
+    if not any(
+        hmac.compare_digest(provided_token, secret) for secret in configured_secrets
+    ):
+        return APIResponse.respond({"message": "Invalid API key"}, 403)
+
+    return None
+
+
+def _parse_bool_flag(raw_value, default=False):
+    if raw_value is None:
+        return default
+    if isinstance(raw_value, bool):
+        return raw_value
+    if isinstance(raw_value, str):
+        normalized = raw_value.strip().lower()
+        if normalized in {"true", "1", "yes", "y"}:
+            return True
+        if normalized in {"false", "0", "no", "n"}:
+            return False
+    raise ValueError("Boolean flag must be true or false")
+
+
+DEFAULT_WEEKLY_SUMMARY_RECIPIENTS = [
+    "vivek.pawar@hairdramacompany.com",
+    "chintan.bhatt@sharesquare.ae",
+    "dilip.chakraborty@resolutecorp.in",
+    "inder@hairdramacompany.com",
+]
+
+
+def _resolve_cron_recipients(req_json):
+    """Uses optional Postman override list, env override, or the fixed 4-member list."""
+    override_raw = request.args.get("recipients")
+    if override_raw is None and "recipients" in req_json:
+        override_raw = req_json.get("recipients")
+
+    if override_raw is not None:
+        if isinstance(override_raw, str):
+            raw_list = [part.strip() for part in override_raw.split(",")]
+        elif isinstance(override_raw, list):
+            raw_list = override_raw
+        else:
+            raise ValueError("recipients must be a list of email strings")
+
+        recipients = normalize_recipient_emails(raw_list)
+        if not recipients:
+            raise ValueError("Provide at least one valid email address in recipients")
+        return recipients
+
+    env_recipients = os.getenv("SERVICE_INVOICE_SUMMARY_RECIPIENTS")
+    if env_recipients and env_recipients.strip():
+        recipients = normalize_recipient_emails(
+            [part.strip() for part in env_recipients.split(",")]
+        )
+        if recipients:
+            return recipients
+
+    return normalize_recipient_emails(DEFAULT_WEEKLY_SUMMARY_RECIPIENTS)
+
+
+def _resolve_cron_window(req_json):
+    """Parses optional start_date/end_date (YYYY-MM-DD) or days window for summary metrics."""
+    raw_start = request.args.get("start_date") or req_json.get("start_date")
+    raw_end = request.args.get("end_date") or req_json.get("end_date")
+    raw_days = request.args.get("days")
+    if raw_days is None and "days" in req_json:
+        raw_days = req_json.get("days")
+
+    start_dt = None
+    end_dt = None
+    days = None
+
+    if raw_start is not None or raw_end is not None:
+        if not isinstance(raw_start, str) or not raw_start.strip():
+            raise ValueError("start_date must be a valid YYYY-MM-DD date")
+        try:
+            start_d = date.fromisoformat(raw_start.strip())
+        except ValueError as exc:
+            raise ValueError("start_date must be a valid YYYY-MM-DD date") from exc
+
+        if raw_end is not None:
+            if not isinstance(raw_end, str) or not raw_end.strip():
+                raise ValueError("end_date must be a valid YYYY-MM-DD date")
+            try:
+                end_d = date.fromisoformat(raw_end.strip())
+            except ValueError as exc:
+                raise ValueError("end_date must be a valid YYYY-MM-DD date") from exc
+            end_dt = datetime.combine(end_d, time.max)
+        else:
+            end_dt = helpers.get_ist_now_datetime()
+
+        start_dt = datetime.combine(start_d, time.min)
+        if start_dt > end_dt:
+            start_dt, end_dt = end_dt, start_dt
+    elif raw_days is not None:
+        if isinstance(raw_days, bool):
+            raise ValueError("days must be a non-negative integer")
+        try:
+            days = int(raw_days)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("days must be a non-negative integer") from exc
+        if days < 0 or days > 365:
+            raise ValueError("days must be between 0 and 365")
+
+    return start_dt, end_dt, days
+
+
+@service_invoice_resources.route(
+    "/cron/weekly-summary", methods=["POST"], strict_slashes=False
+)
+def cron_service_invoice_weekly_summary():
+    """
+    Cron & Postman endpoint (Wednesday & Friday 9:00 AM IST via cron-job.org: `0 9 * * 3,5`).
+    Sends a high-level summary email (open/overdue counts, recent updates, closed count,
+    each tab count, and open + overdue rows table) for Finance & Procurement stakeholders.
+    Secured with X-API-KEY (API_KEY) or Authorization: Bearer (CRON_SECRET / API_KEY).
+    """
+    auth_error = _authorize_cron_request()
+    if auth_error is not None:
+        return auth_error
+
+    raw_body = request.get_json(silent=True)
+    if raw_body is None:
+        req_json = {}
+    elif isinstance(raw_body, dict):
+        req_json = raw_body
+    else:
+        return APIResponse.respond(
+            {"message": "Request body must be a JSON object"}, 400
+        )
+
+    try:
+        dry_run = _parse_bool_flag(
+            request.args.get("dry_run", req_json.get("dry_run")), default=False
+        )
+        include_html = _parse_bool_flag(
+            request.args.get("include_html", req_json.get("include_html")),
+            default=False,
+        )
+        send_if_empty = _parse_bool_flag(
+            request.args.get("send_if_empty", req_json.get("send_if_empty")),
+            default=False,
+        )
+        recipients = _resolve_cron_recipients(req_json)
+        start_dt, end_dt, days = _resolve_cron_window(req_json)
+    except ValueError as exc:
+        return APIResponse.respond({"message": str(exc)}, 400)
+
+    if not recipients:
+        return APIResponse.respond(
+            {"message": "No valid recipient email addresses configured."},
+            400,
+        )
+
+    try:
+        invoices = ServiceInvoice.query.order_by(
+            ServiceInvoice.purchase_booking_due_date.asc(),
+            ServiceInvoice.id.desc(),
+        ).all()
+        report_data = build_service_invoice_summary_report(
+            invoices,
+            start_dt=start_dt,
+            end_dt=end_dt,
+            days=days,
+        )
+
+        if (
+            report_data["invoices_included"] == 0
+            and not send_if_empty
+            and not dry_run
+        ):
+            return APIResponse.respond(
+                {
+                    "status": "skipped",
+                    "message": "No open or overdue service invoices found. Skipping email.",
+                    "recipients_count": len(recipients),
+                    "summary": report_data["summary"],
+                    "invoices_included": 0,
+                    "email_sent": False,
+                },
+                200,
+            )
+
+        if dry_run:
+            payload = {
+                "status": "dry_run",
+                "message": "Dry run complete. Email was not sent.",
+                "subject": report_data["subject"],
+                "recipients_count": len(recipients),
+                "recipients": recipients,
+                "summary": report_data["summary"],
+                "invoices_included": report_data["invoices_included"],
+                "would_skip_live_send": report_data["invoices_included"] == 0,
+                "email_sent": False,
+            }
+            if include_html:
+                payload["html"] = report_data["html"]
+            return APIResponse.respond(payload, 200)
+
+        sent_recipients = send_service_invoice_summary_email(
+            recipients=recipients,
+            subject=report_data["subject"],
+            html_body=report_data["html"],
+        )
+        response_payload = {
+            "status": "success",
+            "message": "Service invoice weekly summary email sent successfully.",
+            "subject": report_data["subject"],
+            "recipients_count": len(sent_recipients),
+            "recipients": sent_recipients,
+            "summary": report_data["summary"],
+            "invoices_included": report_data["invoices_included"],
+            "email_sent": True,
+        }
+        if include_html:
+            response_payload["html"] = report_data["html"]
+        return APIResponse.respond(response_payload, 200)
+    except RuntimeError as exc:
+        app.logger.error("Service invoice cron email configuration error: %s", exc)
+        return APIResponse.respond({"message": str(exc)}, 500)
+    except Exception as exc:
+        app.logger.exception("Failed to send service invoice weekly summary email")
+        return HDCoError.server_error(rollback_db=False, error=exc)

@@ -389,7 +389,16 @@ export default function NpdTicketsPage() {
           const inOwnerEmail = (t.owner_email || "").toLowerCase().includes(q);
           const inOwnerName = (t.owner_name || "").toLowerCase().includes(q);
           const inRemarks = (t.remarks || "").toLowerCase().includes(q);
-          if (!inName && !inId && !inCol && !inOwnerEmail && !inOwnerName && !inRemarks) {
+          const inMainSku = (t.main_sku || "").toLowerCase().includes(q);
+          const inMainProdName = (t.main_product_name || "").toLowerCase().includes(q);
+          const inConnectedSkus = Array.isArray(t.connected_skus)
+            ? t.connected_skus.some(
+                (cs: any) =>
+                  (cs?.sku || "").toLowerCase().includes(q) ||
+                  (cs?.name || "").toLowerCase().includes(q)
+              )
+            : false;
+          if (!inName && !inId && !inCol && !inOwnerEmail && !inOwnerName && !inRemarks && !inMainSku && !inMainProdName && !inConnectedSkus) {
             return false;
           }
         }
@@ -842,14 +851,47 @@ export default function NpdTicketsPage() {
 
                           {/* Product / SKU Name */}
                           <td className="px-5 py-4 font-bold text-gray-900 dark:text-white group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
-                            <div className="flex flex-col gap-0.5">
-                              <span className="text-sm font-black">{ticket.project_name}</span>
-                              {ticket.main_sku && ticket.main_sku.toLowerCase() !== ticket.project_name.toLowerCase() && (
-                                <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-                                  Main SKU: {ticket.main_sku}
-                                </span>
-                              )}
-                            </div>
+                            {(() => {
+                              const connectedList: Array<{ id?: number; sku?: string; name?: string }> =
+                                Array.isArray(ticket.connected_skus) ? ticket.connected_skus : [];
+                              const primarySku = ticket.main_sku || connectedList[0]?.sku || "";
+                              const primaryName = ticket.main_product_name || connectedList[0]?.name || "";
+                              const extraSkus = connectedList.filter(
+                                (cs) => !primarySku || (cs.sku || "").toLowerCase() !== primarySku.toLowerCase()
+                              );
+                              const matchesProject =
+                                primarySku &&
+                                primarySku.toLowerCase() === (ticket.project_name || "").toLowerCase();
+                              const subLabel = matchesProject
+                                ? primaryName
+                                : [primarySku, primaryName].filter(Boolean).join(" • ");
+
+                              return (
+                                <div className="flex flex-col gap-0.5 max-w-[260px]">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-sm font-black">{ticket.project_name}</span>
+                                    {extraSkus.length > 0 && (
+                                      <span
+                                        title={connectedList
+                                          .map((cs) => `${cs.sku || ""}${cs.name ? ` — ${cs.name}` : ""}`)
+                                          .join("\n")}
+                                        className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60"
+                                      >
+                                        +{extraSkus.length} SKU{extraSkus.length > 1 ? "s" : ""}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {subLabel && (
+                                    <span
+                                      title={subLabel}
+                                      className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 truncate"
+                                    >
+                                      {subLabel}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
 
                           {/* Collection Badge */}
