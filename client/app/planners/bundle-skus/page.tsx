@@ -16,6 +16,8 @@ import {
   PlannerSavedSku,
   PlannerReceipt,
   ComponentDeliveryStatus,
+  InventoryReadinessResponse,
+  ReadinessItem,
 } from "@/middleware/services/planner/plannerService";
 import {
   DashboardService,
@@ -40,6 +42,8 @@ import {
   Save,
   Sparkles,
   AlertCircle,
+  AlertTriangle,
+  CalendarCheck,
   Gem,
   Star,
   Target,
@@ -857,6 +861,7 @@ const CompPctHead = ({
   colSpan,
   className,
   sticky = false,
+  dataTip,
 }: {
   top: number;
   label: string;
@@ -865,13 +870,16 @@ const CompPctHead = ({
   colSpan?: number;
   className?: string;
   sticky?: boolean;
+  dataTip?: string;
 }) => (
   <TableHead
     colSpan={colSpan}
     style={{ top }}
+    data-tip={dataTip}
     className={cn(
       "sticky z-20 bg-muted/95 border-b h-auto py-1.5 px-2 text-center",
       sticky && "bg-muted/95",
+      dataTip && "cursor-help",
       className,
     )}
   >
@@ -1855,6 +1863,15 @@ const BundlePlanCard = React.memo(
       return name;
     }, [s.name, s.sku]);
 
+    const totalTarget = s.target_inventory_qty ?? 0;
+    const allocated = bundle.allocated_qty ?? 0;
+    const unallocated = bundle.unallocated_qty ?? 0;
+    const inAreaQty = bundle.in_assembly_qty ?? 0;
+    const directShortage = Math.max(
+      0,
+      totalTarget - allocated - unallocated - inAreaQty,
+    );
+
     // Compute active/relevant drops for this bundle using fast O(1) shared IDs
     const relevantDrops = useMemo(() => {
       if (!smartFilterActive) return sortedDrops;
@@ -2003,18 +2020,20 @@ const BundlePlanCard = React.memo(
             className="flex items-center justify-end gap-2 flex-wrap shrink-0 max-w-full"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Max Produceable / Procure from LIVE STOCK */}
-            <span
-              data-tip-key={tipKey("mxp", s.sku)}
-              className="text-xs font-bold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-800 shadow-sm flex items-center gap-1.5 cursor-help"
-            >
-              <Sparkles className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span>
-                {bundle.is_procured
-                  ? `Max Procure: ${liveMaxProd.qty.toLocaleString()}`
-                  : `Max Produceable: ${liveMaxProd.qty.toLocaleString()}`}
+            {/* Max Produceable / Procure from LIVE STOCK — Bundles & In-House only */}
+            {!bundle.is_procured && (
+              <span
+                data-tip-key={tipKey("mxp", s.sku)}
+                className="text-xs font-bold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-800 shadow-sm flex items-center gap-1.5 cursor-help"
+              >
+                <Sparkles className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  {bundle.is_inhouse
+                    ? `Max Producible: ${liveMaxProd.qty.toLocaleString()}`
+                    : `Max Produceable: ${liveMaxProd.qty.toLocaleString()}`}
+                </span>
               </span>
-            </span>
+            )}
 
             {/* Smart Filter Toggle — only meaningful while the table is open */}
             {isExpanded && (
@@ -2191,6 +2210,73 @@ const BundlePlanCard = React.memo(
                 </div>
               </HoverCardContent>
             </HoverCard>
+
+            {/* Direct Targeted SKU Shortage Pill */}
+            <InfoTip
+              rich
+              content={
+                <TipShell className="w-[280px]">
+                  <TipHeader
+                    label="Direct Shortage"
+                    value={directShortage.toLocaleString()}
+                  />
+                  <TipSection>
+                    <TipRow
+                      left="Total Target Inventory"
+                      right={totalTarget.toLocaleString()}
+                    />
+                    <TipRow
+                      left="Allocated"
+                      right={`-${allocated.toLocaleString()}`}
+                    />
+                    <TipRow
+                      left="Unallocated"
+                      right={`-${unallocated.toLocaleString()}`}
+                    />
+                    <TipRow
+                      left={
+                        bundle.is_inhouse ? "In Production Area" : "In Assembly"
+                      }
+                      right={`-${inAreaQty.toLocaleString()}`}
+                    />
+                    <TipRow
+                      left={<span className="font-bold">Net Shortage</span>}
+                      right={
+                        <span
+                          className={cn(
+                            "font-bold",
+                            directShortage > 0
+                              ? "text-rose-600 dark:text-rose-400"
+                              : "text-emerald-600 dark:text-emerald-400",
+                          )}
+                        >
+                          {directShortage.toLocaleString()}
+                        </span>
+                      }
+                    />
+                  </TipSection>
+                </TipShell>
+              }
+            >
+              <span
+                className={cn(
+                  "text-xs font-semibold px-2.5 py-1 rounded-md border shadow-sm flex items-center gap-1.5 cursor-help",
+                  directShortage > 0
+                    ? "text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800"
+                    : "text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800",
+                )}
+              >
+                <AlertTriangle
+                  className={cn(
+                    "h-3 w-3 shrink-0",
+                    directShortage > 0
+                      ? "text-rose-600 dark:text-rose-400"
+                      : "text-emerald-600 dark:text-emerald-400",
+                  )}
+                />
+                <span>Shortage: {directShortage.toLocaleString()}</span>
+              </span>
+            </InfoTip>
           </div>
         </div>
 
@@ -2572,6 +2658,34 @@ const BeautySkuPlanner = () => {
 
   const handleOpenTargetDetails = useCallback((sku: PlannerSavedSku) => {
     setSelectedSkuTargets(sku);
+  }, []);
+
+  // --- Inventory Readiness Dialog State ---
+  const [readinessDialogOpen, setReadinessDialogOpen] = useState<boolean>(false);
+  const [readinessData, setReadinessData] =
+    useState<InventoryReadinessResponse | null>(null);
+  const [isReadinessLoading, setIsReadinessLoading] = useState<boolean>(false);
+  const [selectedReadinessMonth, setSelectedReadinessMonth] = useState<string>("");
+  const [readinessCategoryTab, setReadinessCategoryTab] = useState<
+    "all" | "raw_materials" | "in_house" | "procured" | "bundles"
+  >("all");
+  const [readinessSearch, setReadinessSearch] = useState<string>("");
+
+  const loadReadiness = useCallback(async (month?: string) => {
+    setIsReadinessLoading(true);
+    try {
+      const res = await PlannerService.getInventoryReadiness(month);
+      setReadinessData(res);
+      if (res?.selected_month) {
+        setSelectedReadinessMonth(res.selected_month);
+      }
+    } catch (err: any) {
+      toast.error("Failed to load inventory readiness data", {
+        description: err?.message || "Please try again later.",
+      });
+    } finally {
+      setIsReadinessLoading(false);
+    }
   }, []);
   const [skuTypeFilter, setSkuTypeFilter] = useState<
     "all" | "bundles" | "in-house" | "procured" | "non-bundles"
@@ -3374,10 +3488,11 @@ const BeautySkuPlanner = () => {
   }, [calendarColumns, compFilterSku, visibleDrops]);
 
   // --- Coverage summary across the components currently on screen ---
-  // Total Target is the base; the rest are expressed as a share of it so the
-  // header reads as a status line. Note this sums across components with
-  // different BOM multipliers and units, so treat it as a coverage indicator
-  // rather than a physical quantity.
+  // Calculated at the individual COMPONENT level first: surplus inventory of one
+  // component (e.g. liquidation surplus of 50,000 against a 7,000 target) cannot
+  // cover another component with zero stock. Effective covered & committed are
+  // bounded by each component's target requirement so aggregate percentages
+  // accurately reflect actual requirement fulfillment.
   const coverageSummary = useMemo(() => {
     // Clicking a component scopes the summary to it, so its own Total Target
     // becomes the 100% base and the rest read as a share of that one SKU.
@@ -3387,34 +3502,55 @@ const BeautySkuPlanner = () => {
       : displayedComponents;
 
     let target = 0;
-    let allocated = 0;
-    let unallocated = 0;
-    let committed = 0;
-    let shortage = 0;
+    let effectiveAllocated = 0;
+    let effectiveUnallocated = 0;
+    let effectiveCommitted = 0;
+    let totalShortage = 0;
+    let totalPhysicalStock = 0;
 
     scoped.forEach((comp) => {
       const d = componentTargetMap[comp.component_sku];
       if (!d) return;
-      target += d.totalQty;
-      allocated += d.allocatedQty;
-      unallocated += d.unallocatedQty;
-      committed += d.committedQty;
-      shortage += d.shortageQty;
+      const compTarget = d.totalQty;
+      target += compTarget;
+      totalPhysicalStock += d.allocatedQty + d.unallocatedQty;
+
+      // 1. Effective allocated capped by component target
+      const effAlloc = Math.min(compTarget, Math.max(0, d.allocatedQty));
+      effectiveAllocated += effAlloc;
+
+      // 2. Effective unallocated fills remainder of target
+      const remAfterAlloc = Math.max(0, compTarget - effAlloc);
+      const effUnalloc = Math.min(remAfterAlloc, Math.max(0, d.unallocatedQty));
+      effectiveUnallocated += effUnalloc;
+
+      // 3. Effective committed fills remainder after covered
+      const remAfterCovered = Math.max(0, remAfterAlloc - effUnalloc);
+      const effCommitted = Math.min(remAfterCovered, Math.max(0, d.committedQty));
+      effectiveCommitted += effCommitted;
+
+      // 4. Component shortage is the actual deficit
+      totalShortage += d.shortageQty;
     });
 
-    const pct = (v: number) => (target > 0 ? (v / target) * 100 : 0);
-    const covered = allocated + unallocated;
+    const covered = effectiveAllocated + effectiveUnallocated;
+    const committed = effectiveCommitted;
+    const shortage = totalShortage;
+
+    const pct = (v: number) => (target > 0 ? Math.min(100, (v / target) * 100) : 0);
+    const shortagePct = target > 0 ? Math.min(100, (shortage / target) * 100) : 0;
 
     return {
       target,
-      allocated,
-      unallocated,
+      allocated: effectiveAllocated,
+      unallocated: effectiveUnallocated,
       covered,
       committed,
       shortage,
+      totalPhysicalStock,
       coveredPct: pct(covered),
       committedPct: pct(committed),
-      shortagePct: pct(shortage),
+      shortagePct: shortagePct,
       hasData: target > 0,
       scopeLabel: compFilterSku || null,
       scopedCount: scoped.length,
@@ -4461,6 +4597,22 @@ const BeautySkuPlanner = () => {
               </Button>
             </InfoTip>
 
+            {/* Inventory Readiness Analysis Button */}
+            <InfoTip content="Analyze stock readiness across Raw Materials, In-House, Procured, and Bundles for current and future target months after fulfilling prior months">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setReadinessDialogOpen(true);
+                  loadReadiness(selectedReadinessMonth || undefined);
+                }}
+                className="h-8 gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50/60 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100/70 shadow-2xs transition-colors"
+              >
+                <CalendarCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Inventory Readiness</span>
+              </Button>
+            </InfoTip>
+
             {/* SKU Type Filter (All | Bundles | In-House | Procured) */}
             <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
               <button
@@ -5036,6 +5188,14 @@ const BeautySkuPlanner = () => {
                         value={coverageSummary.covered.toLocaleString()}
                         tone="text-emerald-700 dark:text-emerald-400"
                         className="min-w-[220px]"
+                        dataTip={
+                          coverageSummary.totalPhysicalStock >
+                          coverageSummary.covered
+                            ? `Effective coverage: ${coverageSummary.covered.toLocaleString()} (${formatPct(
+                                coverageSummary.coveredPct,
+                              )}) | Total warehouse stock: ${coverageSummary.totalPhysicalStock.toLocaleString()} (including surplus above target)`
+                            : undefined
+                        }
                       />
                       <CompPctHead
                         top={compHeadRowH}
@@ -5464,6 +5624,483 @@ const BeautySkuPlanner = () => {
                   )}
                 </div>
               </div>
+            </ScrollArea>
+          </DialogContent>
+        </Dialog>
+
+        {/* ── Inventory Readiness Analysis Dialog ── */}
+        <Dialog open={readinessDialogOpen} onOpenChange={setReadinessDialogOpen}>
+          <DialogContent className="max-w-5xl max-h-[90vh] overflow-hidden flex flex-col p-0 gap-0 border-2 shadow-2xl">
+            {/* Header */}
+            <DialogHeader className="p-5 border-b bg-muted/20">
+              <div className="flex items-start justify-between gap-4 flex-wrap">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <CalendarCheck className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                    <DialogTitle className="text-xl font-bold text-foreground">
+                      Target Month Inventory Readiness Analysis
+                    </DialogTitle>
+                    {readinessData && (
+                      <span
+                        className={cn(
+                          "text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded border",
+                          readinessData.overall_readiness_pct >= 99.9
+                            ? "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300"
+                            : readinessData.overall_readiness_pct >= 50
+                              ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300"
+                              : "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950 dark:text-rose-300",
+                        )}
+                      >
+                        {readinessData.overall_readiness_pct}% Overall Ready
+                      </span>
+                    )}
+                  </div>
+                  <DialogDescription className="text-xs text-muted-foreground font-medium">
+                    Available stock and committed pipelines fulfill current &amp;
+                    prior months first. Residual inventory is then matched against
+                    the selected month&apos;s demand.
+                  </DialogDescription>
+                </div>
+
+                {/* Month Picker & Refresh */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    Target Month:
+                  </span>
+                  <Select
+                    value={selectedReadinessMonth}
+                    onValueChange={(val) => {
+                      setSelectedReadinessMonth(val);
+                      loadReadiness(val);
+                    }}
+                  >
+                    <SelectTrigger className="w-[170px] h-8 text-xs font-semibold">
+                      <SelectValue placeholder="Select Month" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(readinessData?.available_months || []).map((m) => {
+                        const dateObj = parseISO(`${m}-01`);
+                        const label = isValid(dateObj)
+                          ? format(dateObj, "MMMM yyyy")
+                          : m;
+                        return (
+                          <SelectItem
+                            key={m}
+                            value={m}
+                            className="text-xs font-medium"
+                          >
+                            {label}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 w-8 p-0"
+                    onClick={() =>
+                      loadReadiness(selectedReadinessMonth || undefined)
+                    }
+                    disabled={isReadinessLoading}
+                  >
+                    <RefreshCw
+                      className={cn(
+                        "h-3.5 w-3.5",
+                        isReadinessLoading && "animate-spin text-primary",
+                      )}
+                    />
+                  </Button>
+                </div>
+              </div>
+
+              {/* Prior Months Notice */}
+              {readinessData && (
+                <div className="mt-2.5 pt-2 border-t border-border/50 flex items-center justify-between text-[11px] text-muted-foreground flex-wrap gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-semibold text-foreground">
+                      Fulfillment sequence:
+                    </span>
+                    {readinessData.prior_months &&
+                    readinessData.prior_months.length > 0 ? (
+                      <span>
+                        Months satisfied first:{" "}
+                        <span className="font-mono font-medium text-foreground">
+                          {readinessData.prior_months.join(" &rarr; ")}
+                        </span>{" "}
+                        &rarr; Evaluating target month{" "}
+                        <span className="font-mono font-bold text-primary">
+                          {readinessData.selected_month}
+                        </span>
+                      </span>
+                    ) : (
+                      <span>
+                        Evaluating current month{" "}
+                        <span className="font-mono font-bold text-primary">
+                          {readinessData.selected_month}
+                        </span>{" "}
+                        directly from available stock and committed pipeline
+                      </span>
+                    )}
+                  </div>
+                  <span className="italic">
+                    Net Shortage = Demand &minus; min(Demand, Residual Stock +
+                    Committed)
+                  </span>
+                </div>
+              )}
+            </DialogHeader>
+
+            {/* Body */}
+            <ScrollArea className="flex-1 overflow-y-auto p-5">
+              {isReadinessLoading ? (
+                <div className="py-16 text-center space-y-3">
+                  <RefreshCw className="h-8 w-8 animate-spin mx-auto text-primary" />
+                  <p className="text-sm font-medium text-muted-foreground">
+                    Calculating multi-tier inventory readiness across months...
+                  </p>
+                </div>
+              ) : !readinessData ? (
+                <div className="py-16 text-center text-sm text-muted-foreground">
+                  No readiness data available.
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  {/* 4 Tier Summary Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {[
+                      {
+                        key: "raw_materials",
+                        title: "Raw Materials",
+                        desc: "Leaf components & fabrics",
+                        data: readinessData.tiers.raw_materials,
+                      },
+                      {
+                        key: "in_house",
+                        title: "In-House SKUs",
+                        desc: "Manufactured in production",
+                        data: readinessData.tiers.in_house,
+                      },
+                      {
+                        key: "procured",
+                        title: "Procured SKUs",
+                        desc: "Direct finished purchase",
+                        data: readinessData.tiers.procured,
+                      },
+                      {
+                        key: "bundles",
+                        title: "Bundle SKUs",
+                        desc: "Assembled multi-component kits",
+                        data: readinessData.tiers.bundles,
+                      },
+                    ].map((tier) => {
+                      const d = tier.data;
+                      const isReady = d.readiness_pct >= 99.9;
+                      const isPartial = d.readiness_pct >= 50 && !isReady;
+
+                      return (
+                        <div
+                          key={tier.key}
+                          onClick={() => setReadinessCategoryTab(tier.key as any)}
+                          className={cn(
+                            "rounded-xl border p-3.5 space-y-2.5 transition-all cursor-pointer hover:shadow-md",
+                            readinessCategoryTab === tier.key
+                              ? "ring-2 ring-primary border-primary bg-primary/[0.03]"
+                              : "bg-card hover:border-primary/40",
+                          )}
+                        >
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <h4 className="font-bold text-sm text-foreground">
+                                {tier.title}
+                              </h4>
+                              <p className="text-[10px] text-muted-foreground">
+                                {tier.desc}
+                              </p>
+                            </div>
+                            <span
+                              className={cn(
+                                "text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border shrink-0",
+                                isReady
+                                  ? "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300"
+                                  : isPartial
+                                    ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300"
+                                    : "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950 dark:text-rose-300",
+                              )}
+                            >
+                              {d.status}
+                            </span>
+                          </div>
+
+                          <div className="flex items-baseline justify-between pt-1">
+                            <span className="text-2xl font-extrabold tracking-tight text-foreground">
+                              {d.readiness_pct}%
+                            </span>
+                            <span className="text-[11px] text-muted-foreground font-mono">
+                              {d.fulfilled_qty.toLocaleString()} /{" "}
+                              {d.target_qty.toLocaleString()}
+                            </span>
+                          </div>
+
+                          {/* Progress bar */}
+                          <div className="w-full bg-muted rounded-full h-1.5 overflow-hidden">
+                            <div
+                              className={cn(
+                                "h-1.5 rounded-full transition-all duration-500",
+                                isReady
+                                  ? "bg-emerald-500"
+                                  : isPartial
+                                    ? "bg-amber-500"
+                                    : "bg-rose-500",
+                              )}
+                              style={{
+                                width: `${Math.min(
+                                  100,
+                                  Math.max(0, d.readiness_pct),
+                                )}%`,
+                              }}
+                            />
+                          </div>
+
+                          {/* Stats Grid */}
+                          <div className="grid grid-cols-2 gap-1.5 pt-1 text-[10px] border-t border-border/40">
+                            <div>
+                              <span className="text-muted-foreground">
+                                Shortage:
+                              </span>{" "}
+                              <span
+                                className={cn(
+                                  "font-bold font-mono",
+                                  d.shortage_qty > 0
+                                    ? "text-rose-600 dark:text-rose-400"
+                                    : "text-emerald-600",
+                                )}
+                              >
+                                {d.shortage_qty.toLocaleString()}
+                              </span>
+                            </div>
+                            <div className="text-right">
+                              <span className="text-muted-foreground">
+                                Residual:
+                              </span>{" "}
+                              <span className="font-semibold font-mono text-foreground">
+                                {(
+                                  d.residual_avail_qty + d.residual_committed_qty
+                                ).toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Filter & Search Bar */}
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="flex items-center gap-1 bg-muted/50 p-1 rounded-lg border text-xs">
+                      {[
+                        { key: "all", label: "All Items" },
+                        {
+                          key: "raw_materials",
+                          label: `Raw Materials (${readinessData.tiers.raw_materials.items_count})`,
+                        },
+                        {
+                          key: "in_house",
+                          label: `In-House (${readinessData.tiers.in_house.items_count})`,
+                        },
+                        {
+                          key: "procured",
+                          label: `Procured (${readinessData.tiers.procured.items_count})`,
+                        },
+                        {
+                          key: "bundles",
+                          label: `Bundles (${readinessData.tiers.bundles.items_count})`,
+                        },
+                      ].map((tab) => (
+                        <button
+                          key={tab.key}
+                          onClick={() => setReadinessCategoryTab(tab.key as any)}
+                          className={cn(
+                            "px-2.5 py-1 rounded-md font-medium transition-all text-xs",
+                            readinessCategoryTab === tab.key
+                              ? "bg-background text-foreground shadow-sm font-semibold"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="relative w-64">
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                      <input
+                        type="text"
+                        placeholder="Search SKU or name..."
+                        value={readinessSearch}
+                        onChange={(e) => setReadinessSearch(e.target.value)}
+                        className="w-full h-8 pl-8 pr-3 text-xs bg-background border rounded-md shadow-2xs focus:outline-hidden focus:ring-1 focus:ring-primary"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Detailed Table */}
+                  <div className="rounded-lg border overflow-hidden shadow-sm bg-card">
+                    <Table className="text-xs">
+                      <TableHeader className="bg-muted/60">
+                        <TableRow>
+                          <TableHead className="py-2">SKU &amp; Item</TableHead>
+                          <TableHead className="py-2">Tier</TableHead>
+                          <TableHead className="py-2 text-right">
+                            Target Demand
+                          </TableHead>
+                          <TableHead className="py-2 text-right">
+                            Prior Consumed
+                          </TableHead>
+                          <TableHead className="py-2 text-right">
+                            Residual Avail
+                          </TableHead>
+                          <TableHead className="py-2 text-right">
+                            Residual Comm
+                          </TableHead>
+                          <TableHead className="py-2 text-right text-rose-600 dark:text-rose-400 font-bold">
+                            Net Shortage
+                          </TableHead>
+                          <TableHead className="py-2 text-right">
+                            Readiness %
+                          </TableHead>
+                          <TableHead className="py-2 text-center">Status</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {(() => {
+                          let items: ReadinessItem[] = [];
+                          if (readinessCategoryTab === "all") {
+                            items = [
+                              ...readinessData.tiers.raw_materials.items,
+                              ...readinessData.tiers.in_house.items,
+                              ...readinessData.tiers.procured.items,
+                              ...readinessData.tiers.bundles.items,
+                            ];
+                          } else {
+                            items =
+                              readinessData.tiers[readinessCategoryTab]?.items ||
+                              [];
+                          }
+
+                          if (readinessSearch.trim()) {
+                            const q = readinessSearch.trim().toLowerCase();
+                            items = items.filter(
+                              (i) =>
+                                i.sku.toLowerCase().includes(q) ||
+                                i.name.toLowerCase().includes(q),
+                            );
+                          }
+
+                          items.sort(
+                            (a, b) =>
+                              b.shortage_qty - a.shortage_qty ||
+                              a.readiness_pct - b.readiness_pct,
+                          );
+
+                          if (items.length === 0) {
+                            return (
+                              <TableRow>
+                                <TableCell
+                                  colSpan={9}
+                                  className="py-8 text-center text-muted-foreground"
+                                >
+                                  No items found in this tier.
+                                </TableCell>
+                              </TableRow>
+                            );
+                          }
+
+                          return items.map((item) => {
+                            const isReady = item.readiness_pct >= 99.9;
+                            const isPartial = item.readiness_pct >= 50 && !isReady;
+
+                            return (
+                              <TableRow
+                                key={`${item.category}-${item.sku}`}
+                                className={cn(
+                                  "hover:bg-muted/20 border-b",
+                                  item.shortage_qty > 0 && "bg-rose-500/[0.02]",
+                                )}
+                              >
+                                <TableCell className="py-2">
+                                  <div className="flex items-center gap-2">
+                                    <SkuHoverImage
+                                      sku={item.sku}
+                                      imageUrl={item.image_url}
+                                    />
+                                    <span
+                                      className="text-[11px] text-muted-foreground truncate max-w-[180px]"
+                                      title={item.name}
+                                    >
+                                      {item.name}
+                                    </span>
+                                  </div>
+                                </TableCell>
+                                <TableCell className="py-2">
+                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted border text-muted-foreground uppercase">
+                                    {item.category === "raw_materials"
+                                      ? "RM"
+                                      : item.category === "in_house"
+                                        ? "In-House"
+                                        : item.category === "procured"
+                                          ? "Procured"
+                                          : "Bundle"}
+                                  </span>
+                                </TableCell>
+                                <TableCell className="py-2 text-right font-mono font-semibold">
+                                  {item.target_qty.toLocaleString()} {item.uom}
+                                </TableCell>
+                                <TableCell className="py-2 text-right font-mono text-muted-foreground">
+                                  {item.prior_consumed_qty.toLocaleString()}
+                                </TableCell>
+                                <TableCell className="py-2 text-right font-mono text-emerald-700 dark:text-emerald-400">
+                                  {item.residual_avail_qty.toLocaleString()}
+                                </TableCell>
+                                <TableCell className="py-2 text-right font-mono text-violet-700 dark:text-violet-400">
+                                  {item.residual_committed_qty.toLocaleString()}
+                                </TableCell>
+                                <TableCell className="py-2 text-right font-mono font-bold">
+                                  {item.shortage_qty > 0 ? (
+                                    <span className="text-rose-600 dark:text-rose-400">
+                                      {item.shortage_qty.toLocaleString()}
+                                    </span>
+                                  ) : (
+                                    <span className="text-emerald-600">0</span>
+                                  )}
+                                </TableCell>
+                                <TableCell className="py-2 text-right font-mono font-semibold">
+                                  {item.readiness_pct}%
+                                </TableCell>
+                                <TableCell className="py-2 text-center">
+                                  <span
+                                    className={cn(
+                                      "text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase",
+                                      isReady
+                                        ? "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300"
+                                        : isPartial
+                                          ? "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950 dark:text-amber-300"
+                                          : "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-950 dark:text-rose-300",
+                                    )}
+                                  >
+                                    {item.status}
+                                  </span>
+                                </TableCell>
+                              </TableRow>
+                            );
+                          });
+                        })()}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              )}
             </ScrollArea>
           </DialogContent>
         </Dialog>

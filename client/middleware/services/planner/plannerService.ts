@@ -67,6 +67,49 @@ export interface PlannerDispatch {
   dispatch_qty: number;
 }
 
+export interface ReadinessItem {
+  sku: string;
+  name: string;
+  image_url: string | null;
+  category: "raw_materials" | "in_house" | "procured" | "bundles";
+  uom: string;
+  target_qty: number;
+  prior_consumed_qty: number;
+  residual_avail_qty: number;
+  residual_committed_qty: number;
+  fulfilled_qty: number;
+  shortage_qty: number;
+  readiness_pct: number;
+  status: "READY" | "PARTIAL" | "CRITICAL";
+}
+
+export interface ReadinessTierSummary {
+  target_qty: number;
+  prior_consumed_qty: number;
+  residual_avail_qty: number;
+  residual_committed_qty: number;
+  fulfilled_qty: number;
+  shortage_qty: number;
+  readiness_pct: number;
+  status: "READY" | "PARTIAL" | "CRITICAL";
+  items_count: number;
+  critical_count: number;
+  items: ReadinessItem[];
+}
+
+export interface InventoryReadinessResponse {
+  selected_month: string;
+  available_months: string[];
+  prior_months: string[];
+  overall_readiness_pct: number;
+  tiers: {
+    raw_materials: ReadinessTierSummary;
+    in_house: ReadinessTierSummary;
+    procured: ReadinessTierSummary;
+    bundles: ReadinessTierSummary;
+  };
+}
+
 export class PlannerService {
   // --- Drops ---
   public static getDrops(
@@ -135,6 +178,16 @@ export class PlannerService {
       method: "GET",
       url: "/planner/skus/details",
       query: forceSync ? { sync: true } : undefined,
+    });
+  }
+
+  public static getInventoryReadiness(
+    month?: string,
+  ): CancelablePromise<InventoryReadinessResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/planner/inventory-readiness",
+      query: month ? { month } : undefined,
     });
   }
 

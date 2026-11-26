@@ -1335,7 +1335,7 @@ def get_planner_sku_details(user_id, user_role):
                     "name": p.name,
                     "image_url": safe_image_url(p.image_url),
                     "available_qty": p.available_stock or 0,
-                    "in_assembly_qty": 0,
+                    "in_assembly_qty": ticket_pending_by_sku.get(p.sku, 0.0),
                     "calculated_available_qty": max(0.0, float(p.available_stock or 0)),
                     "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
                     "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
@@ -1356,7 +1356,8 @@ def get_planner_sku_details(user_id, user_role):
                 "name": p.name,
                 "image_url": safe_image_url(p.image_url),
                 "available_qty": p.available_stock or 0,
-                "in_assembly_qty": 0,
+                "in_assembly_qty": open_po_by_sku.get(p.sku, 0.0)
+                + pr_pending_by_sku.get(p.sku, 0.0),
                 "calculated_available_qty": max(0.0, float(p.available_stock or 0)),
                 "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
                 "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
@@ -1690,4 +1691,472 @@ def force_planner_sync(user_id, user_role):
     invalidate_planner_cache()
     return APIResponse.respond(
         {"status": "success", "message": "Planner synced successfully"}, 200
+    )
+
+
+@planner_bp.route("/inventory-readiness", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 5, 7, 10])
+def get_inventory_readiness(user_id, user_role):
+    """
+    On-demand multi-tier inventory readiness analysis for a selected target month.
+    Chronologically satisfies prior months (e.g. current month onwards before target month)
+    from available stock and committed pipeline first, then calculates residual readiness
+    across Raw Materials, In-House, Procured, and Bundles.
+    """
+    from datetime import datetime, timezone
+    from core.models.product.product import (
+        Product,
+        ProductProcurementType,
+        ProcurementType,
+    )
+    from core.models.product.bombing import ProductBOM, ProductBombing
+    from core.models.product.BOMMaterial import BOMMaterial
+    from core.models.Project.Ticket import Ticket
+    from core.models.Project.Ticket_sku import TicketSku
+    from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.mr import MR
+    from core.models.procurement.pr import PR
+    from core.apis.dashboard.inventory import safe_image_url
+    from sqlalchemy import func
+
+    current_month_str = datetime.now(timezone.utc).strftime("%Y-%m")
+    products, meta_by_sku = _get_hero_targets_data()
+
+    if not products:
+        return APIResponse.respond(
+            {
+                "selected_month": current_month_str,
+                "available_months": [current_month_str],
+                "prior_months": [],
+                "overall_readiness_pct": 100.0,
+                "tiers": {
+                    "raw_materials": {
+                        "target_qty": 0,
+                        "prior_consumed_qty": 0,
+                        "residual_avail_qty": 0,
+                        "residual_committed_qty": 0,
+                        "fulfilled_qty": 0,
+                        "shortage_qty": 0,
+                        "readiness_pct": 100.0,
+                        "status": "READY",
+                        "items_count": 0,
+                        "critical_count": 0,
+                        "items": [],
+                    },
+                    "in_house": {
+                        "target_qty": 0,
+                        "prior_consumed_qty": 0,
+                        "residual_avail_qty": 0,
+                        "residual_committed_qty": 0,
+                        "fulfilled_qty": 0,
+                        "shortage_qty": 0,
+                        "readiness_pct": 100.0,
+                        "status": "READY",
+                        "items_count": 0,
+                        "critical_count": 0,
+                        "items": [],
+                    },
+                    "procured": {
+                        "target_qty": 0,
+                        "prior_consumed_qty": 0,
+                        "residual_avail_qty": 0,
+                        "residual_committed_qty": 0,
+                        "fulfilled_qty": 0,
+                        "shortage_qty": 0,
+                        "readiness_pct": 100.0,
+                        "status": "READY",
+                        "items_count": 0,
+                        "critical_count": 0,
+                        "items": [],
+                    },
+                    "bundles": {
+                        "target_qty": 0,
+                        "prior_consumed_qty": 0,
+                        "residual_avail_qty": 0,
+                        "residual_committed_qty": 0,
+                        "fulfilled_qty": 0,
+                        "shortage_qty": 0,
+                        "readiness_pct": 100.0,
+                        "status": "READY",
+                        "items_count": 0,
+                        "critical_count": 0,
+                        "items": [],
+                    },
+                },
+            },
+            200,
+        )
+
+    distinct_months = sorted(
+        list(
+            {
+                ct["month"]
+                for m in meta_by_sku.values()
+                for ct in m.get("channel_targets", [])
+                if ct.get("month") and ct["month"] >= current_month_str
+            }
+        )
+    )
+    if not distinct_months:
+        distinct_months = [current_month_str]
+
+    requested_month = (request.args.get("month") or "").strip()
+    target_month = (
+        requested_month if requested_month in distinct_months else distinct_months[0]
+    )
+
+    months_in_scope = [m for m in distinct_months if m <= target_month]
+    prior_months = [m for m in months_in_scope if m < target_month]
+
+    product_ids = [p.id for p in products]
+    product_by_id = {p.id: p for p in products}
+
+    # Fetch BOM mappings
+    new_bom_map = {}
+    for bm in BOMMaterial.query.filter(BOMMaterial.parent_id.in_(product_ids)).all():
+        new_bom_map.setdefault(bm.parent_id, []).append(bm)
+
+    product_bom_map = {}
+    for pbom in ProductBOM.query.filter(ProductBOM.parent_id.in_(product_ids)).all():
+        product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+
+    old_bom_map = {}
+    for pb in ProductBombing.query.filter(
+        ProductBombing.product_id.in_(product_ids)
+    ).all():
+        old_bom_map.setdefault(pb.product_id, []).append(pb)
+
+    component_ids = set()
+    old_bom_skus = set()
+    for p_id in product_ids:
+        for bm in new_bom_map.get(p_id, []):
+            component_ids.add(bm.component_id)
+        for pbom in product_bom_map.get(p_id, []):
+            component_ids.add(pbom.component_id)
+        for pb in old_bom_map.get(p_id, []):
+            old_bom_skus.add(pb.sku)
+
+    # Level 2 subassemblies
+    l1_comp_ids = list(component_ids)
+    if l1_comp_ids:
+        for bm in BOMMaterial.query.filter(
+            BOMMaterial.parent_id.in_(l1_comp_ids)
+        ).all():
+            new_bom_map.setdefault(bm.parent_id, []).append(bm)
+            component_ids.add(bm.component_id)
+        for pbom in ProductBOM.query.filter(
+            ProductBOM.parent_id.in_(l1_comp_ids)
+        ).all():
+            product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+            component_ids.add(pbom.component_id)
+
+    if component_ids or old_bom_skus:
+        filters = []
+        if component_ids:
+            filters.append(Product.id.in_(list(component_ids)))
+        if old_bom_skus:
+            filters.append(Product.sku.in_(list(old_bom_skus)))
+        for cp in Product.query.filter(db.or_(*filters)).all():
+            product_by_id[cp.id] = cp
+
+    product_by_sku = {p.sku: p for p in product_by_id.values()}
+    all_product_ids = list(product_by_id.keys())
+    all_skus = list(product_by_sku.keys())
+    pid_to_sku = {p.id: p.sku for p in product_by_id.values()}
+
+    # Procurement types
+    sku_is_inhouse = {}
+    if all_product_ids:
+        for pid, pname in (
+            db.session.query(ProductProcurementType.product_id, ProcurementType.name)
+            .join(
+                ProcurementType,
+                ProductProcurementType.procurement_type_id == ProcurementType.id,
+            )
+            .filter(ProductProcurementType.product_id.in_(all_product_ids))
+        ):
+            psku = pid_to_sku.get(pid)
+            if psku:
+                sku_is_inhouse[psku] = (pname or "").lower() == "in-house"
+
+    # Committed pipelines
+    open_po_by_sku = {}
+    if all_skus:
+        for r in (
+            db.session.query(
+                OpenPurchaseOrder.item_name,
+                func.sum(OpenPurchaseOrder.balance_quantity).label("qty"),
+            )
+            .filter(
+                OpenPurchaseOrder.item_name.in_(all_skus),
+                OpenPurchaseOrder.is_open == True,
+            )
+            .group_by(OpenPurchaseOrder.item_name)
+        ):
+            open_po_by_sku[r.item_name] = float(r.qty or 0.0)
+
+    pr_pending_by_sku = {}
+    if all_product_ids:
+        for r in (
+            db.session.query(
+                SkuPRBifurcation.skuid, func.sum(SkuPRBifurcation.qty).label("qty")
+            )
+            .outerjoin(MR, SkuPRBifurcation.mrid == MR.id)
+            .join(PR, SkuPRBifurcation.prid == PR.id)
+            .filter(SkuPRBifurcation.skuid.in_(all_product_ids))
+            .filter((SkuPRBifurcation.mrid == None) | (MR.po_drive_id == None))
+            .filter(PR.is_new == True)
+            .group_by(SkuPRBifurcation.skuid)
+        ):
+            psku = pid_to_sku.get(r.skuid)
+            if psku:
+                pr_pending_by_sku[psku] = float(r.qty or 0.0)
+
+    ticket_pending_by_sku = {}
+    if all_product_ids:
+        for r in (
+            db.session.query(
+                TicketSku.sku_id,
+                func.sum(TicketSku.qty).label("requested_qty"),
+                func.sum(func.coalesce(TicketSku.completion_qty, 0)).label(
+                    "completion_qty"
+                ),
+            )
+            .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
+            .filter(
+                Ticket.status.notin_(
+                    [
+                        "Completed",
+                        "Cancelled",
+                        "completed",
+                        "cancelled",
+                        "Closed",
+                        "closed",
+                    ]
+                )
+            )
+            .filter(TicketSku.sku_id.in_(all_product_ids))
+            .group_by(TicketSku.sku_id)
+        ):
+            psku = pid_to_sku.get(r.sku_id)
+            if psku:
+                ticket_pending_by_sku[psku] = max(
+                    0.0, float(r.requested_qty or 0.0) - float(r.completion_qty or 0.0)
+                )
+
+    def _committed_for(sku_name):
+        if sku_is_inhouse.get(sku_name):
+            return ticket_pending_by_sku.get(sku_name, 0.0)
+        return open_po_by_sku.get(sku_name, 0.0) + pr_pending_by_sku.get(sku_name, 0.0)
+
+    # 1. Direct Target demand by SKU and Month
+    direct_sku_demands = {}
+    for p in products:
+        direct_sku_demands[p.sku] = {}
+        for ct in meta_by_sku.get(p.sku, {}).get("channel_targets", []):
+            m = ct.get("month")
+            if m in months_in_scope:
+                direct_sku_demands[p.sku][m] = direct_sku_demands[p.sku].get(
+                    m, 0.0
+                ) + float(ct.get("inventory_qty", 0.0))
+
+    # 2. Explode Raw Materials demand by Month
+    rm_demands = {}
+    rm_products = {}
+
+    for p in products:
+        p_is_bundle = bool(p.is_bundle)
+        p_is_inhouse = bool(sku_is_inhouse.get(p.sku))
+
+        raw_comps = []
+        if p_is_bundle:
+            from core.apis.dashboard.inventory import get_direct_components
+
+            direct_c = get_direct_components(
+                p.id,
+                product_by_id,
+                product_by_sku,
+                new_bom_map,
+                product_bom_map,
+                old_bom_map,
+            )
+            for dc in direct_c:
+                cp = product_by_id.get(dc["component_id"])
+                if cp:
+                    raw_comps.append((cp, float(dc["qty_per_unit"] or 1.0)))
+        elif p_is_inhouse:
+            l1_comps = new_bom_map.get(p.id) or product_bom_map.get(p.id) or []
+            for c in l1_comps:
+                cid = getattr(c, "component_id", None)
+                creq = float(getattr(c, "qty_per_unit", None) or 1.0)
+                cp = product_by_id.get(cid)
+                if not cp:
+                    continue
+                sub_raw = new_bom_map.get(cp.id) or product_bom_map.get(cp.id) or []
+                if not sub_raw:
+                    raw_comps.append((cp, creq))
+                else:
+                    for sc in sub_raw:
+                        scid = getattr(sc, "component_id", None)
+                        screq = float(getattr(sc, "qty_per_unit", None) or 1.0)
+                        scp = product_by_id.get(scid)
+                        if scp:
+                            raw_comps.append((scp, creq * screq))
+
+        for cp, bom_req in raw_comps:
+            rm_sku = cp.sku
+            rm_products[rm_sku] = cp
+            if rm_sku not in rm_demands:
+                rm_demands[rm_sku] = {}
+            for m in months_in_scope:
+                p_m_target = direct_sku_demands.get(p.sku, {}).get(m, 0.0)
+                if p_m_target > 0:
+                    rm_demands[rm_sku][m] = rm_demands[rm_sku].get(m, 0.0) + (
+                        p_m_target * bom_req
+                    )
+
+    # 3. Simulate Month-by-Month consumption
+    def _evaluate_item(sku, product_obj, demand_map, category):
+        target_qty = demand_map.get(target_month, 0.0)
+        avail = max(0.0, float(getattr(product_obj, "available_stock", 0) or 0))
+        committed = float(_committed_for(sku))
+
+        prior_consumed = 0.0
+        for pm in prior_months:
+            d = demand_map.get(pm, 0.0)
+            if d <= 0:
+                continue
+            take_avail = min(avail, d)
+            avail -= take_avail
+            rem = d - take_avail
+            take_comm = min(committed, rem)
+            committed -= take_comm
+            prior_consumed += take_avail + take_comm
+
+        res_avail = avail
+        res_comm = committed
+        res_total = res_avail + res_comm
+        fulfilled = min(target_qty, res_total)
+        shortage = max(0.0, target_qty - fulfilled)
+        readiness_pct = (fulfilled / target_qty * 100.0) if target_qty > 0 else 100.0
+
+        if readiness_pct >= 99.9:
+            status = "READY"
+        elif readiness_pct >= 50.0:
+            status = "PARTIAL"
+        else:
+            status = "CRITICAL"
+
+        return {
+            "sku": sku,
+            "name": getattr(product_obj, "name", sku) or sku,
+            "image_url": safe_image_url(getattr(product_obj, "image_url", None)),
+            "category": category,
+            "uom": getattr(product_obj, "unit_of_measure", "Nos") or "Nos",
+            "target_qty": round(target_qty, 2),
+            "prior_consumed_qty": round(prior_consumed, 2),
+            "residual_avail_qty": round(res_avail, 2),
+            "residual_committed_qty": round(res_comm, 2),
+            "fulfilled_qty": round(fulfilled, 2),
+            "shortage_qty": round(shortage, 2),
+            "readiness_pct": round(readiness_pct, 1),
+            "status": status,
+        }
+
+    # 4. Group into 4 tiers
+    tier_bundles = []
+    tier_inhouse = []
+    tier_procured = []
+    tier_raw_materials = []
+
+    for p in products:
+        d_map = direct_sku_demands.get(p.sku, {})
+        if not any(d_map.get(m, 0) > 0 for m in months_in_scope):
+            continue
+
+        p_is_bundle = bool(p.is_bundle)
+        p_is_inhouse = bool(sku_is_inhouse.get(p.sku))
+
+        if p_is_bundle:
+            tier_bundles.append(_evaluate_item(p.sku, p, d_map, "bundles"))
+        elif p_is_inhouse:
+            tier_inhouse.append(_evaluate_item(p.sku, p, d_map, "in_house"))
+        else:
+            tier_procured.append(_evaluate_item(p.sku, p, d_map, "procured"))
+
+    for rm_sku, cp in rm_products.items():
+        d_map = rm_demands.get(rm_sku, {})
+        if not any(d_map.get(m, 0) > 0 for m in months_in_scope):
+            continue
+        tier_raw_materials.append(_evaluate_item(rm_sku, cp, d_map, "raw_materials"))
+
+    def _summarize_tier(items):
+        target_qty = sum(i["target_qty"] for i in items)
+        prior_consumed = sum(i["prior_consumed_qty"] for i in items)
+        res_avail = sum(i["residual_avail_qty"] for i in items)
+        res_comm = sum(i["residual_committed_qty"] for i in items)
+        fulfilled = sum(i["fulfilled_qty"] for i in items)
+        shortage = sum(i["shortage_qty"] for i in items)
+        readiness_pct = (fulfilled / target_qty * 100.0) if target_qty > 0 else 100.0
+
+        if readiness_pct >= 99.9:
+            status = "READY"
+        elif readiness_pct >= 50.0:
+            status = "PARTIAL"
+        else:
+            status = "CRITICAL"
+
+        sorted_items = sorted(
+            items, key=lambda x: (x["shortage_qty"], -x["readiness_pct"]), reverse=True
+        )
+
+        return {
+            "target_qty": round(target_qty, 2),
+            "prior_consumed_qty": round(prior_consumed, 2),
+            "residual_avail_qty": round(res_avail, 2),
+            "residual_committed_qty": round(res_comm, 2),
+            "fulfilled_qty": round(fulfilled, 2),
+            "shortage_qty": round(shortage, 2),
+            "readiness_pct": round(readiness_pct, 1),
+            "status": status,
+            "items_count": len(items),
+            "critical_count": sum(1 for i in items if i["status"] == "CRITICAL"),
+            "items": sorted_items,
+        }
+
+    sum_bundles = _summarize_tier(tier_bundles)
+    sum_inhouse = _summarize_tier(tier_inhouse)
+    sum_procured = _summarize_tier(tier_procured)
+    sum_rm = _summarize_tier(tier_raw_materials)
+
+    all_targets = (
+        sum_bundles["target_qty"]
+        + sum_inhouse["target_qty"]
+        + sum_procured["target_qty"]
+        + sum_rm["target_qty"]
+    )
+    all_fulfilled = (
+        sum_bundles["fulfilled_qty"]
+        + sum_inhouse["fulfilled_qty"]
+        + sum_procured["fulfilled_qty"]
+        + sum_rm["fulfilled_qty"]
+    )
+    overall_pct = (all_fulfilled / all_targets * 100.0) if all_targets > 0 else 100.0
+
+    return APIResponse.respond(
+        {
+            "selected_month": target_month,
+            "available_months": distinct_months,
+            "prior_months": prior_months,
+            "overall_readiness_pct": round(overall_pct, 1),
+            "tiers": {
+                "raw_materials": sum_rm,
+                "in_house": sum_inhouse,
+                "procured": sum_procured,
+                "bundles": sum_bundles,
+            },
+        },
+        200,
     )
