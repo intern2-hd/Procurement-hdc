@@ -30,6 +30,8 @@ export interface PlannerSavedSku {
   sku: string;
   name: string;
   is_bundle: boolean;
+  is_inhouse?: boolean;
+  is_procured?: boolean;
   priority?: "DIAMOND" | "HERO" | "NORMAL";
   target_inventory_qty?: number;
   ready_dates?: ReadyDateItem[];
@@ -63,6 +65,49 @@ export interface PlannerDispatch {
   bundle_sku_id: number;
   drop_id: number;
   dispatch_qty: number;
+}
+
+export interface ReadinessItem {
+  sku: string;
+  name: string;
+  image_url: string | null;
+  category: "raw_materials" | "in_house" | "procured" | "bundles";
+  uom: string;
+  target_qty: number;
+  prior_consumed_qty: number;
+  residual_avail_qty: number;
+  residual_committed_qty: number;
+  fulfilled_qty: number;
+  shortage_qty: number;
+  readiness_pct: number;
+  status: "READY" | "PARTIAL" | "CRITICAL";
+}
+
+export interface ReadinessTierSummary {
+  target_qty: number;
+  prior_consumed_qty: number;
+  residual_avail_qty: number;
+  residual_committed_qty: number;
+  fulfilled_qty: number;
+  shortage_qty: number;
+  readiness_pct: number;
+  status: "READY" | "PARTIAL" | "CRITICAL";
+  items_count: number;
+  critical_count: number;
+  items: ReadinessItem[];
+}
+
+export interface InventoryReadinessResponse {
+  selected_month: string;
+  available_months: string[];
+  prior_months: string[];
+  overall_readiness_pct: number;
+  tiers: {
+    raw_materials: ReadinessTierSummary;
+    in_house: ReadinessTierSummary;
+    procured: ReadinessTierSummary;
+    bundles: ReadinessTierSummary;
+  };
 }
 
 export class PlannerService {
@@ -126,10 +171,23 @@ export class PlannerService {
     });
   }
 
-  public static getPlannerSkuDetails(): CancelablePromise<any[]> {
+  public static getPlannerSkuDetails(
+    forceSync: boolean = false,
+  ): CancelablePromise<any[]> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/planner/skus/details",
+      query: forceSync ? { sync: true } : undefined,
+    });
+  }
+
+  public static getInventoryReadiness(
+    month?: string,
+  ): CancelablePromise<InventoryReadinessResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/planner/inventory-readiness",
+      query: month ? { month } : undefined,
     });
   }
 

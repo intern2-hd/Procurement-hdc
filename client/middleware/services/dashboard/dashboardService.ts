@@ -73,6 +73,22 @@ export interface BomComponent {
   /** True when the component's procurement type is In-House. */
   is_inhouse?: boolean;
   image_url: string | null;
+  /** Component's own available warehouse stock (opening snapshot / godowns). */
+  own_stock?: number;
+  godown_stock?: number;
+  godown_breakdown?: {
+    gujarat?: number;
+    manufacturing?: number;
+    assembly?: number;
+  };
+  /** BOM tree level (1 for direct, 2 for subassembly child). */
+  level?: number;
+  /** Parent SKU in the multi-level BOM tree. */
+  parent_sku?: string;
+  /** True if leaf component / raw material. */
+  is_leaf?: boolean;
+  type?: string | null;
+  uom?: string | null;
 }
 
 export interface BundleProduct {
@@ -82,6 +98,7 @@ export interface BundleProduct {
   image_url: string | null;
   available_qty: number; // Available stock of the bundle itself (Product.available_stock)
   in_assembly_qty?: number; // In assembly process qty (open Assembling tickets)
+  committed_qty?: number; // In-transit pipeline (open production tickets for in-house, open PO + PR for procured, open assembling for bundles)
 
   // The calculated field is crucial
   calculated_available_qty: number; // Max number of bundles that can be assembled
@@ -95,6 +112,8 @@ export interface BundleProduct {
 
   bom_components: BomComponent[];
   is_bundle?: boolean;
+  is_inhouse?: boolean;
+  is_procured?: boolean;
 }
 export type BundleInventoryResponse = BundleProduct[];
 
