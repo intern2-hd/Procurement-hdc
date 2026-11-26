@@ -49,12 +49,13 @@ import {
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
-import { UsersService } from "@/middleware";
+import { UsersService, ProductsService } from "@/middleware";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Combobox } from "@/components/ui/combobox";
 import NpdCostingTab from "@/components/project/NpdCostingTab";
 import NpdMarginCalculatorTab from "@/components/project/NpdMarginCalculatorTab";
+import NpdSkuSupplyChainTracker from "@/components/project/NpdSkuSupplyChainTracker";
 
 const STANDARD_TASK_PRESETS = [
   { title: "Fabric & Trim Sourcing", type: "Procurement" },
@@ -156,6 +157,7 @@ export default function NpdTicketDetailPage() {
   const [editStatus, setEditStatus] = useState("");
   const [editRevisedDeadline, setEditRevisedDeadline] = useState("");
   const [editRemarks, setEditRemarks] = useState("");
+  const [editCollection, setEditCollection] = useState("");
 
   // Main Unified Workspace Tab: 'tasks' | 'moodboard' | 'costing' | 'margin'
   const [activeTab, setActiveTab] = useState<"tasks" | "moodboard" | "costing" | "margin">("tasks");
@@ -169,6 +171,11 @@ export default function NpdTicketDetailPage() {
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "in_progress" | "overdue" | "completed">("all");
   const [taskTypeFilter, setTaskTypeFilter] = useState<string>("all");
   const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
+  const [taskDeadlineFilter, setTaskDeadlineFilter] = useState<
+    "all" | "overdue" | "due_today" | "next_7_days" | "this_month" | "has_revised" | "custom"
+  >("all");
+  const [taskDeadlineFrom, setTaskDeadlineFrom] = useState<string>("");
+  const [taskDeadlineTo, setTaskDeadlineTo] = useState<string>("");
   const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
   const [taskSortBy, setTaskSortBy] = useState<"order" | "deadline_asc" | "deadline_desc">("order");
   const [taskHasImagesOnly, setTaskHasImagesOnly] = useState<boolean>(false);
@@ -253,6 +260,82 @@ export default function NpdTicketDetailPage() {
     enabled: !!ticketId,
   });
 
+  // Link Existing SKU Modal State
+  const [isLinkSkuModalOpen, setIsLinkSkuModalOpen] = useState(false);
+  const [selectedLinkProductId, setSelectedLinkProductId] = useState("");
+  const [linkBomChecked, setLinkBomChecked] = useState(true);
+  const [isSubmittingLinkSku, setIsSubmittingLinkSku] = useState(false);
+
+  // Products list for linking
+  const { data: allProductsForLink = [] } = useQuery({
+    queryKey: ["all-products-for-ticket-link"],
+    queryFn: async () => {
+      try {
+        const res = await ProductsService.getAllProducts();
+        return Array.isArray(res) ? res : [];
+      } catch (err) {
+        console.error("Failed to load products for link:", err);
+        return [];
+      }
+    },
+    enabled: isLinkSkuModalOpen,
+  });
+
+  const productLinkOptions = useMemo(() => {
+    return allProductsForLink.map((p: any) => {
+      const isLinkedToThis = p.npd_ticket_id === Number(ticketId);
+      const tag = isLinkedToThis ? `(Already Linked #${ticketId}) ` : "";
+      return {
+        value: String(p.id),
+        label: `${tag}${p.sku || ""} | ${p.name || ""} [${p.type || "FG"}]`.trim(),
+      };
+    });
+  }, [allProductsForLink, ticketId]);
+
+  const selectedLinkProductObj = useMemo(() => {
+    if (!selectedLinkProductId) return null;
+    return allProductsForLink.find((p: any) => String(p.id) === String(selectedLinkProductId)) || null;
+  }, [allProductsForLink, selectedLinkProductId]);
+
+  const handleLinkProductToTicket = async () => {
+    if (!selectedLinkProductId) {
+      toast.error("Please select a product SKU to link");
+      return;
+    }
+    setIsSubmittingLinkSku(true);
+    try {
+      const res = await NpdTicketServices.linkSkuToTicket(Number(ticketId), {
+        product_id: Number(selectedLinkProductId),
+        link_bom_components: linkBomChecked,
+      });
+      toast.success(res?.message || "SKU successfully linked to NPD Ticket!");
+      setIsLinkSkuModalOpen(false);
+      setSelectedLinkProductId("");
+      refetchProducts();
+      queryClient.invalidateQueries({ queryKey: ["npd-skus-supply-chain-status", ticketId] });
+      queryClient.invalidateQueries({ queryKey: ["npd-tasks", ticketId] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to link SKU to NPD Ticket");
+    } finally {
+      setIsSubmittingLinkSku(false);
+    }
+  };
+
+  const handleUnlinkProductFromTicket = async (prodId: number, skuCode: string) => {
+    if (!confirm(`Are you sure you want to unlink ${skuCode} from NPD Ticket #${ticketId}?`)) return;
+    try {
+      const res = await NpdTicketServices.unlinkSkuFromTicket(Number(ticketId), {
+        product_id: prodId,
+        unlink_bom_components: false,
+      });
+      toast.success(res?.message || "SKU unlinked successfully");
+      refetchProducts();
+      queryClient.invalidateQueries({ queryKey: ["npd-skus-supply-chain-status", ticketId] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to unlink SKU");
+    }
+  };
+
   // Query: Creative Brief
   const { data: briefRes } = useQuery({
     queryKey: ["creative-brief", ticketId],
@@ -301,11 +384,39 @@ export default function NpdTicketDetailPage() {
   const taskCounts = useMemo(() => {
     const total = tasks.length;
     const completed = tasks.filter((t: any) => t.status === "Completed").length;
-    const inProgress = tasks.filter((t: any) => t.status === "In Progress").length;
-    const overdue = tasks.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated").length;
-    const pending = tasks.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress")).length;
+    const inProgressTasks = tasks.filter((t: any) => t.status === "In Progress");
+    const inProgress = inProgressTasks.length;
+    const inProgressOverdue = inProgressTasks.filter((t: any) => t.is_overdue).length;
+
+    const overdueStatus = tasks.filter(
+      (t: any) => t.status === "Overdue" || t.status === "Escalated"
+    ).length;
+    const pastDueActive = tasks.filter(
+      (t: any) =>
+        t.is_overdue &&
+        t.status !== "Completed" &&
+        t.status !== "Overdue" &&
+        t.status !== "Escalated"
+    ).length;
+    const overdue = overdueStatus + pastDueActive;
+
+    // Count Pending / On Hold strictly so Overdue / Escalated tasks are not double-counted under Pending
+    const onHold = tasks.filter((t: any) => t.status === "On Hold").length;
+    const pendingOnly = tasks.filter((t: any) => t.status === "Pending").length;
+    const pending = pendingOnly + onHold;
     const withImages = tasks.filter((t: any) => Array.isArray(t.reference_images) && t.reference_images.length > 0).length;
-    return { total, completed, inProgress, overdue, pending, withImages };
+    return {
+      total,
+      completed,
+      inProgress,
+      inProgressOverdue,
+      overdue,
+      overdueStatus,
+      pastDueActive,
+      pending,
+      onHold,
+      withImages,
+    };
   }, [tasks]);
 
   // Unique owners present in the actual tasks list
@@ -370,9 +481,14 @@ export default function NpdTicketDetailPage() {
     } else if (taskFilter === "in_progress") {
       result = result.filter((t: any) => t.status === "In Progress");
     } else if (taskFilter === "overdue") {
-      result = result.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated");
+      result = result.filter(
+        (t: any) =>
+          t.status === "Overdue" ||
+          t.status === "Escalated" ||
+          (t.is_overdue && t.status !== "Completed")
+      );
     } else if (taskFilter === "pending") {
-      result = result.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress"));
+      result = result.filter((t: any) => t.status === "Pending" || t.status === "On Hold");
     }
 
     if (taskOwnerFilter !== "all") {
@@ -381,6 +497,59 @@ export default function NpdTicketDetailPage() {
 
     if (taskTypeFilter !== "all") {
       result = result.filter((t: any) => (t.task_type || "General").toLowerCase() === taskTypeFilter.toLowerCase());
+    }
+
+    if (taskDeadlineFilter !== "all") {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const nextWeek = new Date(today);
+      nextWeek.setDate(nextWeek.getDate() + 7);
+      const thisMonthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      thisMonthEnd.setHours(23, 59, 59, 999);
+
+      if (taskDeadlineFilter === "has_revised") {
+        result = result.filter((t: any) => Boolean(t.revised_deadline));
+      } else if (taskDeadlineFilter === "custom") {
+        if (taskDeadlineFrom || taskDeadlineTo) {
+          result = result.filter((t: any) => {
+            const eff = t.revised_deadline || t.deadline;
+            if (!eff) return false;
+            const d = new Date(eff);
+            d.setHours(0, 0, 0, 0);
+            if (taskDeadlineFrom) {
+              const s = new Date(taskDeadlineFrom);
+              s.setHours(0, 0, 0, 0);
+              if (d < s) return false;
+            }
+            if (taskDeadlineTo) {
+              const e = new Date(taskDeadlineTo);
+              e.setHours(23, 59, 59, 999);
+              if (d > e) return false;
+            }
+            return true;
+          });
+        }
+      } else {
+        result = result.filter((t: any) => {
+          const eff = t.revised_deadline || t.deadline;
+          if (!eff) return false;
+          const d = new Date(eff);
+          d.setHours(0, 0, 0, 0);
+          if (taskDeadlineFilter === "overdue") {
+            return t.status !== "Completed" && (t.is_overdue || d.getTime() < today.getTime());
+          }
+          if (taskDeadlineFilter === "due_today") {
+            return d.getTime() === today.getTime();
+          }
+          if (taskDeadlineFilter === "next_7_days") {
+            return d >= today && d <= nextWeek;
+          }
+          if (taskDeadlineFilter === "this_month") {
+            return d >= today && d <= thisMonthEnd;
+          }
+          return true;
+        });
+      }
     }
 
     if (taskHasImagesOnly) {
@@ -423,7 +592,7 @@ export default function NpdTicketDetailPage() {
     }
 
     return result;
-  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
+  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskDeadlineFilter, taskDeadlineFrom, taskDeadlineTo, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
 
   // Authorization flags
   const isOwner = !!(user && ticket && user.id === ticket.owner_id);
@@ -535,6 +704,7 @@ export default function NpdTicketDetailPage() {
     setEditStatus(ticket.status);
     setEditRevisedDeadline(ticket.revised_deadline || "");
     setEditRemarks(ticket.remarks || "");
+    setEditCollection(ticket.collection || "Winter collection 2026-27");
     setIsEditMode(true);
   };
 
@@ -545,6 +715,7 @@ export default function NpdTicketDetailPage() {
         status: editStatus,
         revised_deadline: editRevisedDeadline || undefined,
         remarks: editRemarks,
+        collection: editCollection || undefined,
       });
       toast.success("Ticket updated successfully!");
       setIsEditMode(false);
@@ -936,9 +1107,13 @@ export default function NpdTicketDetailPage() {
         {/* Top Info Banner */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm transition-colors flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[10px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-widest bg-blue-50 dark:bg-blue-950/40 px-2.5 py-0.5 rounded-md border border-blue-200 dark:border-blue-900">
                 NPD Ticket #{ticket.id}
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                <Sparkles size={11} className="text-indigo-500" />
+                {ticket.collection || "Winter collection 2026-27"}
               </span>
               <span className="text-xs text-gray-400 font-semibold">&bull; Due: {formatDateGlobal(ticket.deadline)}</span>
             </div>
@@ -1713,6 +1888,11 @@ export default function NpdTicketDetailPage() {
                 >
                   <span className="text-[10px] uppercase font-bold text-amber-600 block">Pending</span>
                   <span className="text-xl font-black text-amber-600 mt-0.5 block">{taskCounts.pending}</span>
+                  {taskCounts.onHold > 0 && (
+                    <span className="text-[10px] font-semibold text-amber-600/80 block mt-0.5">
+                      Includes {taskCounts.onHold} On Hold
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1723,6 +1903,11 @@ export default function NpdTicketDetailPage() {
                 >
                   <span className="text-[10px] uppercase font-bold text-blue-600 block">In Progress</span>
                   <span className="text-xl font-black text-blue-600 mt-0.5 block">{taskCounts.inProgress}</span>
+                  {taskCounts.inProgressOverdue > 0 && (
+                    <span className="text-[10px] font-semibold text-rose-500 block mt-0.5">
+                      {taskCounts.inProgressOverdue} past deadline
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1735,6 +1920,15 @@ export default function NpdTicketDetailPage() {
                     <Flame size={12} /> Overdue / Escalated
                   </span>
                   <span className="text-xl font-black text-rose-600 mt-0.5 block">{taskCounts.overdue}</span>
+                  {taskCounts.overdue > 0 && (
+                    <span className="text-[10px] font-semibold text-rose-500/80 block mt-0.5">
+                      {taskCounts.overdueStatus > 0 && taskCounts.pastDueActive > 0
+                        ? `${taskCounts.overdueStatus} status • ${taskCounts.pastDueActive} past due`
+                        : taskCounts.overdueStatus > 0
+                        ? `${taskCounts.overdueStatus} Overdue status`
+                        : `${taskCounts.pastDueActive} past deadline`}
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1811,6 +2005,43 @@ export default function NpdTicketDetailPage() {
                       </select>
                     </div>
 
+                    {/* Target Deadline Filter */}
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
+                      <Calendar size={13} className="text-gray-400 shrink-0" />
+                      <select
+                        value={taskDeadlineFilter}
+                        onChange={(e: any) => setTaskDeadlineFilter(e.target.value)}
+                        className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium cursor-pointer"
+                      >
+                        <option value="all">📅 All Deadlines</option>
+                        <option value="overdue">⚠️ Overdue Tasks</option>
+                        <option value="due_today">⚡ Due Today</option>
+                        <option value="next_7_days">🔥 Next 7 Days</option>
+                        <option value="this_month">🗓️ This Month</option>
+                        <option value="has_revised">🔄 Revised Date Only</option>
+                        <option value="custom">📆 Custom Date Range</option>
+                      </select>
+                    </div>
+
+                    {taskDeadlineFilter === "custom" && (
+                      <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-800 px-2.5 py-1 rounded-xl shadow-xs">
+                        <span className="text-[10px] font-bold text-gray-400">From:</span>
+                        <input
+                          type="date"
+                          value={taskDeadlineFrom}
+                          onChange={(e) => setTaskDeadlineFrom(e.target.value)}
+                          className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium"
+                        />
+                        <span className="text-[10px] font-bold text-gray-400">To:</span>
+                        <input
+                          type="date"
+                          value={taskDeadlineTo}
+                          onChange={(e) => setTaskDeadlineTo(e.target.value)}
+                          className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium"
+                        />
+                      </div>
+                    )}
+
                     {/* Sort Dropdown */}
                     <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
                       <ArrowUpDown size={13} className="text-gray-400 shrink-0" />
@@ -1843,7 +2074,7 @@ export default function NpdTicketDetailPage() {
                 </div>
 
                 {/* Filter Summary & Active Filter Chips */}
-                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
+                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskDeadlineFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex-wrap text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-bold text-gray-400 flex items-center gap-1 mr-1">
@@ -1871,6 +2102,22 @@ export default function NpdTicketDetailPage() {
                         </span>
                       )}
 
+                      {taskDeadlineFilter !== "all" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          Deadline: {taskDeadlineFilter === "custom" ? `${taskDeadlineFrom || "..."} → ${taskDeadlineTo || "..."}` : taskDeadlineFilter.replace(/_/g, " ")}
+                          <button
+                            onClick={() => {
+                              setTaskDeadlineFilter("all");
+                              setTaskDeadlineFrom("");
+                              setTaskDeadlineTo("");
+                            }}
+                            className="hover:text-rose-600 ml-0.5"
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      )}
+
                       {taskHasImagesOnly && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                           Has Images
@@ -1890,6 +2137,9 @@ export default function NpdTicketDetailPage() {
                       onClick={() => {
                         setTaskOwnerFilter("all");
                         setTaskTypeFilter("all");
+                        setTaskDeadlineFilter("all");
+                        setTaskDeadlineFrom("");
+                        setTaskDeadlineTo("");
                         setTaskSearchQuery("");
                         setTaskFilter("all");
                         setTaskHasImagesOnly(false);
@@ -2141,6 +2391,12 @@ export default function NpdTicketDetailPage() {
                   </table>
                 </div>
               </div>
+
+              {/* ── LINKED SKUS & SUPPLY CHAIN READINESS TRACKER (PR, PO, DELIVERY TIMELINE, LIVE STOCK, PRODUCTION) ── */}
+              <NpdSkuSupplyChainTracker
+                ticketId={ticket.id}
+                ticketName={ticket.project_name}
+              />
             </div>
           )}
 
@@ -2180,8 +2436,15 @@ export default function NpdTicketDetailPage() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setIsLinkSkuModalOpen(true)}
+                      className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 active:scale-95 transition-all cursor-pointer"
+                    >
+                      <Plus size={14} /> + Link Existing SKU
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => router.push(`/product-master/product-type?npd_ticket_id=${ticket.id}`)}
-                      className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
+                      className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
                     >
                       <Plus size={14} /> + Create New SKU
                     </button>
@@ -2197,6 +2460,7 @@ export default function NpdTicketDetailPage() {
                         <th className="px-5 py-3.5 font-bold">Type</th>
                         <th className="px-5 py-3.5 font-bold">COP / Price</th>
                         <th className="px-5 py-3.5 font-bold">Status</th>
+                        <th className="px-5 py-3.5 font-bold text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-xs">
@@ -2214,22 +2478,137 @@ export default function NpdTicketDetailPage() {
                                 Active
                               </span>
                             </td>
+                            <td className="px-5 py-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleUnlinkProductFromTicket(p.id, p.sku)}
+                                className="text-xs text-rose-500 hover:text-rose-700 font-bold hover:underline cursor-pointer"
+                                title="Unlink SKU from this ticket"
+                              >
+                                Unlink
+                              </button>
+                            </td>
                           </tr>
                         ))
                       ) : (
                         <tr>
-                          <td colSpan={5} className="px-6 py-10 text-center text-gray-400">
+                          <td colSpan={6} className="px-6 py-10 text-center text-gray-400">
                             <Layers size={32} className="mx-auto mb-2 opacity-40" />
                             <p className="font-bold text-sm uppercase">No SKUs linked to this NPD ticket yet</p>
                             <p className="text-xs mt-1">
-                              When creating SKUs in Product Master, tag this ticket (NPD Ticket #{ticket.id}).
+                              Link an existing master SKU (e.g. SET-0399) or create a new SKU in Product Master.
                             </p>
+                            <div className="mt-4 flex items-center justify-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setIsLinkSkuModalOpen(true)}
+                                className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 active:scale-95 transition-all cursor-pointer"
+                              >
+                                <Plus size={14} /> + Link Existing SKU
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => router.push(`/product-master/product-type?npd_ticket_id=${ticket.id}`)}
+                                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all cursor-pointer"
+                              >
+                                <Plus size={14} /> + Create New SKU
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       )}
                     </tbody>
                   </table>
                 </div>
+
+                {/* DIALOG: LINK EXISTING SKU TO TICKET */}
+                <Dialog open={isLinkSkuModalOpen} onOpenChange={setIsLinkSkuModalOpen}>
+                  <DialogContent className="sm:max-w-[560px] bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl p-6 rounded-2xl">
+                    <DialogHeader>
+                      <DialogTitle className="text-lg font-black text-gray-900 dark:text-white flex items-center gap-2">
+                        <Layers className="text-indigo-600" size={20} />
+                        Link Existing SKU to NPD Ticket #{ticket.id}
+                      </DialogTitle>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Search and connect a master SKU (e.g. <span className="font-mono font-bold text-indigo-600">SET-0399</span>) from Product Master to this ticket.
+                      </p>
+                    </DialogHeader>
+
+                    <div className="space-y-4 py-2">
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-gray-700 dark:text-gray-300">
+                          Select Product Master SKU <span className="text-rose-500">*</span>
+                        </label>
+                        <Combobox
+                          options={productLinkOptions}
+                          value={selectedLinkProductId}
+                          onChange={(val) => setSelectedLinkProductId(val)}
+                          placeholder="Search SKU code or Product Name..."
+                        />
+                      </div>
+
+                      {selectedLinkProductObj && (
+                        <div className="bg-indigo-50/60 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/60 p-3 rounded-xl space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                              {selectedLinkProductObj.sku}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
+                              {selectedLinkProductObj.type || "Finished Goods"}
+                            </span>
+                          </div>
+                          <p className="font-semibold text-gray-800 dark:text-gray-200">
+                            {selectedLinkProductObj.name || "-"}
+                          </p>
+                          <div className="flex items-center gap-3 text-[11px] text-gray-500 dark:text-gray-400 pt-1 border-t border-indigo-200/50">
+                            <span>Stock: <b>{selectedLinkProductObj.available_stock ?? 0}</b></span>
+                            <span>UOM: <b>{selectedLinkProductObj.unit_of_measure || "PCS"}</b></span>
+                            {selectedLinkProductObj.npd_ticket_id && (
+                              <span className="text-amber-600 font-bold">
+                                Currently linked to NPD #{selectedLinkProductObj.npd_ticket_id}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex items-start gap-2.5 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-xl border border-gray-200 dark:border-gray-700">
+                        <input
+                          type="checkbox"
+                          id="linkBomCheckboxTab"
+                          checked={linkBomChecked}
+                          onChange={(e) => setLinkBomChecked(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                        <label htmlFor="linkBomCheckboxTab" className="text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                          <span className="font-bold">Auto-link all formulated BOM subcomponents</span>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                            Recursively tags all Raw Materials, Semi-finished goods, and Packaging components formulated in this SKU's BOM to this NPD ticket.
+                          </p>
+                        </label>
+                      </div>
+                    </div>
+
+                    <DialogFooter className="flex items-center justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsLinkSkuModalOpen(false)}
+                        disabled={isSubmittingLinkSku}
+                        className="px-4 py-2 border border-gray-300 dark:border-gray-700 text-gray-700 dark:text-gray-300 text-xs font-bold rounded-xl hover:bg-gray-100 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleLinkProductToTicket}
+                        disabled={!selectedLinkProductId || isSubmittingLinkSku}
+                        className="flex items-center gap-2 px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-xl shadow-md shadow-indigo-600/30 disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSubmittingLinkSku ? "Linking..." : "Link SKU to Ticket"}
+                      </button>
+                    </DialogFooter>
+                  </DialogContent>
+                </Dialog>
               </div>
             </div>
           )}
@@ -2279,6 +2658,25 @@ export default function NpdTicketDetailPage() {
                       onChange={(e) => setEditRevisedDeadline(e.target.value)}
                       className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none"
                     />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-xs font-bold text-gray-500 uppercase">Collection</label>
+                    <input
+                      type="text"
+                      list="npd-collection-options"
+                      value={editCollection}
+                      onChange={(e) => setEditCollection(e.target.value)}
+                      placeholder="e.g. Winter collection 2026-27"
+                      className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                    />
+                    <datalist id="npd-collection-options">
+                      <option value="Winter collection 2026-27" />
+                      <option value="Wedding collection 2026-27" />
+                      <option value="Gifting collection 2026-27" />
+                      <option value="Avant Garde 2026-27" />
+                      <option value="Festive collection 2026-27" />
+                    </datalist>
                   </div>
 
                   <div className="space-y-2">
@@ -2350,6 +2748,24 @@ export default function NpdTicketDetailPage() {
                       </p>
                     )}
                   </div>
+
+                  <div className="space-y-1">
+                    <span className="text-[10px] uppercase font-bold text-gray-400">Collection</span>
+                    <p className="text-sm font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 mt-0.5">
+                      <Sparkles size={14} className="text-indigo-500" />
+                      {ticket.collection || "Winter collection 2026-27"}
+                    </p>
+                  </div>
+
+                  {ticket.main_sku && (
+                    <div className="space-y-1">
+                      <span className="text-[10px] uppercase font-bold text-gray-400">Main Product SKU</span>
+                      <p className="text-sm font-black text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5 mt-0.5">
+                        <Layers size={14} className="text-indigo-500" />
+                        {ticket.main_sku} {ticket.main_product_name ? `• ${ticket.main_product_name}` : ""}
+                      </p>
+                    </div>
+                  )}
 
                   <div className="md:col-span-2 space-y-1 pt-3 border-t border-gray-50 dark:border-gray-800/80">
                     <span className="text-[10px] uppercase font-bold text-gray-400">Remarks</span>

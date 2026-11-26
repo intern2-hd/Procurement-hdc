@@ -82,9 +82,10 @@ import ImageBombingCarouselDialog from "@/components/ui/ImageBombingCarouselDial
 import { id } from "date-fns/locale";
 import { FaSpinner } from "react-icons/fa";
 import BOMForm from "@/components/product-creation-boming";
+import BOMHistoryDialog from "@/components/BOMHistoryDialog";
 
 import imageCompression from "browser-image-compression";
-import { Loader2 } from "lucide-react";
+import { Loader2, History } from "lucide-react";
 
 type MessageState = {
   type: "success" | "error";
@@ -333,6 +334,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   const [bomLoading, setBomLoading] = useState(false);
   const [bomLoadFailed, setBomLoadFailed] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const [editSaving, setEditSaving] = useState(false);
   const [approvalSaving, setApprovalSaving] = useState(false);
@@ -1538,12 +1540,20 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       );
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.message || "Failed to transfer product");
+        throw new Error(errorData.message || "Failed to create commercial product");
       }
-      toast.success("Successfully transferred to Commercial");
-      setTimeout(() => {
-        window.location.reload();
-      }, 1500);
+      const data = await res.json();
+      toast.success(data.message || "Successfully created Commercial SKU");
+      const newId = data?.product?.id || data?.new_product_id;
+      if (newId) {
+        setTimeout(() => {
+          router.push(`/product-master/products/${newId}`);
+        }, 1200);
+      } else {
+        setTimeout(() => {
+          window.location.reload();
+        }, 1200);
+      }
     } catch (e: any) {
       toast.error(e.message || "Failed to transfer product");
     } finally {
@@ -3398,6 +3408,16 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 </Button>
               )}
 
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-xs h-8 flex items-center gap-1.5"
+              onClick={() => setIsHistoryOpen(true)}
+            >
+              <History className="h-3.5 w-3.5 text-slate-500" />
+              History
+            </Button>
+
             <Badge variant={formState.is_bom_approved ? "default" : "secondary"}>
               {formState.is_bom_approved ? "Approved" : "Draft"}
             </Badge>
@@ -3467,6 +3487,13 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         open={isCarouselOpen}
         onOpenChange={setIsCarouselOpen}
         images={carouselImages}
+      />
+
+      <BOMHistoryDialog
+        open={isHistoryOpen}
+        onOpenChange={setIsHistoryOpen}
+        productId={Number(product?.id || id)}
+        parentSku={product?.sku}
       />
     </div>
   );

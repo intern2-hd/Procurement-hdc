@@ -45,6 +45,10 @@ export interface JobWorkPlanItemResponse {
   is_settled?: boolean;
   status: string;
   material_issue_status?: "Pending" | "Draft" | "Final Issued";
+  is_returns_confirmed?: boolean;
+  returns_confirmed_at?: string | null;
+  returns_confirmed_by?: number | null;
+  returns_notes?: string | null;
   created_at: string;
   /** Previously saved BOM components (from job_work.bom_data) for restoring selections on edit */
   saved_bom?: { component_id?: number; sku: string; quantity: number; unit_of_measure: string }[];
@@ -519,7 +523,7 @@ export class JobWorkPlanService {
     planId: number,
     itemId: number,
     componentSku: string,
-    deleteFromMaster: boolean = true
+    deleteFromMaster: boolean = false
   ): CancelablePromise<{
     message: string;
     component_sku: string;
@@ -542,7 +546,7 @@ export class JobWorkPlanService {
    */
   public static confirmReturns(
     planId: number,
-    data: { note?: string; issues?: MaterialIssueUpsert[] }
+    data: { plan_item_id?: number; note?: string; issues?: MaterialIssueUpsert[] }
   ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
     return __request(OpenAPI, {
       method: "POST",

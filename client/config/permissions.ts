@@ -300,6 +300,11 @@ export const productionNavLinks: NavLink[] = [
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
   {
+    name: "Stock Adjustment Dashboard",
+    url: "/worker-task-master/stock-adjustment-dashboard",
+    roles: [1, 7],
+  },
+  {
     name: "Job Work Plan",
     url: "/worker-task-master/job-work-plan",
     roles: [1, 2, 3, 4, 5, 7, 10],

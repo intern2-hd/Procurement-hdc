@@ -65,6 +65,16 @@ def _get_location_config(location: str = None) -> dict:
         }
 
 
+def _format_iso_ist(dt):
+    """Format datetime object as timezone-aware ISO string in Asia/Kolkata (+05:30)."""
+    if not dt:
+        return None
+    import pytz
+    if dt.tzinfo is None:
+        dt = pytz.utc.localize(dt)
+    return dt.astimezone(pytz.timezone("Asia/Kolkata")).isoformat()
+
+
 def _safe_image(url, cache=None):
     """Safely convert stored image path/url to accessible SAS url."""
     if not url:
@@ -434,7 +444,7 @@ def _batch_serialize_plans(plans: list) -> list:
             "is_po_closed": is_po_closed,
             "is_completed": is_completed,
             "is_returns_confirmed": bool(getattr(plan, "is_returns_confirmed", False)),
-            "returns_confirmed_at": plan.returns_confirmed_at.isoformat() if getattr(plan, "returns_confirmed_at", None) else None,
+            "returns_confirmed_at": _format_iso_ist(getattr(plan, "returns_confirmed_at", None)),
             "returns_confirmed_by": getattr(plan, "returns_confirmed_by", None),
             "returns_notes": getattr(plan, "returns_notes", None),
             "closed_at": plan.closed_at.isoformat() if getattr(plan, "closed_at", None) else None,
@@ -493,6 +503,10 @@ def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None, img_cache: di
         "is_settled": getattr(item, "is_settled", False) or False,
         "status": item.status,
         "material_issue_status": issue_status_str,
+        "is_returns_confirmed": bool(getattr(item, "is_returns_confirmed", False)),
+        "returns_confirmed_at": _format_iso_ist(getattr(item, "returns_confirmed_at", None)),
+        "returns_confirmed_by": getattr(item, "returns_confirmed_by", None),
+        "returns_notes": getattr(item, "returns_notes", None),
         "created_at": item.created_at.isoformat() if item.created_at else None,
         # Previously-saved BOM selection for this SKU — used by the edit form
         # to restore selected_bom_ids without requiring the user to reselect.
@@ -1533,25 +1547,10 @@ def delete_plan_item_component(user_id, user_role, plan_id, item_id, component_s
                 ]
                 jw.bom_data = filtered
 
-        # 3. If requested, also remove from Master BOM (BOMMaterial and ProductBombing)
-        if delete_from_master:
-            # BOMMaterial
-            bom_mats = (
-                BOMMaterial.query.filter_by(parent_id=item.sku_id)
-                .join(Product, BOMMaterial.component_id == Product.id)
-                .filter(func.upper(Product.sku) == target_sku.upper())
-                .all()
-            )
-            for bm in bom_mats:
-                db.session.delete(bm)
-
-            # ProductBombing
-            pb_rows = ProductBombing.query.filter(
-                ProductBombing.product_id == item.sku_id,
-                func.upper(ProductBombing.sku) == target_sku.upper()
-            ).all()
-            for pb in pb_rows:
-                db.session.delete(pb)
+        # 3. Master Product BOM is deliberately PRESERVED and NEVER modified here.
+        # Removing a component from a specific Job Work plan only removes it from
+        # this plan's JobWorkMaterialIssue and JobWork.bom_data, leaving the main
+        # Product BOM (BOMMaterial / ProductBombing) completely untouched.
 
         db.session.commit()
 
@@ -2560,6 +2559,16 @@ def confirm_job_work_plan_returns(user_id, user_role, plan_id):
         data = request.get_json(force=True) or {}
         note = (data.get("note") or "").strip()
         issues_data = data.get("issues", [])
+        req_plan_item_id = data.get("plan_item_id")
+
+        target_item_ids = set()
+        if req_plan_item_id:
+            try:
+                target_item_ids.add(int(req_plan_item_id))
+            except (ValueError, TypeError):
+                pass
+
+        now_aware = helpers.get_ist_now_aware()
 
         # If issues data provided, update return quantities and vouchers
         for rec in issues_data:
@@ -2567,6 +2576,11 @@ def confirm_job_work_plan_returns(user_id, user_role, plan_id):
             c_sku = (rec.get("component_sku") or "").strip()
             if not p_item_id or not c_sku:
                 continue
+
+            try:
+                target_item_ids.add(int(p_item_id))
+            except (ValueError, TypeError):
+                pass
 
             issue = JobWorkMaterialIssue.query.filter_by(
                 plan_id=plan_id,
@@ -2580,29 +2594,49 @@ def confirm_job_work_plan_returns(user_id, user_role, plan_id):
                 if rec.get("tally_return_voucher_no"):
                     issue.tally_return_voucher_no = rec.get("tally_return_voucher_no")
                 issue.consumption_qty = (issue.issued_qty or 0.0) + (issue.extra_issued_qty or 0.0) - issue.returned_qty
-                issue.updated_at = helpers.get_ist_now()
+                issue.updated_at = now_aware
 
         loc_cfg = _get_location_config(getattr(plan, 'location', None))
         returns_person = loc_cfg['returns_person']
         production_person = loc_cfg['production_person']
 
-        plan.is_returns_confirmed = True
-        plan.returns_confirmed_at = helpers.get_ist_now()
-        plan.returns_confirmed_by = user_id
-        plan.returns_notes = note or f"Raw material returns confirmed by {returns_person} (Reconciliation complete)"
-        plan.updated_at = helpers.get_ist_now()
+        # If no specific items were provided in payload or issues, fall back to marking all items in plan
+        if not target_item_ids and plan.items:
+            target_item_ids = {it.id for it in plan.items}
+
+        confirmed_skus = []
+        for it_id in target_item_ids:
+            it = JobWorkPlanItem.query.filter_by(id=it_id, plan_id=plan_id).first()
+            if it:
+                it.is_returns_confirmed = True
+                it.returns_confirmed_at = now_aware
+                it.returns_confirmed_by = user_id
+                it.returns_notes = note or f"Raw material returns confirmed by {returns_person} (Reconciliation complete)"
+                it.updated_at = now_aware
+                if it.product and it.product.sku:
+                    confirmed_skus.append(it.product.sku)
+
+        # Plan level status: True only if ALL items in plan have returns confirmed
+        all_items_confirmed = all(bool(it.is_returns_confirmed) for it in plan.items) if plan.items else True
+        plan.is_returns_confirmed = all_items_confirmed
+        if all_items_confirmed:
+            plan.returns_confirmed_at = now_aware
+            plan.returns_confirmed_by = user_id
+            plan.returns_notes = note or f"Raw material returns confirmed for all SKUs by {returns_person}"
+        plan.updated_at = now_aware
 
         db.session.commit()
 
         # Trigger notification email to production person (Bhuvi / Bhaskar)
         try:
             from core.libs.helpers import send_email
+            sku_info = f" for SKU(s): {', '.join(confirmed_skus)}" if confirmed_skus else ""
             email_body = (
                 f"Hi {production_person},\n\n"
                 f"{returns_person} has successfully reconciled and confirmed the Raw Material Returns "
-                f"for Job Work Plan #{plan.id} ({plan.plan_name}) [{loc_cfg['location_label']}].\n"
-                f"Note: {plan.returns_notes}\n\n"
-                f"You can now proceed to enter the final Tally Production Vouchers for all completed SKUs.\n\n"
+                f"for Job Work Plan #{plan.id} ({plan.plan_name}){sku_info} [{loc_cfg['location_label']}].\n"
+                f"Note: {note or 'Reconciliation complete'}\n\n"
+                f"You can now proceed to enter the final Tally Production Vouchers for the reconciled SKU(s).\n\n"
                 f"Thanks,\nProduction Operations"
             )
             recipients = [loc_cfg['production_email']] + loc_cfg['cc_emails']

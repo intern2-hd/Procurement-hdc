@@ -1179,12 +1179,11 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
             from sqlalchemy import or_, func
 
-            mr_matches = MR.query.filter(
-                or_(
-                    func.trim(MR.po_number) == po_str,
-                    MR.id == int(po_str) if po_str.isdigit() else False,
-                )
-            ).all()
+            mr_conditions = [func.trim(MR.po_number) == po_str]
+            if po_str.isdigit():
+                mr_conditions.append(MR.id == int(po_str))
+
+            mr_matches = MR.query.filter(or_(*mr_conditions)).all()
             for mr in mr_matches:
                 bifs = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
                 pr_ids = [b.prid for b in bifs if b.prid]
@@ -1240,8 +1239,8 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             total_parcel_qty += rec_qty
             uom = it.get("uom") or (pi_match.uom if pi_match else "PCS")
 
-            target_qty_str = f"{pi_match.qty:g} {uom}" if pi_match and pi_match.qty is not None else "-"
-            cum_qty_str = f"{pi_match.completed_qty:g} {uom}" if pi_match and pi_match.completed_qty is not None else f"{rec_qty:g} {uom}"
+            target_qty_str = f"{float(pi_match.qty):g} {uom}" if pi_match and pi_match.qty is not None else "-"
+            cum_qty_str = f"{float(pi_match.completed_qty):g} {uom}" if pi_match and pi_match.completed_qty is not None else f"{rec_qty:g} {uom}"
 
             bal_str = "-"
             if pi_match and pi_match.qty is not None:
@@ -1277,13 +1276,49 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
         plan_url = f"{base_url}/worker-task-master/job-work-plan/{first_plan.id}" if first_plan else f"{base_url}/worker-task-master/job-work-plan"
         gate_entry_url = f"{base_url}/procurement/process"
 
-        # Action Required banner for Bhuvi
+        # Action Required / Status banner for Bhuvi, Preksha & Inventory Team
+        mat_label = str(entry.material_type or "3: Job Work FG")
         if entry.is_qc_required is True:
-            routing_status_badge = '<span style="background-color: #fef3c7; color: #92400e; padding: 3px 10px; border-radius: 9999px; font-weight: 700; font-size: 11px;">Current: Routed to QC</span>'
+            routing_status_badge = f'<span style="background-color: #dcfce7; color: #166534; padding: 3px 10px; border-radius: 9999px; font-weight: 700; font-size: 11px;">{mat_label} &bull; Routed to QC</span>'
+            status_box_html = f"""
+                <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-left: 5px solid #16a34a; padding: 14px 16px; border-radius: 6px; margin: 18px 0;">
+                    <h4 style="margin: 0 0 6px 0; color: #15803d; font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em;">
+                        &#10003; [ROUTED TO QC] &bull; {mat_label}
+                    </h4>
+                    <p style="margin: 0; color: #166534; font-size: 13px; line-height: 1.5;">
+                        This parcel has completed physical identification, been classified as <b>{mat_label}</b>, and automatically routed to the <b>QC Pending Tab</b> for inspection.
+                    </p>
+                </div>
+            """
         elif entry.is_qc_required is False:
-            routing_status_badge = '<span style="background-color: #d1fae5; color: #065f46; padding: 3px 10px; border-radius: 9999px; font-weight: 700; font-size: 11px;">Current: QC Skipped</span>'
+            routing_status_badge = f'<span style="background-color: #d1fae5; color: #065f46; padding: 3px 10px; border-radius: 9999px; font-weight: 700; font-size: 11px;">{mat_label} &bull; QC Skipped</span>'
+            status_box_html = f"""
+                <div style="background-color: #f0f9ff; border: 1px solid #bae6fd; border-left: 5px solid #0284c7; padding: 14px 16px; border-radius: 6px; margin: 18px 0;">
+                    <h4 style="margin: 0 0 6px 0; color: #0369a1; font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em;">
+                        [QC SKIPPED] &bull; {mat_label}
+                    </h4>
+                    <p style="margin: 0; color: #075985; font-size: 13px; line-height: 1.5;">
+                        This parcel has bypassed QC and moved directly to Purchase Booking / Receipt Approval.
+                    </p>
+                </div>
+            """
         else:
             routing_status_badge = '<span style="background-color: #fee2e2; color: #991b1b; padding: 3px 10px; border-radius: 9999px; font-weight: 700; font-size: 11px;">Current: Pending QC Routing Decision</span>'
+            status_box_html = f"""
+                <div style="background-color: #fefce8; border: 1px solid #fef08a; border-left: 5px solid #eab308; padding: 14px 16px; border-radius: 6px; margin: 18px 0;">
+                    <h4 style="margin: 0 0 6px 0; color: #854d0e; font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em;">
+                        [ACTION REQUIRED] {action_names} - QC vs Skip Decision
+                    </h4>
+                    <p style="margin: 0; color: #713f12; font-size: 13px; line-height: 1.5;">
+                        Since multiple parcels / gate entries arrive for the same vendor and PO, please review this specific parcel's items and select the <b>Quality Control Routing</b>:
+                    </p>
+                    <ul style="margin: 6px 0 0 0; padding-left: 20px; color: #713f12; font-size: 13px;">
+                        <li><b>Route to QC</b> &mdash; if this batch requires physical QC inspection before acceptance.</li>
+                        <li><b>Skip QC</b> &mdash; if pre-approved and can bypass QC directly to Purchase Booking.</li>
+                        <li><b>Material Classification</b> &mdash; set Job Work FG (Vinculum Stock) vs Job Work SFG (Production Floor).</li>
+                    </ul>
+                </div>
+            """
 
         # Determine location (from GateEntry or candidate plan)
         entry_location = (entry.location or (first_plan.location if first_plan else "") or "Ahmedabad").strip()
@@ -1303,9 +1338,10 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
                 "preksha@hairdramacompany.com",
                 "bhuvi@hairdramacompany.com",
                 "utsav@hairdramacompany.com",
+                "inv.ahmd@hairdramacompany.com",
             ]
-            action_names = "Preksha & Bhuvi"
-            greeting_names = "Preksha &amp; Bhuvi"
+            action_names = "Preksha, Bhuvi & Inventory Team"
+            greeting_names = "Preksha, Bhuvi, Utsav &amp; Inventory Team"
             loc_label = "Ahmedabad"
 
         cc_list = []
@@ -1342,20 +1378,8 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
                     A parcel has just arrived and completed <b>Physical Parcel Identification</b> at the {loc_label} factory gate for Job Work vendor <b>{vendor_name}</b> under PO <b>{po_number}</b>.
                 </p>
 
-                <!-- Action Required Box -->
-                <div style="background-color: #fefce8; border: 1px solid #fef08a; border-left: 5px solid #eab308; padding: 14px 16px; border-radius: 6px; margin: 18px 0;">
-                    <h4 style="margin: 0 0 6px 0; color: #854d0e; font-size: 14px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.03em;">
-                        [ACTION REQUIRED] {action_names} - QC vs Skip Decision
-                    </h4>
-                    <p style="margin: 0; color: #713f12; font-size: 13px; line-height: 1.5;">
-                        Since multiple parcels / gate entries arrive for the same vendor and PO, please review this specific parcel's items and select the <b>Quality Control Routing</b>:
-                    </p>
-                    <ul style="margin: 6px 0 0 0; padding-left: 20px; color: #713f12; font-size: 13px;">
-                        <li><b>Route to QC</b> &mdash; if this batch requires physical QC inspection before acceptance.</li>
-                        <li><b>Skip QC</b> &mdash; if pre-approved and can bypass QC directly to Purchase Booking.</li>
-                        <li><b>Material Classification</b> &mdash; set Job Work FG (Vinculum Stock) vs Job Work SFG (Production Floor).</li>
-                    </ul>
-                </div>
+                <!-- Status / Action Box -->
+                {status_box_html}
 
                 <!-- Shipment Metadata Card -->
                 <table style="border-collapse: collapse; width: 100%; margin: 16px 0; background-color: #f8fafc; border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0; font-size: 13px;">

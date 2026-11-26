@@ -298,6 +298,7 @@ def create(user_id, user_role):
                         )
 
             seen_skus = set()
+            initial_bom_events = []
             for item in bombing_data:
                 comp_sku = item.get("sku")
                 if not comp_sku:
@@ -366,6 +367,27 @@ def create(user_id, user_role):
                     created_at=get_ist_now(),
                 )
                 db.session.add(bom_material)
+
+                initial_bom_events.append({
+                    "parent_id": product.id,
+                    "parent_sku": product.sku,
+                    "component_id": comp_product.id,
+                    "component_sku": comp_product.sku,
+                    "component_name": comp_product.name,
+                    "action": "CREATED",
+                    "action_source": "Product Master Create",
+                    "performed_by": user_id,
+                    "new_data": {
+                        "qty_per_unit": qty,
+                        "uom": uom,
+                        "level": level_val,
+                    },
+                    "remarks": "Initial BOM configured during Product Creation",
+                })
+
+            if initial_bom_events:
+                from core.libs.bom_history import record_bom_events_bulk
+                record_bom_events_bulk(initial_bom_events)
 
             product.is_bom_approved = True
             product.bom_approved_by = user_id
@@ -699,10 +721,17 @@ def transfer_to_commercial(user_id, user_role):
             400,
         )
 
+    if not product.category:
+        return APIResponse.respond(
+            {"message": "Product category is required to generate commercial SKU sequence."},
+            400,
+        )
+
     try:
         from core.models.product.category_sequence import CategorySequence
         from core.models.product.main_product_type import MainProductType
         from core.models.product.category.category import productCategory
+        from core.models.product.BOMMaterial import BOMMaterial
 
         commercial_type = MainProductType.get_by_id(2)
         if not commercial_type:
@@ -727,118 +756,307 @@ def transfer_to_commercial(user_id, user_role):
         )
 
         transferred_skus = []
-        visited = set()
+        cloned_product_map = {}
 
-        def transfer_product(p, shared_seq=None):
-            if p.id in visited:
-                return
-            visited.add(p.id)
+        def clone_product_as_commercial(source_p, new_sku, is_main):
+            now_time = helpers.get_ist_now()
 
-            # Check if it is a sample or customization
+            skip_cols = {
+                "id",
+                "sku",
+                "main_product_type_id",
+                "barcode",
+                "fnsku",
+                "asin",
+                "blinkit_item_code",
+                "swiggy_item_code",
+                "myntra_sjit_style_id",
+                "myntra_style_id",
+                "nykaa_style_id",
+                "nykaa_fashion_style_id",
+                "created_at",
+                "created_by",
+                "updated_at",
+                "updated_by",
+                "is_product_approved",
+                "approved_by_id",
+                "approved_at",
+                "requires_barcode_sku",
+                "created_in_vinculum",
+                "created_in_tally",
+                "remark",
+            }
+
+            new_p = Product()
+            for col in Product.__table__.columns:
+                if col.name not in skip_cols:
+                    setattr(new_p, col.name, getattr(source_p, col.name))
+
+            new_p.sku = new_sku
+            new_p.main_product_type_id = 2
+            new_p.barcode = None
+            new_p.created_in_vinculum = False
+            new_p.created_in_tally = False
+            new_p.created_by = user_id
+            new_p.updated_by = user_id
+            new_p.created_at = now_time
+            new_p.updated_at = now_time
+
+            # Preserve reference to source product in remark
+            orig_remark = source_p.remark or ""
+            ref_note = f"Created from {source_type_name} SKU: {source_p.sku}"
+            new_p.remark = (
+                f"{ref_note}. {orig_remark}".strip() if orig_remark else ref_note
+            )
+
+            if is_main:
+                new_p.is_product_approved = False
+                new_p.approved_by_id = None
+                new_p.approved_at = None
+                new_p.requires_barcode_sku = True
+            else:
+                new_p.is_product_approved = True
+                new_p.approved_by_id = user_id
+                new_p.approved_at = now_time
+                new_p.requires_barcode_sku = False
+
+            db.session.add(new_p)
+            db.session.flush()
+
+            # Copy M2M relationships
+            # 1. Procurement types
+            if hasattr(source_p, "procurement_type_links"):
+                from core.models.product.procurement_type import (
+                    ProductProcurementType,
+                )
+
+                for ptl in source_p.procurement_type_links:
+                    db.session.add(
+                        ProductProcurementType(
+                            product_id=new_p.id,
+                            procurement_type_id=ptl.procurement_type_id,
+                        )
+                    )
+
+            # 2. Preferred vendors
+            if hasattr(source_p, "preferred_vendor_links"):
+                from core.models.product.product import ProductPreferredVendor
+
+                for pvl in source_p.preferred_vendor_links:
+                    db.session.add(
+                        ProductPreferredVendor(
+                            product_id=new_p.id,
+                            vendor_id=pvl.vendor_id,
+                        )
+                    )
+
+            # 3. Tags
+            if hasattr(source_p, "tag_links"):
+                from core.models.product.product import ProductTag
+
+                for tl in source_p.tag_links:
+                    db.session.add(
+                        ProductTag(
+                            product_id=new_p.id,
+                            tag_id=tl.tag_id,
+                        )
+                    )
+
+            # 4. Fabrics
+            if hasattr(source_p, "fabric_links"):
+                from core.models.product.product import ProductFabric
+
+                for fl in source_p.fabric_links:
+                    db.session.add(
+                        ProductFabric(
+                            product_id=new_p.id,
+                            fabric_id=fl.fabric_id,
+                        )
+                    )
+
+            # 5. Packaging
+            if hasattr(source_p, "packaging_materials"):
+                from core.models.product.product import ProductPackaging
+
+                for pkg in source_p.packaging_materials:
+                    db.session.add(
+                        ProductPackaging(
+                            parent_product_id=new_p.id,
+                            packaging_sku_id=pkg.packaging_sku_id,
+                            channel=pkg.channel,
+                            quantity=pkg.quantity,
+                        )
+                    )
+
+            return new_p
+
+        def create_commercial_from_product(p, is_main=False, shared_seq=None):
+            if p.id in cloned_product_map:
+                return cloned_product_map[p.id], shared_seq
+
+            # Only sample or customization are cloned to commercial
             if p.main_product_type_id not in (3, 7):
-                return
+                return p, shared_seq
 
             old_sku = p.sku
             category_id = p.category
-            if category_id:
-                category = productCategory.get_by_id(category_id)
-                if category:
-                    if shared_seq is None:
-                        seq_record = CategorySequence.get_sequence(category_id, 2)
-                        next_seq = seq_record.last_sequence + 1
-                        seq_record.last_sequence = next_seq
-                        shared_seq = next_seq
-                    else:
-                        next_seq = shared_seq
+            if not category_id:
+                return None, shared_seq
 
-                    cat_code = category.three_letter_code or (
-                        category.code[:3].upper() if category.code else "XXX"
+            category = productCategory.get_by_id(category_id)
+            if not category:
+                return None, shared_seq
+
+            if shared_seq is None:
+                seq_record = CategorySequence.get_sequence(category_id, 2)
+                next_seq = seq_record.last_sequence + 1
+                seq_record.last_sequence = next_seq
+                shared_seq = next_seq
+            else:
+                next_seq = shared_seq
+
+            cat_code = category.three_letter_code or (
+                category.code[:3].upper() if category.code else "XXX"
+            )
+
+            old_prefix_part = (
+                old_sku.split("-")[0] if "-" in old_sku else old_sku
+            )
+
+            target_prefix = (
+                customization_prefix
+                if p.main_product_type_id == 3
+                else sample_prefix
+            )
+
+            # Safely remove the sample/customization prefix from the string before the category code
+            # to handle cases like MSEBND -> MEBND (where 'S' is in the middle of the prefix)
+            # or CBND -> BND, ECCLP -> ECLP, MCEBND -> MEBND
+            if cat_code in old_prefix_part:
+                pre_cat, post_cat = old_prefix_part.split(cat_code, 1)
+                if target_prefix and target_prefix in pre_cat:
+                    pre_cat = pre_cat.replace(target_prefix, "", 1)
+                new_prefix_part = pre_cat + cat_code + post_cat
+            else:
+                if target_prefix and target_prefix in old_prefix_part:
+                    new_prefix_part = old_prefix_part.replace(
+                        target_prefix, "", 1
                     )
+                else:
+                    new_prefix_part = old_prefix_part
 
-                    old_prefix_part = (
-                        old_sku.split("-")[0] if "-" in old_sku else old_sku
-                    )
+            new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
 
-                    target_prefix = (
-                        customization_prefix
-                        if p.main_product_type_id == 3
-                        else sample_prefix
-                    )
+            # Ensure generated new_sku does not collide with existing SKUs
+            while Product.get_by_sku(new_sku):
+                next_seq += 1
+                seq_record = CategorySequence.get_sequence(category_id, 2)
+                seq_record.last_sequence = next_seq
+                shared_seq = next_seq
+                new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
 
-                    # Safely remove the sample/customization prefix from the string before the category code
-                    # to handle cases like MSEBND -> MEBND (where 'S' is in the middle of the prefix)
-                    # or CBND -> BND, ECCLP -> ECLP, MCEBND -> MEBND
-                    if cat_code in old_prefix_part:
-                        pre_cat, post_cat = old_prefix_part.split(cat_code, 1)
-                        if target_prefix and target_prefix in pre_cat:
-                            pre_cat = pre_cat.replace(target_prefix, "", 1)
-                        new_prefix_part = pre_cat + cat_code + post_cat
-                    else:
-                        if target_prefix and target_prefix in old_prefix_part:
-                            new_prefix_part = old_prefix_part.replace(
-                                target_prefix, "", 1
-                            )
-                        else:
-                            new_prefix_part = old_prefix_part
+            # Clone the product row as a new Commercial product
+            new_p = clone_product_as_commercial(
+                source_p=p,
+                new_sku=new_sku,
+                is_main=is_main,
+            )
+            cloned_product_map[p.id] = new_p
+            transferred_skus.append((old_sku, new_sku))
 
-                    new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
-
-                    # Ensure generated new_sku does not collide with existing SKUs
-                    while Product.get_by_sku(new_sku):
-                        next_seq += 1
-                        seq_record = CategorySequence.get_sequence(category_id, 2)
-                        seq_record.last_sequence = next_seq
-                        shared_seq = next_seq
-                        new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
-
-                    p.sku = new_sku
-                    p.main_product_type_id = 2
-
-                    # Reset Approval
-                    if p.id != product_id:
-                        # It is a BOM component (SFG), so automatically approve it
-                        p.is_product_approved = True
-                        p.approved_by_id = user_id
-                        import datetime
-
-                        p.approved_at = datetime.datetime.utcnow()
-                        p.updated_by = user_id
-                    else:
-                        # Main product requires manual approval and barcode
-                        p.is_product_approved = False
-                        p.approved_by_id = None
-                        p.approved_at = None
-                        p.updated_by = user_id
-                        p.requires_barcode_sku = True
-
-                    transferred_skus.append((old_sku, new_sku))
-
-            # Check BOM recursively
+            # Recursively copy/clone BOMs for this product
             boms = BOMMaterial.query.filter_by(parent_id=p.id).all()
             for bom in boms:
                 comp = bom.component
-                if comp and comp.main_product_type_id in (3, 7):
-                    transfer_product(comp, shared_seq)
+                if not comp:
+                    continue
 
-        transfer_product(product)
+                if comp.main_product_type_id in (3, 7):
+                    # Child component is a Sample/Customization SFG -> recursively clone as commercial!
+                    new_comp, shared_seq = create_commercial_from_product(
+                        comp, is_main=False, shared_seq=shared_seq
+                    )
+                    if new_comp:
+                        new_bom = BOMMaterial(
+                            parent_id=new_p.id,
+                            component_id=new_comp.id,
+                            qty_per_unit=bom.qty_per_unit,
+                            uom=bom.uom,
+                            level=bom.level,
+                            created_by=user_id,
+                            created_at=helpers.get_ist_now(),
+                        )
+                        db.session.add(new_bom)
+                else:
+                    # Child component is Raw Material or existing Commercial -> link directly!
+                    new_bom = BOMMaterial(
+                        parent_id=new_p.id,
+                        component_id=comp.id,
+                        qty_per_unit=bom.qty_per_unit,
+                        uom=bom.uom,
+                        level=bom.level,
+                        created_by=user_id,
+                        created_at=helpers.get_ist_now(),
+                    )
+                    db.session.add(new_bom)
+
+            if boms:
+                new_p.has_bom = True
+                new_p.is_bom_approved = True
+                new_p.bom_approved_by = user_id
+                new_p.bom_approved_at = helpers.get_ist_now()
+
+            return new_p, shared_seq
+
+        new_main_product, _ = create_commercial_from_product(
+            product, is_main=True, shared_seq=None
+        )
+
+        if not new_main_product:
+            db.session.rollback()
+            return APIResponse.respond(
+                {"message": "Failed to create commercial product from source product."},
+                500,
+            )
 
         db.session.commit()
         cache.clear()
 
-        # Send mail
-        from core.libs.product_email import send_product_transfer_notification
+        # Approval events tracking
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
 
-        send_product_transfer_notification(
-            transferred_skus, user_id, source_type=source_type_name
-        )
+            track_product_approval_events(new_main_product, user_id)
+        except Exception as track_err:
+            print(f"Tracking error: {str(track_err)}")
+
+        # Send mail notifications
+        try:
+            from core.libs.product_email import send_product_transfer_notification
+
+            send_product_transfer_notification(
+                transferred_skus, user_id, source_type=source_type_name
+            )
+
+            from core.libs.product_email import send_smart_product_notification
+
+            send_smart_product_notification(new_main_product.id, is_creation=True)
+        except Exception as mail_err:
+            import logging
+
+            logging.error(f"Transfer mail trigger error: {str(mail_err)}")
 
         from .schemas import product_schema
 
         return APIResponse.respond(
             {
-                "message": "Successfully transferred to Commercial",
+                "message": f"Successfully created Commercial SKU from {source_type_name}",
                 "transferred": [{"old": t[0], "new": t[1]} for t in transferred_skus],
-                "product": product_schema.dump(product),
+                "product": product_schema.dump(new_main_product),
+                "new_product_id": new_main_product.id,
+                "new_sku": new_main_product.sku,
+                "source_product_id": product.id,
+                "source_sku": product.sku,
             },
             200,
         )
@@ -857,6 +1075,24 @@ def delete(user_id, user_role):
     try:
         if not product:
             return APIResponse.respond({"message": "Product does not exist"}, 403)
+
+        # Audit if this product is used as a component in any parent BOMs
+        component_usages = BOMMaterial.query.filter_by(component_id=product.id).all()
+        if component_usages:
+            from core.libs.bom_history import record_bom_event
+            for bm in component_usages:
+                record_bom_event(
+                    parent_id=bm.parent_id,
+                    component_id=product.id,
+                    component_sku=product.sku,
+                    component_name=product.name,
+                    action="DELETED",
+                    action_source="Component Product Deleted from Product Master",
+                    performed_by=user_id,
+                    old_data={"qty_per_unit": bm.qty_per_unit, "uom": bm.uom, "level": bm.level},
+                    remarks=f"Component product '{product.sku}' was deleted from Product Master",
+                )
+
         db.session.delete(product)
         db.session.commit()
         cache.clear()
