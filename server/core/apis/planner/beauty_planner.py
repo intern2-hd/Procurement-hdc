@@ -1212,6 +1212,7 @@ def get_planner_sku_details(user_id, user_role):
                     "image_url": safe_image_url(p.image_url),
                     "available_qty": p.available_stock or 0,
                     "in_assembly_qty": bundle_in_assembly,
+                    "committed_qty": float(bundle_in_assembly),
                     "calculated_available_qty": calc_qty,
                     "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
                     "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
@@ -1336,6 +1337,7 @@ def get_planner_sku_details(user_id, user_role):
                     "image_url": safe_image_url(p.image_url),
                     "available_qty": p.available_stock or 0,
                     "in_assembly_qty": ticket_pending_by_sku.get(p.sku, 0.0),
+                    "committed_qty": float(ticket_pending_by_sku.get(p.sku, 0.0)),
                     "calculated_available_qty": max(0.0, float(p.available_stock or 0)),
                     "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
                     "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
@@ -1356,8 +1358,10 @@ def get_planner_sku_details(user_id, user_role):
                 "name": p.name,
                 "image_url": safe_image_url(p.image_url),
                 "available_qty": p.available_stock or 0,
-                "in_assembly_qty": open_po_by_sku.get(p.sku, 0.0)
-                + pr_pending_by_sku.get(p.sku, 0.0),
+                "in_assembly_qty": 0,
+                "committed_qty": float(
+                    open_po_by_sku.get(p.sku, 0.0) + pr_pending_by_sku.get(p.sku, 0.0)
+                ),
                 "calculated_available_qty": max(0.0, float(p.available_stock or 0)),
                 "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
                 "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
@@ -2021,7 +2025,7 @@ def get_inventory_readiness(user_id, user_role):
     def _evaluate_item(sku, product_obj, demand_map, category):
         target_qty = demand_map.get(target_month, 0.0)
         avail = max(0.0, float(getattr(product_obj, "available_stock", 0) or 0))
-        committed = float(_committed_for(sku))
+        committed = max(0.0, float(_committed_for(sku) or 0.0))
 
         prior_consumed = 0.0
         for pm in prior_months:

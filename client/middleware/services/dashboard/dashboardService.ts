@@ -98,6 +98,7 @@ export interface BundleProduct {
   image_url: string | null;
   available_qty: number; // Available stock of the bundle itself (Product.available_stock)
   in_assembly_qty?: number; // In assembly process qty (open Assembling tickets)
+  committed_qty?: number; // In-transit pipeline (open production tickets for in-house, open PO + PR for procured, open assembling for bundles)
 
   // The calculated field is crucial
   calculated_available_qty: number; // Max number of bundles that can be assembled
