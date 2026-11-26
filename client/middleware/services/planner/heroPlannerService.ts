@@ -484,6 +484,7 @@ export interface TemplateMonthItem {
   target_revision: number;
   sku_count: number;
   is_current_month: boolean;
+  is_new_month?: boolean;
 }
 
 export interface TemplateMonthsResponse {

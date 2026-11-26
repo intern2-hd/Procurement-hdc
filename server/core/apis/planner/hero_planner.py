@@ -402,20 +402,64 @@ def _bulk_upsert_hero(payload):
         db.session.execute(stmt)
 
 
+def _floor_int_qty(val):
+    """
+    Parse a quantity value, always taking the floor integer value as float.
+    E.g. 4.6 -> 4.0, 10.9 -> 10.0, 0.9 -> 0.0, '5.8' -> 5.0
+    """
+    if val is None or str(val).strip().lower() in ["nan", "none", "null", ""]:
+        return 0.0
+    try:
+        f_val = float(str(val).strip())
+        return float(math.floor(f_val))
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _format_date_dd_mm_yyyy(d):
+    """
+    Format any date, datetime, or string strictly into DD-MM-YYYY without time.
+    E.g. date(2026, 11, 20) -> "20-11-2026", "2026-11-20 00:00:00" -> "20-11-2026".
+    """
+    if not d:
+        return ""
+    from datetime import datetime, date
+
+    if isinstance(d, (datetime, date)):
+        return d.strftime("%d-%m-%Y")
+    s = str(d).strip()
+    if " " in s:
+        s = s.split()[0].strip()
+    if "T" in s:
+        s = s.split("T")[0].strip()
+    if ":" in s:
+        s = s.replace(":", "-")
+    m_iso = re.match(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$", s)
+    if m_iso:
+        yyyy, mm, dd = m_iso.groups()
+        return f"{int(dd):02d}-{int(mm):02d}-{yyyy}"
+    m_dmy = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$", s)
+    if m_dmy:
+        dd, mm, yyyy = m_dmy.groups()
+        return f"{int(dd):02d}-{int(mm):02d}-{yyyy}"
+    return s
+
+
 def _parse_all_ready_dates(val):
     """
     Parse a string or date object into a list of datetime.date objects.
     Enforces Indian date format standard DD-MM-YYYY (e.g. 02-03-2026 is 2nd March 2026).
     Supports multiple comma-separated split dates (e.g. "15-03-2026, 30-03-2026").
+    Robustly handles time components like "20-11-2026 00:00:00", "20:11:2026 00:00:00", and colon separators.
     """
     if not val or str(val).strip().lower() in ["nan", "none", "null", ""]:
         return []
-    from datetime import datetime, timedelta, date, date
+    from datetime import datetime, date
 
-    if isinstance(val, date):
-        return [val]
     if isinstance(val, datetime):
         return [val.date()]
+    if isinstance(val, date):
+        return [val]
 
     val_str = str(val).strip()
     tokens = [t.strip() for t in val_str.split(",") if t.strip()]
@@ -432,13 +476,25 @@ def _parse_all_ready_dates(val):
     ]
 
     for token in tokens:
+        t_clean = token.strip()
+        # Discard time component if present, e.g. "20-11-2026 00:00:00" -> "20-11-2026"
+        if " " in t_clean:
+            t_clean = t_clean.split()[0].strip()
+        if "T" in t_clean:
+            t_clean = t_clean.split("T")[0].strip()
+
+        # Handle colon-separated date parts like "20:11:2026" or "2026:11:20"
+        if ":" in t_clean:
+            t_clean = t_clean.replace(":", "-")
+
         d_obj = None
         for fmt in date_formats:
             try:
-                d_obj = datetime.strptime(token, fmt).date()
+                d_obj = datetime.strptime(t_clean, fmt).date()
                 break
             except ValueError:
                 continue
+
         if d_obj:
             parsed_dates.append(d_obj)
 
@@ -1005,8 +1061,8 @@ def save_hero_targets(user_id, user_role):
         r_date_val = t.get("ready_by_date")
         sku_val = t.get("sku")
         ch_val = t.get("channel")
-        sqty = float(t.get("sales_qty", 0))
-        iqty = float(t.get("inventory_qty", 0))
+        sqty = _floor_int_qty(t.get("sales_qty", 0))
+        iqty = _floor_int_qty(t.get("inventory_qty", 0))
 
         asp_raw = t.get("asp")
         try:
@@ -1108,8 +1164,8 @@ def save_hero_targets(user_id, user_role):
     for t in targets:
         sku = t.get("sku")
         channel = t.get("channel")
-        sqty = float(t.get("sales_qty", 0))
-        iqty = float(t.get("inventory_qty", 0))
+        sqty = _floor_int_qty(t.get("sales_qty", 0))
+        iqty = _floor_int_qty(t.get("inventory_qty", 0))
         asp_val = float(t.get("asp", 0))
         priority_str = t.get("priority", "NORMAL")
         r_date_val = t.get("ready_by_date")
@@ -1840,8 +1896,38 @@ def get_template_months(user_id, user_role):
                     "target_revision": target_rev,
                     "sku_count": sku_count,
                     "is_current_month": (m == cur_m),
+                    "is_new_month": False,
                 }
             )
+
+        # Append next upcoming month as "New Month" (starting at Revision 0)
+        if eligible_months:
+            highest_m = max(eligible_months)
+            try:
+                h_year, h_month = map(int, highest_m.split("-"))
+                if h_month == 12:
+                    next_m_str = f"{h_year + 1:04d}-01"
+                else:
+                    next_m_str = f"{h_year:04d}-{h_month + 1:02d}"
+                next_dt = datetime.strptime(next_m_str, "%Y-%m")
+                next_m_name = next_dt.strftime("%B %Y")
+            except Exception:
+                next_m_str = ""
+                next_m_name = ""
+
+            if next_m_str:
+                result.append(
+                    {
+                        "month": next_m_str,
+                        "month_name": next_m_name,
+                        "latest_revision": 0,
+                        "is_locked": False,
+                        "target_revision": 0,
+                        "sku_count": 0,
+                        "is_current_month": False,
+                        "is_new_month": True,
+                    }
+                )
 
         return APIResponse.respond({"months": result}, 200)
     except Exception as e:
@@ -1953,7 +2039,7 @@ def download_hero_targets_template(user_id, user_role):
 
                     dates = sorted(rd_map.get((sku, ch), []))
                     rd_str = (
-                        ", ".join(d.strftime("%d-%m-%Y") for d in dates)
+                        ", ".join(_format_date_dd_mm_yyyy(d) for d in dates)
                         if dates
                         else ""
                     )
@@ -1987,33 +2073,22 @@ def download_hero_targets_template(user_id, user_role):
                     row.extend([inv_str, sales_str, prio, rd_str, asp_str])
                 all_rows.append(row)
         else:
-            # If no targets exist for this month yet, populate with active candidate SKUs
-            active_products = (
-                db.session.query(Product.sku, Product.asp)
-                .filter(
-                    (Product.type == TypeEnum.finished_goods)
-                    | (Product.is_bundle == True)
-                )
-                .filter(Product.status == ProductStatusEnum.active)
-                .order_by(Product.sku)
-                .all()
+            # For new month (or months with no targets yet), provide only the sample SKU row demonstrating system format
+            sample_m_parts = m.split("-")
+            sample_dd_mm_yyyy = (
+                f"15-{sample_m_parts[1]}-{sample_m_parts[0]}"
+                if len(sample_m_parts) == 2
+                else "15-11-2026"
             )
-            if active_products:
-                for p in active_products:
-                    asp_val = float(p.asp or 0)
-                    asp_str = (
-                        str(int(asp_val)) if asp_val.is_integer() else str(asp_val)
-                    )
-                    row = [p.sku, m, str(target_rev)]
-                    for _ in HERO_CHANNELS:
-                        row.extend(["0", "0", "NORMAL", "", asp_str])
-                    all_rows.append(row)
-            else:
-                # Sample row fallback
-                row = ["HDC-EXAMPLE-001", m, str(target_rev)]
-                for _ in HERO_CHANNELS:
-                    row.extend(["0", "0", "NORMAL", "", "0"])
-                all_rows.append(row)
+            sample_row = ["SAMPLE-SKU-001", m, str(target_rev)]
+            for ch in HERO_CHANNELS:
+                if ch == "Shopify":
+                    sample_row.extend(["100", "100", "HERO", sample_dd_mm_yyyy, "499"])
+                elif ch == "Blinkit":
+                    sample_row.extend(["50", "50", "NORMAL", sample_dd_mm_yyyy, "499"])
+                else:
+                    sample_row.extend(["0", "0", "NORMAL", "", "499"])
+            all_rows.append(sample_row)
 
     out = StringIO()
     writer = csv.writer(out)
@@ -2135,18 +2210,12 @@ def bulk_upload_hero_targets(user_id, user_role):
             ).strip()
 
             if raw_sales and raw_sales.lower() != "nan":
-                try:
-                    if float(raw_sales) > 0:
-                        return True
-                except ValueError:
-                    pass
+                if _floor_int_qty(raw_sales) > 0:
+                    return True
 
             if raw_inv and raw_inv.lower() != "nan":
-                try:
-                    if float(raw_inv) > 0:
-                        return True
-                except ValueError:
-                    pass
+                if _floor_int_qty(raw_inv) > 0:
+                    return True
 
             if raw_rd and raw_rd.lower() != "nan":
                 return True
@@ -2165,11 +2234,12 @@ def bulk_upload_hero_targets(user_id, user_role):
             200,
         )
 
-    # Uppercase the SKUs from the actionable rows in the file
+    # Uppercase the SKUs from the actionable rows in the file, ignoring sample template rows
     skus_in_file = [
         str(x).strip().upper()
         for x in df["sku"].dropna().unique().tolist()
         if str(x).strip()
+        and not str(x).strip().upper().startswith(("SAMPLE", "EXAMPLE"))
     ]
 
     from core.models.product.product import Product, ProductStatusEnum
@@ -2256,6 +2326,9 @@ def bulk_upload_hero_targets(user_id, user_role):
         if not sku and not month:
             continue
 
+        if sku.startswith(("SAMPLE", "EXAMPLE")):
+            continue
+
         if not sku or not month:
             validation_errors.append(f"Row {idx + 2}: SKU and Month are required.")
             continue
@@ -2325,12 +2398,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                 row.get(f"{ch_lower}_sales") or row.get(ch_lower) or ""
             ).strip()
             raw_asp = str(row.get(f"{ch_lower}_asp") or "").strip()
-            sqty = 0.0
-            if raw_sales and raw_sales.lower() != "nan":
-                try:
-                    sqty = float(raw_sales)
-                except ValueError:
-                    sqty = 0.0
+            sqty = _floor_int_qty(raw_sales)
 
             # Guard: validate ASP > 0 when sales target is set (> 0)
             if sqty > 0:
@@ -2349,12 +2417,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                     )
 
             raw_inv = str(row.get(f"{ch_lower}_inventory") or "").strip()
-            new_iqty = 0.0
-            if raw_inv and raw_inv.lower() != "nan":
-                try:
-                    new_iqty = float(raw_inv)
-                except ValueError:
-                    new_iqty = 0.0
+            new_iqty = _floor_int_qty(raw_inv)
             old_target = existing_target_map.get((month, rev_val, sku, ch))
             if not old_target and rev_val > 0:
                 old_target = existing_target_map.get((month, rev_val - 1, sku, ch))
@@ -2492,6 +2555,9 @@ def bulk_upload_hero_targets(user_id, user_role):
         if not sku or not month:
             continue
 
+        if sku.startswith(("SAMPLE", "EXAMPLE")):
+            continue
+
         rev_val = int(float(rev_raw)) if rev_raw and rev_raw.lower() != "nan" else 0
         asp = asp_map.get(sku, 0)
         row_had_value = False
@@ -2523,13 +2589,9 @@ def bulk_upload_hero_targets(user_id, user_role):
             ):
                 continue
 
-            sqty = 0.0
-            iqty = 0.0
+            sqty = _floor_int_qty(raw_sales)
+            iqty = _floor_int_qty(raw_inv)
             ch_asp = 0.0
-            if raw_sales and raw_sales.lower() != "nan":
-                sqty = float(raw_sales)
-            if raw_inv and raw_inv.lower() != "nan":
-                iqty = float(raw_inv)
             if raw_asp and raw_asp.lower() != "nan":
                 try:
                     ch_asp = float(raw_asp)
@@ -2933,11 +2995,21 @@ def get_hero_planning(user_id, user_role):
             r.alloc_qty or 0
         )
 
-    # 3. Fetch unallocated bucket balance
+    # 3. Fetch unallocated bucket balance & opening snapshots
+    from core.models.planner.hero_sku_targets import HeroMonthlySnapshot
+
     unalloc_rows = db.session.query(
         HeroAllocationBucket.sku, HeroAllocationBucket.unallocated_qty
     ).all()
     direct_unalloc_map = {r.sku: float(r.unallocated_qty or 0) for r in unalloc_rows}
+
+    base_month = min(selected_months)
+    snapshot_rows = (
+        db.session.query(HeroMonthlySnapshot.sku, HeroMonthlySnapshot.captured_stock)
+        .filter(HeroMonthlySnapshot.month == base_month)
+        .all()
+    )
+    snapshot_map = {r.sku: float(r.captured_stock or 0) for r in snapshot_rows}
 
     # 4. Ready dates lookup for selected_months
     rd_query = (
@@ -3310,6 +3382,13 @@ def get_hero_planning(user_id, user_role):
     product_id_to_sku = {p.id: p.sku for p in product_map.values()}
     product_ids = list(product_id_to_sku.keys())
 
+    # Batch-fetch godown stock across Gujarat, Manufacturing Unit Ahmedabad, and Assembly Unit Ahmedabad
+    godown_stock_by_pid, godown_breakdown_by_pid = (
+        _fetch_positive_godown_stock_by_product_ids(product_ids)
+    )
+    if has_request_context():
+        g._godown_stock_cache = copy.copy(godown_stock_by_pid)
+
     # 6. Fetch procurement types
     from core.models.product.product import ProductProcurementType, ProcurementType
 
@@ -3486,6 +3565,42 @@ def get_hero_planning(user_id, user_role):
         allocated_qty = item_data["total_allocated"]
         unallocated_qty = item_data["unallocated_qty"]
 
+        # Incorporate component's own physical warehouse stock into unallocated pool
+        if sku in snapshot_map:
+            own_stock = snapshot_map[sku]
+        else:
+            if p.type == TypeEnum.finished_goods:
+                own_stock = float(p.available_stock or 0.0)
+            else:
+                own_stock = float(godown_stock_by_pid.get(p.id, 0.0))
+
+        if own_stock > 0 and item_data.get("parent_bundle_skus"):
+            unallocated_qty = round(unallocated_qty + own_stock, 2)
+            item_data["unallocated_qty"] = unallocated_qty
+            bd = godown_breakdown_by_pid.get(p.id, {})
+            bd_text = []
+            if bd.get("gujarat", 0) > 0:
+                bd_text.append(f"Gujarat: {int(bd['gujarat']):,}")
+            if bd.get("manufacturing", 0) > 0:
+                bd_text.append(f"Mfg Unit: {int(bd['manufacturing']):,}")
+            if bd.get("assembly", 0) > 0:
+                bd_text.append(f"Assembly Unit: {int(bd['assembly']):,}")
+            loc_str = (
+                f"Godowns ({', '.join(bd_text)})" if bd_text else "Warehouse Godowns"
+            )
+
+            item_data.setdefault("unallocated_breakdown", []).insert(
+                0,
+                {
+                    "bundle_sku": "Godown Stock",
+                    "bundle_name": loc_str,
+                    "bom_qty": 1.0,
+                    "bundle_qty": round(own_stock, 2),
+                    "component_total": round(own_stock, 2),
+                    "godown_breakdown": bd,
+                },
+            )
+
         # Shortage = max(0, Target - Allocated - Unallocated - Committed)
         shortage_qty = max(
             0.0,
@@ -3565,6 +3680,16 @@ def get_hero_planning(user_id, user_role):
             "allocated_months": item_data["allocated_by_month"],
             "unallocated_qty": round(unallocated_qty, 2),
             "committed_qty": round(committed_qty, 2),
+            "live_stock": round(
+                (
+                    float(p.available_stock or 0.0)
+                    if p.type == TypeEnum.finished_goods
+                    else float(godown_stock_by_pid.get(p.id, 0.0))
+                ),
+                2,
+            ),
+            "godown_breakdown": godown_breakdown_by_pid.get(p.id, {}),
+            "vinculum_stock": float(p.available_stock or 0.0),
             "shortage_qty": shortage_qty,
             "net_required": shortage_qty,
             "plan_qty": shortage_qty,
@@ -3681,32 +3806,25 @@ def get_hero_planning(user_id, user_role):
             for r in open_pl_query
         }
 
-        # Godown Inventory for Manufacturing Unit Ahmedabad (In Production Area)
-        godown_prod_query = (
-            db.session.query(
-                GodownInventory.product_id,
-                func.sum(GodownInventory.qty).label("in_production_qty"),
-            )
-            .filter(GodownInventory.product_id.in_(rm_ids))
-            .filter(
-                GodownInventory.location.in_(
-                    ["Manufacturing Unit Ahmedabad", "Manufacturing Unit  Ahmedabad"]
-                )
-            )
-            .group_by(GodownInventory.product_id)
-            .all()
+        # Batch-fetch Godown Inventory across Gujarat, Manufacturing Unit Ahmedabad, and Assembly Unit Ahmedabad
+        rm_godown_stock, rm_godown_breakdown = (
+            _fetch_positive_godown_stock_by_product_ids(rm_ids)
         )
-        in_production_map = {
-            r.product_id: float(r.in_production_qty or 0) for r in godown_prod_query
-        }
 
         for rm_prod in rm_products:
             pl_data = pl_map.get(
                 rm_prod.id,
                 {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
             )
-            rm_in_prod = in_production_map.get(rm_prod.id, 0.0)
-            avail_stock = float(rm_prod.available_stock or 0)
+            # Use snapshot baseline if available, else sum of positive godowns
+            if rm_prod.sku in snapshot_map:
+                avail_stock = snapshot_map[rm_prod.sku]
+            else:
+                avail_stock = float(rm_godown_stock.get(rm_prod.id, 0.0))
+
+            rm_in_prod = float(
+                rm_godown_breakdown.get(rm_prod.id, {}).get("manufacturing", 0.0)
+            )
             total_req = round(raw_reqs.get(rm_prod.id, 0.0), 2)
             pl_pending = max(
                 0.0,
@@ -3752,6 +3870,7 @@ def get_hero_planning(user_id, user_role):
                 "moq": rm_prod.moq or 0,
                 "available_stock": avail_stock,
                 "in_production_qty": rm_in_prod,
+                "godown_breakdown": rm_godown_breakdown.get(rm_prod.id, {}),
                 "total_required": total_req,
                 "committed_qty": committed_rm,
                 "open_pl_qty": committed_rm,
@@ -3882,6 +4001,34 @@ def _get_direct_components_optimized(parent_id, parent_sku=""):
     return components
 
 
+def _get_positive_stock_for_product(prod):
+    """
+    Returns positive available stock for a product:
+    - For finished_goods: Product.available_stock (Vinculum)
+    - For semi-finished, RM, packaging: sum of positive quantities in Gujarat,
+      Manufacturing Unit Ahmedabad, and Assembly Unit Ahmedabad godowns.
+    """
+    if not prod:
+        return 0.0
+    from core.models.product.product import TypeEnum
+
+    if getattr(prod, "type", None) == TypeEnum.finished_goods:
+        return max(0.0, float(getattr(prod, "available_stock", 0) or 0))
+
+    if has_request_context():
+        cache = getattr(g, "_godown_stock_cache", None)
+        if cache is not None and prod.id in cache:
+            return max(0.0, float(cache[prod.id]))
+
+    totals, _ = _fetch_positive_godown_stock_by_product_ids([prod.id])
+    val = float(totals.get(prod.id, 0.0))
+    if has_request_context():
+        if not hasattr(g, "_godown_stock_cache"):
+            g._godown_stock_cache = {}
+        g._godown_stock_cache[prod.id] = val
+    return max(0.0, val)
+
+
 def _build_bom_tree_optimized(
     parent_id, net_required, level, path, results_list, wip_stock_tracker=None
 ):
@@ -3904,7 +4051,7 @@ def _build_bom_tree_optimized(
             continue
 
         if comp_id not in wip_stock_tracker:
-            wip_stock_tracker[comp_id] = float(comp_prod.available_stock or 0)
+            wip_stock_tracker[comp_id] = _get_positive_stock_for_product(comp_prod)
 
         available_wip = wip_stock_tracker[comp_id]
 
@@ -3927,7 +4074,7 @@ def _build_bom_tree_optimized(
                 "uom": comp_prod.unit_of_measure,
                 "qty_per_unit": round(qty_per_unit, 4),
                 "total_required": round(total_req, 2),
-                "available_stock": comp_prod.available_stock or 0,
+                "available_stock": _get_positive_stock_for_product(comp_prod),
                 "net_required": round(comp_net_required, 2),
             }
         )
@@ -3969,8 +4116,8 @@ def _resolve_raw_materials_optimized(skus_with_net_required):
             # Intermediate subassembly: has sub-components and is not a leaf raw material
             if sub_components and not is_rm:
                 if comp_id not in wip_stock_tracker:
-                    wip_stock_tracker[comp_id] = max(
-                        0.0, float(getattr(comp_prod, "available_stock", 0) or 0)
+                    wip_stock_tracker[comp_id] = _get_positive_stock_for_product(
+                        comp_prod
                     )
 
                 avail = wip_stock_tracker[comp_id]
@@ -4096,30 +4243,20 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
                 "purchased_qty": float(r.purchased_qty or 0),
             }
 
-        # Fetch Godown Inventory for Manufacturing Unit Ahmedabad (In Production Area)
-        from core.models.procurement.godown_inventory import GodownInventory
-
-        godown_prod_query = (
-            db.session.query(
-                GodownInventory.product_id,
-                func.sum(GodownInventory.qty).label("in_production_qty"),
-            )
-            .filter(GodownInventory.product_id.in_(rm_ids))
-            .filter(GodownInventory.location.ilike("%Manufacturing Unit%"))
-            .group_by(GodownInventory.product_id)
-            .all()
+        # Batch-fetch Godown Inventory across Gujarat, Manufacturing Unit Ahmedabad, and Assembly Unit Ahmedabad
+        rm_godown_stock, rm_godown_breakdown = (
+            _fetch_positive_godown_stock_by_product_ids(rm_ids)
         )
-        in_production_map = {
-            r.product_id: float(r.in_production_qty or 0) for r in godown_prod_query
-        }
 
         for rm_prod in rm_products:
             pl_data = pl_map.get(
                 rm_prod.id,
                 {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
             )
-            rm_in_prod = in_production_map.get(rm_prod.id, 0.0)
-            avail_stock = float(rm_prod.available_stock or 0)
+            avail_stock = float(rm_godown_stock.get(rm_prod.id, 0.0))
+            rm_in_prod = float(
+                rm_godown_breakdown.get(rm_prod.id, {}).get("manufacturing", 0.0)
+            )
             total_req = round(raw_reqs.get(rm_prod.id, 0.0), 2)
             open_pl = max(
                 0.0,
@@ -4161,6 +4298,7 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
                 "moq": rm_prod.moq or 0,
                 "available_stock": avail_stock,
                 "in_production_qty": rm_in_prod,
+                "godown_breakdown": rm_godown_breakdown.get(rm_prod.id, {}),
                 "total_required": total_req,
                 "committed_qty": open_pl,
                 "open_pl_qty": open_pl,
@@ -5009,6 +5147,190 @@ def raise_hero_ticket_directly(user_id, user_role):
 # ── POST /hero/planning/add-supplementary-sku ───────────────────────
 
 
+# ── ALLOCATION & GODOWN INVENTORY HELPERS ───────────────────────────────────
+
+GODOWN_STOCK_LOCATIONS = [
+    "Gujarat",
+    "Manufacturing Unit Ahmedabad",
+    "Manufacturing Unit  Ahmedabad",
+    "Assembly Unit Ahmedabad",
+    "Assembly Unit  Ahmedabad",
+]
+
+
+def _fetch_positive_godown_stock_by_product_ids(product_ids):
+    """
+    Returns:
+    - total_by_pid: {product_id: positive_qty_sum}
+    - breakdown_by_pid: {product_id: {"gujarat": X, "manufacturing": Y, "assembly": Z}}
+    Clamping any negative godown quantities in Tally to 0.0.
+    """
+    if not product_ids:
+        return {}, {}
+
+    from core.models.procurement.godown_inventory import GodownInventory
+    from sqlalchemy import func, case
+
+    valid_ids = [pid for pid in product_ids if pid]
+    if not valid_ids:
+        return {}, {}
+
+    rows = (
+        db.session.query(
+            GodownInventory.product_id,
+            GodownInventory.location,
+            func.sum(
+                case((GodownInventory.qty > 0, GodownInventory.qty), else_=0.0)
+            ).label("positive_qty"),
+        )
+        .filter(
+            GodownInventory.product_id.in_(valid_ids),
+            func.trim(GodownInventory.location).in_(GODOWN_STOCK_LOCATIONS),
+        )
+        .group_by(GodownInventory.product_id, GodownInventory.location)
+        .all()
+    )
+
+    total_by_pid = {}
+    breakdown_by_pid = {}
+
+    for pid, loc, pos_qty in rows:
+        val = float(pos_qty or 0.0)
+        if val <= 0:
+            continue
+        total_by_pid[pid] = total_by_pid.get(pid, 0.0) + val
+        b = breakdown_by_pid.setdefault(
+            pid, {"gujarat": 0.0, "manufacturing": 0.0, "assembly": 0.0}
+        )
+        loc_clean = loc.strip().lower() if loc else ""
+        if "gujarat" in loc_clean:
+            b["gujarat"] += val
+        elif "manufacturing" in loc_clean:
+            b["manufacturing"] += val
+        elif "assembly" in loc_clean:
+            b["assembly"] += val
+
+    return total_by_pid, breakdown_by_pid
+
+
+def _get_all_targeted_and_bom_skus(min_month_str=None):
+    """
+    Returns the set of all SKUs involved in hero planning for min_month_str onwards:
+    - Direct Hero target SKUs (Finished Goods / Bundles)
+    - Full recursive BOM explosion: direct components, subassemblies, raw materials, packaging.
+    """
+    import datetime
+    from core.models.planner.hero_sku_targets import HeroSKUTarget
+    from core.models.product.product import Product
+
+    if not min_month_str:
+        now = datetime.datetime.now()
+        min_month_str = now.strftime("%Y-%m")
+
+    subq = _latest_rev_subquery()
+    targets = (
+        db.session.query(HeroSKUTarget.sku)
+        .join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
+        )
+        .filter(HeroSKUTarget.month >= min_month_str)
+        .distinct()
+        .all()
+    )
+    target_skus = {t[0] for t in targets if t[0]}
+    if not target_skus:
+        return set()
+
+    prods = Product.query.filter(Product.sku.in_(list(target_skus))).all()
+    all_sku_set = set(target_skus)
+    queue = [p.id for p in prods if p.id]
+    visited_ids = set(queue)
+
+    while queue:
+        pid = queue.pop(0)
+        comps = _get_direct_components_optimized(pid)
+        for c in comps:
+            cid = c.get("component_id")
+            if cid and cid not in visited_ids:
+                visited_ids.add(cid)
+                queue.append(cid)
+
+    comp_prods = Product.query.filter(Product.id.in_(list(visited_ids))).all()
+    for cp in comp_prods:
+        if cp.sku:
+            all_sku_set.add(cp.sku)
+
+    return all_sku_set
+
+
+def seed_snapshot_for_new_skus(skus, target_month=None):
+    """
+    Ensures that newly targeted SKUs and all their BOM components have an opening
+    snapshot in HeroMonthlySnapshot for target_month (defaults to current month).
+    """
+    from core.models.planner.hero_sku_targets import HeroMonthlySnapshot
+    from core.models.product.product import Product, TypeEnum
+    from core.libs import helpers
+
+    if not skus:
+        return
+    if target_month is None:
+        target_month = _current_month()
+
+    prods = Product.query.filter(Product.sku.in_(list(skus))).all()
+    all_sku_set = set(skus)
+    queue = [p.id for p in prods if p.id]
+    visited_ids = set(queue)
+
+    while queue:
+        pid = queue.pop(0)
+        comps = _get_direct_components_optimized(pid)
+        for c in comps:
+            cid = c.get("component_id")
+            if cid and cid not in visited_ids:
+                visited_ids.add(cid)
+                queue.append(cid)
+
+    all_prods = Product.query.filter(
+        (Product.sku.in_(list(all_sku_set))) | (Product.id.in_(list(visited_ids)))
+    ).all()
+
+    existing_snaps = {
+        s.sku
+        for s in HeroMonthlySnapshot.query.filter(
+            HeroMonthlySnapshot.sku.in_([p.sku for p in all_prods if p.sku]),
+            HeroMonthlySnapshot.month == target_month,
+        ).all()
+    }
+
+    missing_prods = [p for p in all_prods if p.sku and p.sku not in existing_snaps]
+    if not missing_prods:
+        return
+
+    non_fg_pids = [
+        p.id for p in missing_prods if p.type != TypeEnum.finished_goods and p.id
+    ]
+    godown_totals, _ = _fetch_positive_godown_stock_by_product_ids(non_fg_pids)
+
+    for p in missing_prods:
+        if p.type == TypeEnum.finished_goods:
+            stk = float(p.available_stock or 0.0)
+        else:
+            stk = float(godown_totals.get(p.id, 0.0))
+
+        db.session.add(
+            HeroMonthlySnapshot(
+                sku=p.sku,
+                month=target_month,
+                captured_stock=max(0.0, stk),
+                captured_at=helpers.get_ist_now_aware(),
+            )
+        )
+    db.session.commit()
+
+
 # ── ALLOCATION HELPER ─────────────────────────────────────────────────────────
 
 
@@ -5148,6 +5470,12 @@ def seed_allocation_bucket_for_new_skus(skus):
                 unallocated_qty=max(0.0, stock_by_sku.get(sku, 0.0)),
             )
         )
+
+    # Seed snapshot baseline for newly targeted SKUs and their full BOM hierarchy
+    try:
+        seed_snapshot_for_new_skus(skus, current_month_str)
+    except Exception as ex_seed:
+        print(f"Error seeding snapshots for new skus: {ex_seed}")
 
 
 def reconcile_allocations_for_target_change(month, changes):
@@ -5327,7 +5655,7 @@ def reconcile_allocations_for_target_change(month, changes):
     return notes
 
 
-from core.libs.user_helper import api_key_required
+from core.libs.user_helper import api_key_required, api_key_or_jwt_required
 
 # ── CRON /hero/planning/cron/sync-stock ───────────────────────────────────────
 
@@ -5986,13 +6314,13 @@ def export_channel_report(user_id, user_role):
 
 
 @hero_planner_bp.route("/planning/cron/monthly-report", methods=["POST"])
-@api_key_required
-def monthly_report_cron():
+@api_key_or_jwt_required
+def monthly_report_cron(*args, **kwargs):
     """
-    1. Authenticate using API_KEY header.
-    2. Takes snapshot for Next Month + Future Month targeted SKUs.
+    1. Authenticate using API_KEY header or JWT token.
+    2. Takes snapshot for Next Month + Future Month targeted SKUs (or explicitly requested ?month=YYYY-MM).
     3. Rebuilds HeroAllocationBucket.
-    4. Generates an XLSX Report and emails it.
+    4. Generates an XLSX Report and optionally emails it.
     """
     import os
     import datetime
@@ -6024,12 +6352,17 @@ def monthly_report_cron():
     try:
         now = datetime.datetime.now(pytz.timezone("Asia/Kolkata"))
         current_month_str = now.strftime("%Y-%m")
-        # Target month is the one we just completed/are completing
-        target_month_str = current_month_str
 
-        # Next month string
-        next_month_date = now + relativedelta(months=1)
-        next_month_str = next_month_date.strftime("%Y-%m")
+        req_json = request.get_json(silent=True) or {} if request.is_json else {}
+        param_month = request.args.get("month") or req_json.get("month")
+
+        if param_month:
+            target_month_str = param_month
+            next_month_str = param_month
+        else:
+            target_month_str = current_month_str
+            next_month_date = now + relativedelta(months=1)
+            next_month_str = next_month_date.strftime("%Y-%m")
 
         # 1. Find Targeted Component SKUs (Next Month + Future)
         trackable_skus = _get_targeted_component_skus(min_month_str=next_month_str)
@@ -6114,9 +6447,54 @@ def monthly_report_cron():
 
         db.session.commit()
 
-        # ==========================================
-        # 3. GENERATE XLSX REPORT
-        # ==========================================
+        # 2.5 Snapshot all BOM components, semi-finished goods, packaging, and raw materials
+        try:
+            from core.models.product.product import TypeEnum
+
+            all_target_and_bom_skus = _get_all_targeted_and_bom_skus(
+                min_month_str=next_month_str
+            )
+            comp_and_rm_skus = [
+                s for s in all_target_and_bom_skus if s not in trackable_skus
+            ]
+            if comp_and_rm_skus:
+                comp_prods = Product.query.filter(
+                    Product.sku.in_(comp_and_rm_skus)
+                ).all()
+                non_fg_pids = [
+                    p.id
+                    for p in comp_prods
+                    if p.type != TypeEnum.finished_goods and p.id
+                ]
+                godown_totals, _ = _fetch_positive_godown_stock_by_product_ids(
+                    non_fg_pids
+                )
+
+                for cp in comp_prods:
+                    if cp.type == TypeEnum.finished_goods:
+                        c_live_qty = float(cp.available_stock or 0.0)
+                    else:
+                        c_live_qty = float(godown_totals.get(cp.id, 0.0))
+
+                    c_snap = HeroMonthlySnapshot.query.filter_by(
+                        sku=cp.sku, month=next_month_str
+                    ).first()
+                    if not c_snap:
+                        c_snap = HeroMonthlySnapshot(
+                            sku=cp.sku,
+                            month=next_month_str,
+                            captured_stock=max(0.0, c_live_qty),
+                        )
+                        db.session.add(c_snap)
+                    else:
+                        c_snap.captured_stock = max(0.0, c_live_qty)
+                        c_snap.captured_at = helpers.get_ist_now_aware()
+
+                db.session.commit()
+        except Exception as ex_snap:
+            print(
+                f"Error snapshotting BOM components in monthly_report_cron: {ex_snap}"
+            )
         from core.libs.helpers import send_approval_mail_async
         from flask import current_app
 
@@ -6806,14 +7184,19 @@ def monthly_report_cron():
 
         recipients_env = os.getenv("HERO_REPORT_RECIPIENTS", "")
         recipients = [e.strip() for e in recipients_env.split(",") if e.strip()]
+        skip_email = (
+            request.args.get("send_email", "").lower() in ("0", "false", "no")
+            or req_json.get("send_email") is False
+        )
 
-        if recipients:
+        if recipients and not skip_email:
             subject = f"Hero SKU Monthly Report — {target_month_str}"
             html_body = f"""
             <h3>Hero SKU Monthly Report</h3>
             <p>Generated on: {now.strftime('%Y-%m-%d %H:%M:%S')}</p>
             <ul>
                 <li>Target Month: {target_month_str}</li>
+                <li>Snapshot Month: {next_month_str}</li>
                 <li>Total Individual SKUs: {len(individual_rows)}</li>
                 <li>Total Bundle SKUs: {len(bundle_rows)}</li>
             </ul>
@@ -6837,7 +7220,14 @@ def monthly_report_cron():
             )
 
         return APIResponse.respond(
-            {"message": "Monthly report generated and emailed successfully"}, 200
+            {
+                "message": f"Monthly report and snapshot for {next_month_str} completed successfully",
+                "target_month": target_month_str,
+                "snapshot_month": next_month_str,
+                "total_individual_skus": len(individual_rows),
+                "total_bundle_skus": len(bundle_rows),
+            },
+            200,
         )
 
     except Exception as e:
