@@ -339,6 +339,22 @@ for parent_path, parent_content, depth in related_queue:
             )
             related_queue.append((rel_path, rel_content, depth + 1))
 
+# Seed core framework configuration context if server code changed
+if any(p.startswith("server/") for p in changed_paths):
+    for framework_cfg in ("server/core/__init__.py", "server/gunicorn_config.py"):
+        if framework_cfg not in related_seen and framework_cfg not in changed_paths:
+            cfg_content = get_file_content(framework_cfg, source_commit)
+            if cfg_content:
+                related_seen.add(framework_cfg)
+                related_context.append(
+                    {
+                        "path": framework_cfg,
+                        "content": cfg_content,
+                        "included_from": "framework_defaults",
+                        "import_depth": 0,
+                    }
+                )
+
 junit_suites = collect_junit_test_results()
 workflow_jobs = collect_workflow_jobs()
 

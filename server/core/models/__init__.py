@@ -21,6 +21,8 @@ from .Project.DailyWorkerTask import (
     DailyTaskActivityLog,
 )
 from .warehouse.packing import PackingOrder, PackingOrderItem
+from .Worker.ManufacturingPlan import ManufacturingPlan
+from .Worker.ManufacturingTicketLink import ManufacturingTicketLink
 from .purchase_list.purchase_list import *
 from .issue import *
 from .planner.hero_sku_targets import (

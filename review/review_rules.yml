@@ -1,12 +1,17 @@
 version: "2.0"
 repository: "procure-hdc"
-checklist_reference: "Resolute Corp Bharat Private Limited - Code Review Checklist v1.2 (Procure + Both Apps)"
+checklist_reference: "Resolute Corp Bharat Private Limited - Code Review Checklist v1.2 (Procure)"
 
 review_policy:
   evidence_required: true
   direct_changed_code_required_for_high_or_critical: true
   strict_security_and_permission_enforcement: true
-  missing_context_action: "no_finding_or_low_insufficient_evidence"
+  missing_context_action: "report_sink_if_untrusted_interface_else_insufficient_evidence"
+  sink_enforcement:
+    sql_injection: >-
+      Any exported function or helper taking parameters that interpolates variables into raw SQL or
+      SQLAlchemy text() without bind parameters is an immediate CRITICAL [S06] violation, regardless of
+      whether a caller endpoint is in the PR diff.
   never_infer_from_absence:
     - global middleware outside changed scope unless route explicitly bypasses or omits auth decorator used by sibling routes
     - deployment configuration outside the repository
@@ -17,51 +22,40 @@ review_policy:
     ids: [S01, S17]
     instruction: >-
       S01 (requirement completeness / business owner alignment) and S17 (independent human peer approval)
-      are human-only repository and peer approval responsibilities. Never create inline findings for S17
-      or missing human approvals. Mention human review only once in the PR summary.
+      are mandatory human process checks. Never create inline diff findings for S01 or S17; include their
+      status notes in the top-level PR review summary.
 
 rules:
   # ============================================================================
-  # TEST INTEGRITY RULES (T01 - T02)
+  # RESOLUTE COMMON RULES (S01 - S19) - APPLIES TO BOTH APPS
   # ============================================================================
-  - id: T01
-    title: Verify test assertions detect incorrect results
+  - id: S01
+    title: Does the code do what was requested and stay easy to understand?
     applies_to: [both, procure-hdc]
-    type: claude_check
+    type: human_and_advisory
     severity: medium
     instruction: >-
-      Inspect changed tests even when CI passes. Compare expected values from setup with actual values
-      asserted after the operation. Report when an assertion accepts a demonstrably incorrect result
-      or fails to verify that the intended data actually persisted to PostgreSQL.
-    required_evidence: [changed_assertion, expected_value_from_setup_or_contract, incorrect_result_accepted]
+      Match the agreed requirement. Avoid unrelated changes, use clear names, remove unused code, and keep
+      business rules separate in reusable functions rather than copying formulas across multiple endpoints.
+      Include a note in the PR summary on requirement alignment.
+    required_evidence: [changed_code, scope_or_redundancy_observation]
 
-  - id: T02
-    title: Verify test data isolation and cleanup ownership
-    applies_to: [both, procure-hdc]
-    type: claude_check
-    severity: medium
-    instruction: >-
-      Trace identifiers from changed test setup into database writes, unique indexes, lookups, and cleanup.
-      Report when changed tests target shared/production databases, risk cross-test collision, or fail to
-      clean up test records safely.
-    required_evidence: [changed_test_setup_or_cleanup, affected_write_or_lookup, isolation_or_uniqueness_evidence]
-
-  # ============================================================================
-  # BOTH APPS CORE SECURITY, DATA, AND ENGINEERING CHECKS (S02 - S19)
-  # ============================================================================
   - id: S02
-    title: Verify server-side authentication enforcement
+    title: Does the server check that the user is logged in?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: critical
     instruction: >-
-      Protected routes, blueprints, and endpoints MUST verify missing, invalid, tampered, or expired
-      authentication tokens/sessions on the server. The server must NEVER trust a user_id, email, or
-      role passed in request body, query params, or headers without verified token/session binding.
+      Protected requests, Flask routes, Next.js API routes, and Server Actions MUST verify missing, invalid,
+      tampered, or expired authentication tokens/sessions on the server. The server must NEVER trust a user_id,
+      email, or role passed in request body, query params, or headers without verified token/session binding.
+      For Microsoft Entra ID SSO: verify state parameter binding, browser session cookies, strict ENTRATENANTID
+      validation, single-use short-TTL auth codes in Redis, and reject inactive or revoked users at callback
+      and code exchange.
     required_evidence: [changed_route_or_handler, missing_or_bypassed_auth_check, insecure_execution_path]
 
   - id: S03
-    title: Verify authorization, role permissions, and record ownership (IDOR prevention)
+    title: Can users access only the records and actions they are allowed to use?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: critical
@@ -69,45 +63,48 @@ rules:
       Verify role permissions and record/company/department ownership checks in server code for viewing,
       editing, searching, exporting, and downloading. Hiding a button or checking role only in the frontend UI
       is NEVER sufficient. Flag any endpoint or query where an authenticated user can read, modify, export,
-      or approve another user's/vendor's/restricted record by changing an ID parameter.
+      or approve another user's/vendor's/restricted record by changing an ID parameter (IDOR). Enforce super-admin
+      or authorized role validation on access request approval and revocation APIs.
     required_evidence: [changed_handler_or_service, missing_role_or_ownership_check, unauthorized_access_path]
 
   - id: S04
-    title: Verify passwords, access keys, tokens, and private data stay out of code and logs
+    title: Are passwords, access keys and private data kept out of the code?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: critical
     instruction: >-
       Report immediately if changed code hardcodes real passwords, API keys, SMTP credentials, Entra client
-      secrets, SAS tokens, JWT secrets, database passwords, or private user PII into source code, frontend
-      client bundles, test fixtures, or log statements. Documented dummy/CI placeholder strings inside CI-only
-      workflows are exempt.
+      secrets, Azure Storage keys or SAS tokens, JWT secrets, database passwords, or private user PII into
+      source code, frontend client bundles (NEXT_PUBLIC_*), test fixtures, or log statements. Documented
+      dummy/CI placeholder strings inside CI-only workflow files are exempt.
     required_evidence: [changed_line, exposed_secret_key_or_pii]
 
   - id: S05
-    title: Verify strict server-side input validation and mass-assignment protection
+    title: Does the server reject missing, wrong or unallowed data?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: high
     instruction: >-
       The server MUST validate required fields, data types, numeric bounds, enum values, and allowed fields
-      even when the frontend is bypassed. Reject unallowed field tampering (such as client-supplied role,
+      even when the frontend screen is bypassed. Reject unallowed field tampering (such as client-supplied role,
       is_super_admin, approval status, created_by, or state transitions passed directly in JSON payloads).
     required_evidence: [changed_input_boundary, unvalidated_or_tamperable_field, direct_effect]
 
   - id: S06
-    title: Verify injection safety (SQL, Command, XSS, SSRF)
+    title: Is user-entered text treated as data, not as code or commands?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: critical
     instruction: >-
-      User-entered text MUST be treated as data, never executable code. Flag SQL string interpolation/f-strings
-      inside text() or raw SQL, OS command injection (subprocess with shell=True), unsafe HTML rendering
+      User-entered text MUST be treated as data, never executable code. Any query construction that formats
+      or interpolates variables into raw SQL or SQLAlchemy text() strings (e.g. text(f"...{var}...")) without
+      bind parameters is a direct, confirmed CRITICAL vulnerability regardless of whether a caller route is
+      in the diff. Also flag OS command injection (subprocess with shell=True), unsafe HTML rendering
       (dangerouslySetInnerHTML / unescaped email HTML templates with user input), and unvalidated URL fetches (SSRF).
-    required_evidence: [changed_sink, untrusted_input_source, unsafe_construction]
+    required_evidence: [changed_sink, untrusted_or_parameter_input, unsafe_construction]
 
   - id: S07
-    title: Verify money, quantities, totals, rounding, and date/timezone correctness
+    title: Are amounts, totals and dates correct everywhere they appear?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: high
@@ -119,7 +116,7 @@ rules:
     required_evidence: [changed_calculation_or_date, precision_loss_client_trust_or_tz_shift, direct_financial_effect]
 
   - id: S08
-    title: Verify safe error handling and protected logging
+    title: Does the app handle errors clearly without exposing private details?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: medium
@@ -127,11 +124,11 @@ rules:
       Failed saves, transactions, or external calls must NOT be silently swallowed in core workflows, and
       error responses sent to callers must NEVER expose internal stack traces, SQL errors, passwords, or secrets.
       Logs should record actionable context cleanly without leaking sensitive credentials. Lazy initialization
-      helpers are intentional and must NOT be flagged.
+      helpers (e.g. get_client()) are intentional and must NOT be flagged.
     required_evidence: [changed_exception_or_response_path, silent_failure_or_internal_detail_leak]
 
   - id: S09
-    title: Verify immutable audit trail for critical mutations and approvals
+    title: Can we see who changed or approved an important record, and when?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: medium
@@ -142,18 +139,18 @@ rules:
     required_evidence: [changed_mutation_or_approval_action, missing_or_mutable_audit_record]
 
   - id: S10
-    title: Verify scalability, query volume limits, pagination, and external timeouts
+    title: Will the change work with a large number of records?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: medium
     instruction: >-
       Flag unbounded queries (.all() without pagination/limit on growing tables like products, tickets, invoices,
       transfers), missing database indexes on new filter/join columns, severe N+1 query loops, or outbound
-      HTTP/service calls without explicit timeouts.
+      HTTP/service calls (Vinculum, Microsoft Graph, SMTP, Redis) without explicit timeouts.
     required_evidence: [changed_query_or_http_path, unbounded_fetch_n_plus_1_or_missing_timeout]
 
   - id: S11
-    title: Verify duplicate submission and concurrent edit handling
+    title: Are repeated submissions and simultaneous edits handled safely?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: high
@@ -165,7 +162,7 @@ rules:
     required_evidence: [changed_write_path, race_or_duplicate_condition, direct_data_corruption_risk]
 
   - id: S12
-    title: Verify frontend UI states, double-submit prevention, and React discipline
+    title: Does the screen work during loading, errors and empty results?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: medium
@@ -176,7 +173,7 @@ rules:
     required_evidence: [changed_ui_component, missing_state_double_submit_or_hook_violation]
 
   - id: S13
-    title: Verify transport security, cookie flags, CORS, and CSRF protections
+    title: Is the browser-to-server connection protected?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: high
@@ -187,63 +184,77 @@ rules:
     required_evidence: [changed_transport_cookie_or_cors_setting, insecure_configuration]
 
   - id: S14
-    title: Verify tests cover changed behavior and edge/denied cases
+    title: Do tests cover the change and protect existing features?
     applies_to: [both, procure-hdc]
-    type: ci_evidence
+    type: claude_check
     severity: medium
     instruction: >-
-      Use only supplied same-commit CI test results. Note when critical backend/permission/financial logic
-      changes lack corresponding automated verification in the PR tests (only where concrete risk exists).
-    required_evidence: [changed_critical_behavior, same_commit_test_evidence]
+      Verify test coverage of changed critical behavior. Test assertions must detect incorrect results and
+      verify that intended data actually persisted to PostgreSQL. Test data must be isolated and safely cleaned
+      up without colliding across test runs or touching production/shared databases.
+    required_evidence: [changed_behavior_or_test, missing_assertion_or_isolation_defect]
 
   - id: S15
-    title: Verify automatic CI checks passed without bypassing gates
+    title: Do the automatic code, test, build and security checks pass?
     applies_to: [both, procure-hdc]
     type: ci_evidence
     severity: high
     instruction: >-
-      Report only when supplied Stage 1 or Stage 2 CI evidence for the PR head SHA failed, or if changed
-      workflow/build config disables security, test, or type gates to force a green build.
+      Verify automatic CI checks (Ruff security check, schema tests, integration tests, Next.js build, type check,
+      secret scan) pass without bypassing or disabling gates. A passing CI run is NOT proof that security is safe;
+      all static and dynamic security scan results must be clean.
     required_evidence: [head_sha, failed_or_disabled_check_evidence]
 
   - id: S16
-    title: Verify upload, import, and download safety (including Excel/CSV formula injection)
+    title: Are uploads, imports and downloads safe?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: high
     instruction: >-
-      Changed file uploads, Excel/PDF imports, and exports/downloads MUST validate allowed file extensions/MIME
-      types, enforce file size caps, prevent path traversal (../), check user authorization before serving files,
-      prevent duplicate imports, and sanitize exported user strings starting with =, +, -, @, tab, or CR to prevent
-      CSV/Excel formula injection.
+      Changed file uploads, Excel/PDF imports, Azure Blob storage operations, and downloads MUST validate allowed
+      file extensions/MIME types, enforce file size caps, prevent path traversal (../), check user authorization
+      before serving files, limit SAS sharing link lifetimes, prevent duplicate imports, and sanitize exported
+      user strings starting with =, +, -, @, tab, or CR to prevent CSV/Excel formula injection.
     required_evidence: [changed_file_boundary, missing_validation_traversal_auth_or_formula_escape]
 
+  - id: S17
+    title: Has a different developer who knows this area reviewed the latest code?
+    applies_to: [both, procure-hdc]
+    type: human_and_advisory
+    severity: high
+    instruction: >-
+      Mandatory peer review rule. The latest PR commit SHA must be independently reviewed and approved by a
+      qualified peer before merge. Self-approvals and review bypasses are strictly prohibited. Mention peer
+      review status in the PR summary.
+    required_evidence: [latest_commit_sha, peer_review_confirmation]
+
   - id: S18
-    title: Verify cross-feature impact, integration compatibility, and release safety
+    title: Could this change affect other features, and is a safe release plan ready?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: medium
     instruction: >-
       Check whether modified shared helpers, API response shapes, permissions, or model schemas break other
-      callers across modules/frontend/exports, or turn on debug mode in production configurations.
+      callers across modules/frontend/exports, or turn on debug mode in production configurations. Ensure safe
+      database change steps are prepared.
     required_evidence: [changed_shared_contract_or_setting, cross_module_breakage_or_debug_exposure]
 
   - id: S19
-    title: Verify record cancellation and deletion integrity
+    title: Can a record be cancelled or deleted without damaging related data?
     applies_to: [both, procure-hdc]
     type: claude_check
     severity: high
     instruction: >-
       Cancellation or deletion flows MUST protect linked child records, inventory balances, uploaded files,
-      and audit history. Block unsafe hard-deletes when dependencies exist or archive/soft-delete safely with
+      and audit history. Block unsafe hard-deletes when dependencies exist; archive or soft-delete safely with
       proper access checks.
     required_evidence: [changed_deletion_or_cancel_path, orphaned_data_inventory_drift_or_history_loss]
 
   # ============================================================================
-  # PROCURE-SPECIFIC CHECKLIST RULES (P01 - P09)
+  # PROCURE-SPECIFIC CHECKLIST RULES (P01 - P07)
   # ============================================================================
   - id: P01
-    title: "[Procure P01] Verify Flask request validation, organized business rules, and request isolation"
+    title: Does Flask check requests and keep business rules organised?
     applies_to: [procure-hdc]
     type: claude_check
     severity: high
@@ -255,18 +266,19 @@ rules:
     required_evidence: [changed_flask_endpoint_or_service, leaked_field_shared_global_or_duplicated_rule]
 
   - id: P02
-    title: "[Procure P02] Verify Flask production server safety, secret key, cookies, and size limits"
+    title: Is Flask set up safely for the live system?
     applies_to: [procure-hdc]
     type: claude_check
     severity: high
     instruction: >-
       Verify live startup configuration uses Gunicorn/WSGI (debug=False, no reloader), keeps FLASKSECRETKEY
       strictly from secure env/Key Vault with no fallback production secret in app code, keeps confidential data
-      out of browser cookies, and enforces MAX_CONTENT_LENGTH / request size caps.
+      out of browser cookies, enforces MAX_CONTENT_LENGTH / request size caps, and ensures Docker images run as
+      non-root with minimal trusted packages.
     required_evidence: [changed_flask_config_cookie_or_startup, unsafe_prod_setting_or_missing_limit]
 
   - id: P03
-    title: "[Procure P03] Verify SQLAlchemy atomic transactions and session cleanup"
+    title: Does SQLAlchemy save all related changes together, or none at all?
     applies_to: [procure-hdc]
     type: claude_check
     severity: high
@@ -278,7 +290,7 @@ rules:
     required_evidence: [changed_db_transaction_or_session, partial_commit_missing_rollback_or_session_leak]
 
   - id: P04
-    title: "[Procure P04] Verify PostgreSQL data integrity constraints, exact Numeric money, and safe migrations"
+    title: Does PostgreSQL protect data and allow safe database changes?
     applies_to: [procure-hdc]
     type: claude_check
     severity: high
@@ -289,7 +301,7 @@ rules:
     required_evidence: [changed_model_or_alembic_migration, constraint_type_money_or_migration_risk]
 
   - id: P05
-    title: "[Procure P05] Verify Next.js client data privacy and cross-user isolation"
+    title: Does Next.js keep private data out of the browser and other users' screens?
     applies_to: [procure-hdc]
     type: claude_check
     severity: critical
@@ -300,7 +312,7 @@ rules:
     required_evidence: [changed_nextjs_client_or_store, exposed_secret_or_cross_user_cache_leak]
 
   - id: P06
-    title: "[Procure P06] Verify Next.js API routes and server actions enforce server-side auth and permissions"
+    title: Are Next.js server actions protected even when the screen is bypassed?
     applies_to: [procure-hdc]
     type: claude_check
     severity: critical
@@ -311,7 +323,7 @@ rules:
     required_evidence: [changed_nextjs_api_route_or_server_action, unauthenticated_or_unauthorized_server_entry]
 
   - id: P07
-    title: "[Procure P07] Verify server-enforced purchase approval rules and separation of duties"
+    title: Are the agreed purchase approval rules enforced by the server?
     applies_to: [procure-hdc]
     type: claude_check
     severity: critical
@@ -321,91 +333,3 @@ rules:
       and approver duties (a requester/creator must NOT self-approve unless explicitly permitted by policy),
       and invalidation/re-approval whenever approved amounts, suppliers, quantities, or items are modified.
     required_evidence: [changed_approval_or_procurement_flow, bypassed_limit_self_approval_or_stale_approval]
-
-  - id: P08
-    title: "[Procure P08] Verify Microsoft Entra ID SSO and Access Request/Invoke/Revoke security"
-    applies_to: [procure-hdc]
-    type: claude_check
-    severity: critical
-    instruction: >-
-      Any change to Microsoft Entra sign-in, callback, code exchange, JWT issuance, or access request/revoke
-      endpoints MUST preserve: cryptographic state + browser cookie binding, strict ENTRATENANTID enforcement,
-      single-use short-TTL auth codes in Redis, vendor role exclusion from Entra login, blocked/revoked user
-      rejection at BOTH callback AND code exchange, and super-admin/authorized-role enforcement on approve/revoke APIs.
-    required_evidence: [changed_entra_or_access_request_code, broken_sso_or_access_control_invariant]
-
-  - id: P09
-    title: "[Procure P09] Verify external integration safety (Vinculum, Gmail SMTP, Graph)"
-    applies_to: [procure-hdc]
-    type: claude_check
-    severity: medium
-    instruction: >-
-      Outbound integration calls (Vinculum stock sync, Microsoft Graph, SMTP) MUST enforce explicit request
-      timeouts, avoid hardcoding OrgId/API keys or personal fallback recipient emails in production paths, and
-      use consistent environment variable names matching Azure Container Apps configuration.
-    required_evidence: [changed_integration_code, missing_timeout_hardcoded_target_or_env_mismatch]
-
-  # ============================================================================
-  # INFRASTRUCTURE & SHARED PLATFORM RULES (D06, D08, D09, D10)
-  # ============================================================================
-  - id: D06
-    title: Verify Redis expiry, key isolation, and cluster compatibility
-    applies_to: [both, procure-hdc]
-    type: claude_check
-    severity: medium
-    instruction: >-
-      All Redis cache and auth tokens MUST set explicit TTL/expiry, namespace keys per environment/user/tenant
-      to avoid cross-user leakage, fail safely when Redis is unavailable without bypassing permissions, and avoid
-      operations incompatible with Azure Managed Redis OSS Cluster mode.
-    required_evidence: [changed_redis_operation, missing_ttl_collision_or_cluster_incompatibility]
-
-  - id: D08
-    title: Verify Azure Blob document privacy and bounded SAS tokens
-    applies_to: [both, procure-hdc]
-    type: claude_check
-    severity: high
-    instruction: >-
-      Enforce server authorization BEFORE generating or returning Azure Blob download/SAS links. SAS URLs MUST
-      have minimal permissions (read-only for downloads) and short bounded expiry. Never log storage account keys
-      or full SAS signatures.
-    required_evidence: [changed_blob_operation, missing_auth_excessive_sas_or_key_exposure]
-
-  - id: D09
-    title: Verify TypeScript strictness and Tailwind class completeness
-    applies_to: [both, procure-hdc]
-    type: claude_check
-    severity: low
-    instruction: >-
-      Check changed frontend TypeScript/Tailwind code for unsafe 'any' / '@ts-ignore' masking runtime data bugs,
-      missing null checks on API responses, or dynamically constructed Tailwind class strings that break CSS purging.
-    required_evidence: [changed_ts_or_tailwind_code, hidden_type_error_or_dynamic_tailwind_class]
-
-  - id: D10
-    title: Verify Docker build security and hygiene
-    applies_to: [both, procure-hdc]
-    type: claude_check
-    severity: high
-    instruction: >-
-      Dockerfiles and compose configs MUST NOT bake real secrets, .env files, or keys into image layers,
-      should pin trusted base images, run safely without unnecessary privilege, and keep debug tools disabled.
-    required_evidence: [changed_docker_file, secret_in_layer_or_unsafe_container_config]
-
-non_negotiable:
-  - never approve leaked secrets or credentials
-  - never approve authentication or authorization bypass (including client-only checks or IDOR)
-  - never approve procurement self-approval or skipped approval transitions
-  - never approve SQL injection, XSS, or unvalidated file/formula injection
-  - never approve destructive production database migrations
-  - never treat Claude output as merge approval
-  - never output S01 or S17 as an inline finding
-
-output:
-  format: json
-  required_fields:
-    - rule_id
-    - severity
-    - file
-    - line
-    - title
-    - explanation
-    - recommendation
