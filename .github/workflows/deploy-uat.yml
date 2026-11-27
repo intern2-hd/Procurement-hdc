@@ -136,6 +136,19 @@ jobs:
           if [ "$ready" != true ]; then echo "::error::Backend revision did not become ready."; exit 1; fi
           curl --fail --silent --show-error --connect-timeout 15 --max-time 60 \
             --retry 5 --retry-delay 10 --retry-all-errors "$HEALTH_URL" --output /dev/null
+      - name: Run Database Migrations
+        run: |
+          echo "=== Checking Current Database Revision ==="
+          az containerapp exec -g "$RESOURCE_GROUP" -n "$BACKEND_APP" \
+            --command "sh -c 'flask db current || alembic -c migrations/alembic.ini current'" || true
+
+          echo "=== Applying Pending Migrations to Head ==="
+          az containerapp exec -g "$RESOURCE_GROUP" -n "$BACKEND_APP" \
+            --command "sh -c 'flask db upgrade || alembic -c migrations/alembic.ini upgrade head'"
+
+          echo "=== Verified Database Revision ==="
+          az containerapp exec -g "$RESOURCE_GROUP" -n "$BACKEND_APP" \
+            --command "sh -c 'flask db current || alembic -c migrations/alembic.ini current'"
       - name: Deploy frontend
         run: |
           az containerapp update -g "$RESOURCE_GROUP" -n "$FRONTEND_APP" \
