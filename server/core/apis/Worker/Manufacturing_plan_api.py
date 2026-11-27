@@ -4497,37 +4497,89 @@ def get_tally_analysis(user_id, user_role, manifest_id):
 
         # Fetch actual consumption logs
         issue_lines = MaterialIssueLine.query.filter_by(manifest_id=manifest_id).all()
-        actual_map = {
-            line.component_id: (line.actual_consumption or 0.0) for line in issue_lines
-        }
-        extra_issued_map = {
-            line.component_id: (line.extra_issued_qty or 0.0) for line in issue_lines
-        }
-        extra_returned_map = {
-            line.component_id: (line.extra_returned_qty or 0.0) for line in issue_lines
-        }
-
-        # 2. Recursive Function to explode BOM levels
-        def explode_bom(p_id, parent_req_qty, level=1, context_name=None):
-            report = []
-            bom_entries = (
-                BOMMaterial.query.filter_by(parent_id=p_id)
-                .options(joinedload(BOMMaterial.component))
-                .all()
+        actual_map = {}
+        for line in issue_lines:
+            actual_map[line.component_id] = actual_map.get(line.component_id, 0.0) + (
+                line.actual_consumption or 0.0
             )
 
+        # Pre-load BOM tree so we avoid N+1 queries and guard cycles
+        bom_entries_all = (
+            BOMMaterial.query.options(joinedload(BOMMaterial.component)).all()
+        )
+        bom_dict = {}
+        for entry in bom_entries_all:
+            bom_dict.setdefault(entry.parent_id, []).append(entry)
+
+        # Track consumed MaterialIssueLine IDs so a Level 1 FG line is never
+        # double-displayed under a Level 2 SFG component that shares the same RM.
+        consumed_line_ids = set()
+
+        def consume_lines_for_node(p_id, comp_id):
+            """Match MaterialIssueLines for (p_id, comp_id), preferring explicit parent_id matches."""
+            exact_matches = [
+                l
+                for l in issue_lines
+                if l.id not in consumed_line_ids
+                and l.component_id == comp_id
+                and l.parent_id == p_id
+            ]
+            if exact_matches:
+                chosen = exact_matches
+            elif p_id == parent_product_id:
+                # Top-level fallback for legacy/unclassified lines on this manifest
+                chosen = [
+                    l
+                    for l in issue_lines
+                    if l.id not in consumed_line_ids
+                    and l.component_id == comp_id
+                    and (l.parent_id is None or l.parent_id == parent_product_id)
+                ]
+            else:
+                # For nested SFGs, only use lines not already matched at Level 1
+                # (preferring lines not owned by another parent_id)
+                chosen = [
+                    l
+                    for l in issue_lines
+                    if l.id not in consumed_line_ids
+                    and l.component_id == comp_id
+                    and (l.parent_id is None or l.parent_id == p_id)
+                ]
+
+            for l in chosen:
+                consumed_line_ids.add(l.id)
+
+            return (
+                sum((l.actual_consumption or 0.0) for l in chosen),
+                sum((l.extra_issued_qty or 0.0) for l in chosen),
+                sum((l.extra_returned_qty or 0.0) for l in chosen),
+            )
+
+        # 2. Recursive Function to explode BOM levels
+        def explode_bom(p_id, parent_req_qty, level=1, context_name=None, visited=None):
+            if visited is None:
+                visited = set()
+            if p_id in visited:
+                return []
+            visited.add(p_id)
+
+            report = []
+            bom_entries = bom_dict.get(p_id, [])
+
             for bom in bom_entries:
-                theoretical = bom.qty_per_unit * parent_req_qty
-                actual_used = actual_map.get(bom.component_id, 0.0)
-                extra_issued = extra_issued_map.get(bom.component_id, 0.0)
-                extra_returned = extra_returned_map.get(bom.component_id, 0.0)
+                theoretical = (bom.qty_per_unit or 0.0) * parent_req_qty
+                actual_used, extra_issued, extra_returned = consume_lines_for_node(
+                    p_id, bom.component_id
+                )
 
                 # Only include in report if there is a requirement OR it was actually used
                 if theoretical > 0 or actual_used > 0 or extra_issued > 0 or extra_returned > 0:
+                    comp_sku = bom.component.sku if bom.component else f"ID:{bom.component_id}"
+                    comp_name = bom.component.name if bom.component else "Unknown"
                     item = {
                         "component_id": bom.component_id,
-                        "component_sku": bom.component.sku,
-                        "component_name": bom.component.name,
+                        "component_sku": comp_sku,
+                        "component_name": comp_name,
                         "uom": bom.uom,
                         "theoretical_qty": theoretical,
                         "actual_consumption": actual_used,
@@ -4539,26 +4591,30 @@ def get_tally_analysis(user_id, user_role, manifest_id):
                     }
                     report.append(item)
 
-                # Check for deeper nesting
-                has_children = BOMMaterial.query.filter_by(
-                    parent_id=bom.component_id
-                ).first()
-                if has_children:
-                    # We only need to manufacture the shortfall
+                # Only explode SFG/WIP children when there is an unissued shortfall
+                # (or explicit child issue lines assigned to this SFG parent on this manifest).
+                if bom.component_id in bom_dict:
                     shortfall = max(0.0, float(theoretical) - float(actual_used))
-                    sub_report = explode_bom(
-                        bom.component_id,
-                        shortfall,
-                        level + 1,
-                        bom.component.sku,
+                    has_explicit_child_lines = any(
+                        l.id not in consumed_line_ids
+                        and l.parent_id == bom.component_id
+                        and (
+                            (l.actual_consumption or 0.0) > 0
+                            or (l.extra_issued_qty or 0.0) > 0
+                            or (l.extra_returned_qty or 0.0) > 0
+                        )
+                        for l in issue_lines
                     )
-                    report.extend(sub_report)
+                    if shortfall > 0.0001 or has_explicit_child_lines:
+                        sub_report = explode_bom(
+                            bom.component_id,
+                            shortfall,
+                            level + 1,
+                            bom.component.sku if bom.component else None,
+                            visited.copy(),
+                        )
+                        report.extend(sub_report)
             return report
-
-        bom_entries_all = BOMMaterial.query.all()
-        bom_dict = {}
-        for entry in bom_entries_all:
-            bom_dict.setdefault(entry.parent_id, []).append(entry)
 
         def get_theo_sum(p_id, parent_qty_to_make, visited=None):
             if visited is None:
@@ -5598,4 +5654,430 @@ def remove_sku_from_plan(user_id, user_role, plan_id, sku_id):
     except Exception as e:
         db.session.rollback()
         import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+def _resolve_tally_export_location(user_id, user_role, requested_location):
+    """Resolve effective location and AppSettings key for Tally BOM vs Actual export."""
+    req_user = User.query.get(user_id)
+    location = requested_location.strip() if requested_location and requested_location.strip() else None
+    if user_role not in [1, 7] or not location:
+        location = getattr(req_user, "location", None) or "Ahmedabad"
+    loc_slug = re.sub(r"[^a-z0-9]+", "_", location.lower()).strip("_") or "ahmedabad"
+    setting_key = f"bom_vs_actual_tally_last_download_{loc_slug}"
+    return location, setting_key
+
+
+@Manufacturing_Plan_Routes.route(
+    "/tally-bom-vs-actual-last-download", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def get_tally_bom_vs_actual_last_download(user_id, user_role):
+    """Returns the last date range used to download the Tally BOM vs Actual Excel."""
+    try:
+        import json
+        from core.models.app_settings import AppSettings
+
+        location, setting_key = _resolve_tally_export_location(
+            user_id, user_role, request.args.get("location")
+        )
+        setting = AppSettings.query.filter_by(setting_key=setting_key).first()
+        last_download = None
+        if setting and setting.setting_value:
+            try:
+                last_download = json.loads(setting.setting_value)
+            except Exception:
+                last_download = None
+
+        return APIResponse.respond(
+            {"location": location, "last_download": last_download}, 200
+        )
+    except Exception as e:
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+@Manufacturing_Plan_Routes.route(
+    "/export-tally-bom-vs-actual-excel", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def export_tally_bom_vs_actual_excel(user_id, user_role):
+    """
+    Exports BOM vs Actual consumption Excel (with per-unit rate and total amount)
+    for batches in the given date range where Tally entry is completed, and records
+    the downloaded range in AppSettings.
+    """
+    try:
+        import json
+        from datetime import timedelta
+        from sqlalchemy import text
+        from openpyxl.styles import Font, PatternFill, Alignment
+        from core.models.app_settings import AppSettings
+
+        from_date_str = (request.args.get("from_date") or "").strip()
+        to_date_str = (request.args.get("to_date") or "").strip()
+
+        if not from_date_str or not to_date_str:
+            return APIResponse.respond(
+                {"message": "from_date and to_date are required (YYYY-MM-DD)"}, 400
+            )
+
+        try:
+            from_dt = datetime.strptime(from_date_str, "%Y-%m-%d")
+            to_dt = datetime.strptime(to_date_str, "%Y-%m-%d")
+        except ValueError:
+            return APIResponse.respond(
+                {"message": "Invalid date format. Expected YYYY-MM-DD."}, 400
+            )
+
+        if from_dt > to_dt:
+            return APIResponse.respond(
+                {"message": "from_date cannot be after to_date."}, 400
+            )
+
+        to_dt_exclusive = to_dt + timedelta(days=1)
+
+        location, setting_key = _resolve_tally_export_location(
+            user_id, user_role, request.args.get("location")
+        )
+
+        params = {
+            "from_dt": from_dt.strftime("%Y-%m-%d 00:00:00"),
+            "to_dt_exclusive": to_dt_exclusive.strftime("%Y-%m-%d 00:00:00"),
+        }
+
+        if location.lower() == "all":
+            location_filter = ""
+        elif location.lower() == "ahmedabad":
+            location_filter = (
+                "AND (LOWER(COALESCE(mp.location, 'ahmedabad')) LIKE '%ahmedabad%')"
+            )
+        else:
+            location_filter = "AND LOWER(mp.location) = LOWER(:location)"
+            params["location"] = location
+
+        sql = f"""
+        WITH date_manifests AS (
+            SELECT
+                dm.id AS manifest_id,
+                dm.dispatch_id,
+                dm.product_id AS fg_id,
+                dm.planned_qty,
+                pd.dispatch_no,
+                COALESCE(pd.batch_type, 'normal') AS batch_type,
+                pd.created_at AS dispatch_created_at,
+                fg.sku AS fg_sku,
+                fg.name AS fg_name
+            FROM production_dispatch pd
+            JOIN manufacturing_plans mp
+                ON mp.id = pd.plan_id
+            JOIN dispatch_manifest dm
+                ON dm.dispatch_id = pd.id
+            JOIN products fg
+                ON fg.id = dm.product_id
+            WHERE
+                LOWER(COALESCE(pd.status, '')) <> 'draft'
+                AND pd.created_at >= :from_dt
+                AND pd.created_at < :to_dt_exclusive
+                {location_filter}
+        ),
+        ticket_link_summary AS (
+            SELECT
+                mtl.daily_plan_id,
+                mtl.sku_id,
+                BOOL_OR(COALESCE(mtl.tally_entry_complete, FALSE)) AS tally_entry_complete,
+                STRING_AGG(DISTINCT mtl.tally_voucher_no, ', ')
+                    FILTER (WHERE mtl.tally_voucher_no IS NOT NULL AND mtl.tally_voucher_no <> '') AS tally_voucher_no
+            FROM mfg_plan_ticket_links mtl
+            WHERE mtl.daily_plan_id IN (SELECT DISTINCT dispatch_id FROM date_manifests)
+            GROUP BY mtl.daily_plan_id, mtl.sku_id
+        ),
+        target_manifests AS (
+            SELECT
+                dm.manifest_id,
+                dm.fg_id,
+                dm.planned_qty,
+                dm.dispatch_no,
+                dm.batch_type,
+                dm.dispatch_created_at,
+                dm.fg_sku,
+                dm.fg_name,
+                tls.tally_voucher_no
+            FROM date_manifests dm
+            JOIN ticket_link_summary tls
+                ON tls.daily_plan_id = dm.dispatch_id
+               AND tls.sku_id = dm.fg_id
+            WHERE tls.tally_entry_complete = TRUE
+        ),
+        bom_direct AS (
+            SELECT
+                tm.manifest_id,
+                bm.component_id,
+                MAX(bm.qty_per_unit) AS qty_per_unit
+            FROM target_manifests tm
+            JOIN bom_materials bm
+                ON bm.parent_id = tm.fg_id
+            GROUP BY tm.manifest_id, bm.component_id
+        ),
+        issued_agg AS (
+            SELECT
+                tm.manifest_id,
+                mil.component_id,
+                MAX(COALESCE(mil.theoretical_req_qty, 0)) AS theoretical_req_qty,
+                SUM(COALESCE(mil.issued_qty, 0)) AS issued_qty,
+                SUM(COALESCE(mil.returned_qty, 0)) AS returned_qty,
+                SUM(COALESCE(mil.extra_issued_qty, 0)) AS extra_issued_qty,
+                SUM(COALESCE(mil.extra_returned_qty, 0)) AS extra_returned_qty,
+                SUM(COALESCE(mil.issued_qty, 0) - COALESCE(mil.returned_qty, 0)) AS actual_consumption
+            FROM target_manifests tm
+            JOIN material_issue_line mil
+                ON mil.manifest_id = tm.manifest_id
+            GROUP BY tm.manifest_id, mil.component_id
+        ),
+        combined_lines AS (
+            SELECT
+                COALESCE(b.manifest_id, i.manifest_id) AS manifest_id,
+                COALESCE(b.component_id, i.component_id) AS component_id,
+                COALESCE(b.qty_per_unit, 0) AS qty_per_unit,
+                b.qty_per_unit AS raw_bom_qpu,
+                COALESCE(i.theoretical_req_qty, 0) AS line_theoretical_req_qty,
+                COALESCE(i.issued_qty, 0) AS issued_qty,
+                COALESCE(i.returned_qty, 0) AS returned_qty,
+                COALESCE(i.extra_issued_qty, 0) AS extra_issued_qty,
+                COALESCE(i.extra_returned_qty, 0) AS extra_returned_qty,
+                COALESCE(i.actual_consumption, 0) AS actual_consumption
+            FROM bom_direct b
+            FULL OUTER JOIN issued_agg i
+                ON i.manifest_id = b.manifest_id
+               AND i.component_id = b.component_id
+        )
+        SELECT
+            tm.manifest_id,
+            tm.dispatch_no,
+            tm.batch_type,
+            TO_CHAR(tm.dispatch_created_at, 'YYYY-MM-DD') AS batch_date,
+            COALESCE(tm.tally_voucher_no, '') AS tally_voucher_no,
+            tm.fg_sku,
+            tm.fg_name,
+            rm.sku AS rm_sku,
+            rm.name AS rm_name,
+            COALESCE(rm.unit_of_measure, 'Nos') AS uom,
+            tm.planned_qty,
+            ROUND(cl.qty_per_unit::numeric, 4) AS qty_per_unit,
+            ROUND(
+                CASE
+                    WHEN cl.raw_bom_qpu IS NOT NULL THEN (tm.planned_qty * cl.raw_bom_qpu)
+                    ELSE cl.line_theoretical_req_qty
+                END::numeric,
+                2
+            ) AS bom_required_qty,
+            ROUND(cl.issued_qty::numeric, 2) AS issued_qty,
+            ROUND(cl.extra_issued_qty::numeric, 2) AS extra_issued_qty,
+            ROUND(cl.returned_qty::numeric, 2) AS returned_qty,
+            ROUND(cl.extra_returned_qty::numeric, 2) AS extra_returned_qty,
+            ROUND(cl.actual_consumption::numeric, 2) AS actual_consumption,
+            ROUND(
+                (
+                    cl.actual_consumption -
+                    CASE
+                        WHEN cl.raw_bom_qpu IS NOT NULL THEN (tm.planned_qty * cl.raw_bom_qpu)
+                        ELSE cl.line_theoretical_req_qty
+                    END
+                )::numeric,
+                2
+            ) AS variance_qty,
+            ROUND(
+                COALESCE(
+                    NULLIF(rm.purchase_unit_rate, 0),
+                    NULLIF(rm.cop, 0),
+                    NULLIF(rm.landing_price, 0),
+                    NULLIF(rm.cogs, 0),
+                    0
+                )::numeric,
+                2
+            ) AS rate_per_unit,
+            ROUND(
+                (
+                    cl.actual_consumption *
+                    COALESCE(
+                        NULLIF(rm.purchase_unit_rate, 0),
+                        NULLIF(rm.cop, 0),
+                        NULLIF(rm.landing_price, 0),
+                        NULLIF(rm.cogs, 0),
+                        0
+                    )
+                )::numeric,
+                2
+            ) AS total_amount
+        FROM combined_lines cl
+        JOIN target_manifests tm
+            ON tm.manifest_id = cl.manifest_id
+        JOIN products rm
+            ON rm.id = cl.component_id
+        WHERE
+            cl.issued_qty > 0
+            OR cl.extra_issued_qty > 0
+            OR cl.actual_consumption > 0
+            OR (
+                CASE
+                    WHEN cl.raw_bom_qpu IS NOT NULL THEN (tm.planned_qty * cl.raw_bom_qpu)
+                    ELSE cl.line_theoretical_req_qty
+                END
+            ) > 0
+        ORDER BY
+            tm.manifest_id,
+            tm.fg_sku,
+            rm.sku
+        """
+
+        rows = db.session.execute(text(sql), params).fetchall()
+        if not rows:
+            return APIResponse.respond(
+                {
+                    "message": f"No Tally-completed batches found between {from_date_str} and {to_date_str}."
+                },
+                404,
+            )
+
+        records = []
+        for r in rows:
+            records.append(
+                {
+                    "manifest_id": int(r[0]),
+                    "dispatch_no": r[1] or "",
+                    "batch_type": r[2] or "normal",
+                    "batch_date": r[3] or "",
+                    "tally_voucher_no": r[4] or "",
+                    "fg_sku": r[5] or "",
+                    "fg_name": r[6] or "",
+                    "rm_sku": r[7] or "",
+                    "rm_name": r[8] or "",
+                    "uom": r[9] or "Nos",
+                    "planned_qty": float(r[10] or 0),
+                    "qty_per_unit": float(r[11] or 0),
+                    "bom_required_qty": float(r[12] or 0),
+                    "issued_qty": float(r[13] or 0),
+                    "extra_issued_qty": float(r[14] or 0),
+                    "returned_qty": float(r[15] or 0),
+                    "extra_returned_qty": float(r[16] or 0),
+                    "actual_consumption": float(r[17] or 0),
+                    "variance_qty": float(r[18] or 0),
+                    "rate_per_unit": float(r[19] or 0),
+                    "total": float(r[20] or 0),
+                }
+            )
+
+        df = pd.DataFrame(records)
+
+        output = BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            sheet_name = "BOM_Vs_Actual_Tally"
+            df.to_excel(writer, index=False, sheet_name=sheet_name)
+            ws = writer.sheets[sheet_name]
+
+            header_fill = PatternFill(
+                start_color="0F172A", end_color="0F172A", fill_type="solid"
+            )
+            header_font = Font(bold=True, color="FFFFFF")
+            for col_idx in range(1, len(df.columns) + 1):
+                cell = ws.cell(row=1, column=col_idx)
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+
+            numeric_cols = {
+                "planned_qty",
+                "qty_per_unit",
+                "bom_required_qty",
+                "issued_qty",
+                "extra_issued_qty",
+                "returned_qty",
+                "extra_returned_qty",
+                "actual_consumption",
+                "variance_qty",
+                "rate_per_unit",
+                "total",
+            }
+            col_names = list(df.columns)
+            total_row_idx = len(df) + 2
+            ws.cell(row=total_row_idx, column=1, value="TOTAL").font = Font(bold=True)
+
+            sum_cols = {
+                "bom_required_qty",
+                "issued_qty",
+                "extra_issued_qty",
+                "returned_qty",
+                "extra_returned_qty",
+                "actual_consumption",
+                "variance_qty",
+                "total",
+            }
+
+            for idx, col_name in enumerate(col_names, start=1):
+                if col_name in numeric_cols:
+                    num_fmt = "0.0000" if col_name == "qty_per_unit" else "#,##0.00"
+                    for row_idx in range(2, total_row_idx):
+                        ws.cell(row=row_idx, column=idx).number_format = num_fmt
+                    if col_name in sum_cols:
+                        col_letter = ws.cell(row=1, column=idx).column_letter
+                        total_cell = ws.cell(
+                            row=total_row_idx,
+                            column=idx,
+                            value=f"=SUM({col_letter}2:{col_letter}{total_row_idx - 1})",
+                        )
+                        total_cell.font = Font(bold=True)
+                        total_cell.number_format = "#,##0.00"
+
+                max_len = max(
+                    [len(str(col_name))]
+                    + [len(str(v)) for v in df[col_name].head(200).tolist()]
+                )
+                ws.column_dimensions[
+                    ws.cell(row=1, column=idx).column_letter
+                ].width = min(max_len + 4, 42)
+
+        output.seek(0)
+
+        req_user = User.query.get(user_id)
+        user_name = (
+            getattr(req_user, "name", None)
+            or (
+                req_user.email.split("@")[0]
+                if getattr(req_user, "email", None)
+                else f"User #{user_id}"
+            )
+        )
+        now_ist = helpers.get_ist_now()
+        last_meta = {
+            "from_date": from_date_str,
+            "to_date": to_date_str,
+            "downloaded_at": (
+                now_ist.isoformat() if hasattr(now_ist, "isoformat") else str(now_ist)
+            ),
+            "downloaded_by": user_name,
+            "location": location,
+            "row_count": len(records),
+        }
+        setting = AppSettings.query.filter_by(setting_key=setting_key).first()
+        if setting:
+            setting.setting_value = json.dumps(last_meta)
+        else:
+            db.session.add(
+                AppSettings(setting_key=setting_key, setting_value=json.dumps(last_meta))
+            )
+        db.session.commit()
+
+        filename = f"BOM_Vs_Actual_Tally_{from_date_str}_to_{to_date_str}.xlsx"
+        return send_file(
+            output,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=filename,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        traceback.print_exc()
         return HDCoError.server_error(error=str(e))

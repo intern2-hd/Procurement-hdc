@@ -373,7 +373,7 @@ export class NpdTicketServices {
 
   public static submitMarginCalculator(
     ticketId: number,
-    data: { submission_notes?: string; calculators?: any[] }
+    data: { calculator_id?: string; submission_notes?: string; calculators?: any[] }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -389,7 +389,7 @@ export class NpdTicketServices {
 
   public static approveMarginCalculator(
     ticketId: number,
-    data?: { approval_remarks?: string }
+    data?: { calculator_id?: string; approval_remarks?: string }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -406,7 +406,7 @@ export class NpdTicketServices {
 
   public static rejectMarginCalculator(
     ticketId: number,
-    data?: { approval_remarks?: string }
+    data?: { calculator_id?: string; approval_remarks?: string }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
