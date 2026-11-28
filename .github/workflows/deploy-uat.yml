@@ -93,7 +93,7 @@ jobs:
     name: Deploy and check UAT
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     environment: uat
     permissions:
       contents: read
@@ -118,38 +118,47 @@ jobs:
           done
           echo "New image tag: ${IMAGE_TAG}" >> "$GITHUB_STEP_SUMMARY"
       - name: Run Database Migration Job
+        timeout-minutes: 33
         run: |
-          echo "Starting Database Migration Job with ${BACKEND_IMAGE}..."
-          execution_name=$(az containerapp job start \
-            -g "$RESOURCE_GROUP" \
-            -n "job-procure-db-migrate-uat" \
+          set -euo pipefail
+          job="job-procure-db-migrate-uat"
+          az containerapp job update \
+            -g "$RESOURCE_GROUP" -n "$job" \
             --image "$BACKEND_IMAGE" \
-            --env-vars "DBVARIANT=postgres" \
-            --query name -o tsv)
-          echo "Job Execution started: ${execution_name}"
+            --only-show-errors -o none
 
-          echo "Waiting for migration to finish..."
-          status="Running"
-          for attempt in {1..30}; do
-            status=$(az containerapp job execution show \
-              -g "$RESOURCE_GROUP" \
-              -n "job-procure-db-migrate-uat" \
-              --job-execution-name "$execution_name" \
-              --query "properties.status" -o tsv)
-            echo "Attempt ${attempt}: status is ${status}"
-            if [ "$status" = "Succeeded" ]; then
-              echo "Database migration completed successfully!"
-              break
-            elif [ "$status" = "Failed" ]; then
-              echo "::error::Database migration job failed!"
-              exit 1
-            fi
-            sleep 10
-          done
-          if [ "$status" != "Succeeded" ]; then
-            echo "::error::Database migration timed out or did not succeed."
+          execution_name=$(az containerapp job start \
+            -g "$RESOURCE_GROUP" -n "$job" \
+            --query name --only-show-errors -o tsv)
+
+          if [[ -z "$execution_name" || "$execution_name" == "None" ]]; then
+            echo "::error::Azure did not return a migration execution name."
             exit 1
           fi
+
+          echo "Waiting for $execution_name to migrate using $BACKEND_IMAGE"
+          deadline=$((SECONDS + 1860))
+          while (( SECONDS < deadline )); do
+            if status=$(az containerapp job execution show \
+              -g "$RESOURCE_GROUP" -n "$job" \
+              --job-execution-name "$execution_name" \
+              --query properties.status --only-show-errors -o tsv); then
+              echo "$execution_name: $status"
+              case "$status" in
+                Succeeded)
+                  exit 0
+                  ;;
+                Failed|Stopped|Degraded)
+                  echo "::error::Migration $execution_name ended with status $status."
+                  exit 1
+                  ;;
+              esac
+            fi
+            sleep 5
+          done
+
+          echo "::error::Migration $execution_name did not report Succeeded before the deadline. Check its Azure execution status before retrying."
+          exit 1
       - name: Deploy backend
         run: |
           az containerapp update -g "$RESOURCE_GROUP" -n "$BACKEND_APP" \
