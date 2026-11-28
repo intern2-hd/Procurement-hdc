@@ -124,6 +124,7 @@ jobs:
             -g "$RESOURCE_GROUP" \
             -n "job-procure-db-migrate-uat" \
             --image "$BACKEND_IMAGE" \
+            --env-vars "DBVARIANT=postgres" \
             --query name -o tsv)
           echo "Job Execution started: ${execution_name}"
 
