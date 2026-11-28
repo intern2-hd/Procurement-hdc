@@ -134,7 +134,7 @@ jobs:
               -g "$RESOURCE_GROUP" \
               -n "job-procure-db-migrate-uat" \
               --job-execution-name "$execution_name" \
-              --query status -o tsv)
+              --query "properties.status" -o tsv)
             echo "Attempt ${attempt}: status is ${status}"
             if [ "$status" = "Succeeded" ]; then
               echo "Database migration completed successfully!"
