@@ -1,0 +1,335 @@
+version: "2.0"
+repository: "procure-hdc"
+checklist_reference: "Resolute Corp Bharat Private Limited - Code Review Checklist v1.2 (Procure)"
+
+review_policy:
+  evidence_required: true
+  direct_changed_code_required_for_high_or_critical: true
+  strict_security_and_permission_enforcement: true
+  missing_context_action: "report_sink_if_untrusted_interface_else_insufficient_evidence"
+  sink_enforcement:
+    sql_injection: >-
+      Any exported function or helper taking parameters that interpolates variables into raw SQL or
+      SQLAlchemy text() without bind parameters is an immediate CRITICAL [S06] violation, regardless of
+      whether a caller endpoint is in the PR diff.
+  never_infer_from_absence:
+    - global middleware outside changed scope unless route explicitly bypasses or omits auth decorator used by sibling routes
+    - deployment configuration outside the repository
+    - runtime test coverage not present in supplied CI evidence
+  line_reference:
+    must_match_changed_new_lines: true
+  human_process_rules:
+    ids: [S01, S17]
+    instruction: >-
+      S01 (requirement completeness / business owner alignment) and S17 (independent human peer approval)
+      are mandatory human process checks. Never create inline diff findings for S01 or S17; include their
+      status notes in the top-level PR review summary.
+
+rules:
+  # ============================================================================
+  # RESOLUTE COMMON RULES (S01 - S19) - APPLIES TO BOTH APPS
+  # ============================================================================
+  - id: S01
+    title: Does the code do what was requested and stay easy to understand?
+    applies_to: [both, procure-hdc]
+    type: human_and_advisory
+    severity: medium
+    instruction: >-
+      Match the agreed requirement. Avoid unrelated changes, use clear names, remove unused code, and keep
+      business rules separate in reusable functions rather than copying formulas across multiple endpoints.
+      Include a note in the PR summary on requirement alignment.
+    required_evidence: [changed_code, scope_or_redundancy_observation]
+
+  - id: S02
+    title: Does the server check that the user is logged in?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: >-
+      Protected requests, Flask routes, Next.js API routes, and Server Actions MUST verify missing, invalid,
+      tampered, or expired authentication tokens/sessions on the server. The server must NEVER trust a user_id,
+      email, or role passed in request body, query params, or headers without verified token/session binding.
+      For Microsoft Entra ID SSO: verify state parameter binding, browser session cookies, strict ENTRATENANTID
+      validation, single-use short-TTL auth codes in Redis, and reject inactive or revoked users at callback
+      and code exchange.
+    required_evidence: [changed_route_or_handler, missing_or_bypassed_auth_check, insecure_execution_path]
+
+  - id: S03
+    title: Can users access only the records and actions they are allowed to use?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: >-
+      Verify role permissions and record/company/department ownership checks in server code for viewing,
+      editing, searching, exporting, and downloading. Hiding a button or checking role only in the frontend UI
+      is NEVER sufficient. Flag any endpoint or query where an authenticated user can read, modify, export,
+      or approve another user's/vendor's/restricted record by changing an ID parameter (IDOR). Enforce super-admin
+      or authorized role validation on access request approval and revocation APIs.
+    required_evidence: [changed_handler_or_service, missing_role_or_ownership_check, unauthorized_access_path]
+
+  - id: S04
+    title: Are passwords, access keys and private data kept out of the code?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: >-
+      Report immediately if changed code hardcodes real passwords, API keys, SMTP credentials, Entra client
+      secrets, Azure Storage keys or SAS tokens, JWT secrets, database passwords, or private user PII into
+      source code, frontend client bundles (NEXT_PUBLIC_*), test fixtures, or log statements. Documented
+      dummy/CI placeholder strings inside CI-only workflow files are exempt.
+    required_evidence: [changed_line, exposed_secret_key_or_pii]
+
+  - id: S05
+    title: Does the server reject missing, wrong or unallowed data?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      The server MUST validate required fields, data types, numeric bounds, enum values, and allowed fields
+      even when the frontend screen is bypassed. Reject unallowed field tampering (such as client-supplied role,
+      is_super_admin, approval status, created_by, or state transitions passed directly in JSON payloads).
+    required_evidence: [changed_input_boundary, unvalidated_or_tamperable_field, direct_effect]
+
+  - id: S06
+    title: Is user-entered text treated as data, not as code or commands?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: >-
+      User-entered text MUST be treated as data, never executable code. Any query construction that formats
+      or interpolates variables into raw SQL or SQLAlchemy text() strings (e.g. text(f"...{var}...")) without
+      bind parameters is a direct, confirmed CRITICAL vulnerability regardless of whether a caller route is
+      in the diff. Also flag OS command injection (subprocess with shell=True), unsafe HTML rendering
+      (dangerouslySetInnerHTML / unescaped email HTML templates with user input), and unvalidated URL fetches (SSRF).
+    required_evidence: [changed_sink, untrusted_or_parameter_input, unsafe_construction]
+
+  - id: S07
+    title: Are amounts, totals and dates correct everywhere they appear?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Calculate final financial totals, taxes, discounts, margins, and stock adjustments on the server (never
+      trust browser-calculated totals). Use exact Decimal / Numeric types for currency (not float drift or
+      premature rounding/truncation). Distinguish empty/null vs zero. Store timestamps in UTC and display IST
+      consistently; date-only values (due dates, invoice dates) must NOT shift by a day due to timezone conversions.
+    required_evidence: [changed_calculation_or_date, precision_loss_client_trust_or_tz_shift, direct_financial_effect]
+
+  - id: S08
+    title: Does the app handle errors clearly without exposing private details?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Failed saves, transactions, or external calls must NOT be silently swallowed in core workflows, and
+      error responses sent to callers must NEVER expose internal stack traces, SQL errors, passwords, or secrets.
+      Logs should record actionable context cleanly without leaking sensitive credentials. Lazy initialization
+      helpers (e.g. get_client()) are intentional and must NOT be flagged.
+    required_evidence: [changed_exception_or_response_path, silent_failure_or_internal_detail_leak]
+
+  - id: S09
+    title: Can we see who changed or approved an important record, and when?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Changes to procurement records, PRs, POs, invoices, stock adjustments, BOM edits, user roles, or
+      Entra access requests MUST record actor identity (user_id), action, timestamp, and outcome in a protected
+      history/audit table that normal users cannot tamper with or delete.
+    required_evidence: [changed_mutation_or_approval_action, missing_or_mutable_audit_record]
+
+  - id: S10
+    title: Will the change work with a large number of records?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Flag unbounded queries (.all() without pagination/limit on growing tables like products, tickets, invoices,
+      transfers), missing database indexes on new filter/join columns, severe N+1 query loops, or outbound
+      HTTP/service calls (Vinculum, Microsoft Graph, SMTP, Redis) without explicit timeouts.
+    required_evidence: [changed_query_or_http_path, unbounded_fetch_n_plus_1_or_missing_timeout]
+
+  - id: S11
+    title: Are repeated submissions and simultaneous edits handled safely?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Repeated submissions (double clicks, network retries) and simultaneous edits MUST NOT create duplicate
+      POs, duplicate invoices, duplicate stock adjustments, duplicate access requests, or silently overwrite
+      another user's concurrent edits. Look for check-then-insert race conditions lacking unique constraints,
+      atomic upserts, row locks (with_for_update), or optimistic concurrency checks.
+    required_evidence: [changed_write_path, race_or_duplicate_condition, direct_data_corruption_risk]
+
+  - id: S12
+    title: Does the screen work during loading, errors and empty results?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Check changed React/Next.js UI components for missing loading/error/empty states, missing disabled state
+      during submission (causing accidental double-clicks), unstable list item keys (using array index on
+      mutated lists), or violations of React Rules of Hooks (conditional hooks, missing effect dependencies).
+    required_evidence: [changed_ui_component, missing_state_double_submit_or_hook_violation]
+
+  - id: S13
+    title: Is the browser-to-server connection protected?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Flag insecure HTTP usage for sensitive traffic, overly permissive wildcard CORS (Access-Control-Allow-Origin: *
+      combined with credentials), cookies lacking HttpOnly/Secure/SameSite protections on auth cookies, or
+      state-changing endpoints trusting weak origin checks without auth validation.
+    required_evidence: [changed_transport_cookie_or_cors_setting, insecure_configuration]
+
+  - id: S14
+    title: Do tests cover the change and protect existing features?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Verify test coverage of changed critical behavior. Test assertions must detect incorrect results and
+      verify that intended data actually persisted to PostgreSQL. Test data must be isolated and safely cleaned
+      up without colliding across test runs or touching production/shared databases.
+    required_evidence: [changed_behavior_or_test, missing_assertion_or_isolation_defect]
+
+  - id: S15
+    title: Do the automatic code, test, build and security checks pass?
+    applies_to: [both, procure-hdc]
+    type: ci_evidence
+    severity: high
+    instruction: >-
+      Verify automatic CI checks (Ruff security check, schema tests, integration tests, Next.js build, type check,
+      secret scan) pass without bypassing or disabling gates. A passing CI run is NOT proof that security is safe;
+      all static and dynamic security scan results must be clean.
+    required_evidence: [head_sha, failed_or_disabled_check_evidence]
+
+  - id: S16
+    title: Are uploads, imports and downloads safe?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Changed file uploads, Excel/PDF imports, Azure Blob storage operations, and downloads MUST validate allowed
+      file extensions/MIME types, enforce file size caps, prevent path traversal (../), check user authorization
+      before serving files, limit SAS sharing link lifetimes, prevent duplicate imports, and sanitize exported
+      user strings starting with =, +, -, @, tab, or CR to prevent CSV/Excel formula injection.
+    required_evidence: [changed_file_boundary, missing_validation_traversal_auth_or_formula_escape]
+
+  - id: S17
+    title: Has a different developer who knows this area reviewed the latest code?
+    applies_to: [both, procure-hdc]
+    type: human_and_advisory
+    severity: high
+    instruction: >-
+      Mandatory peer review rule. The latest PR commit SHA must be independently reviewed and approved by a
+      qualified peer before merge. Self-approvals and review bypasses are strictly prohibited. Mention peer
+      review status in the PR summary.
+    required_evidence: [latest_commit_sha, peer_review_confirmation]
+
+  - id: S18
+    title: Could this change affect other features, and is a safe release plan ready?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: medium
+    instruction: >-
+      Check whether modified shared helpers, API response shapes, permissions, or model schemas break other
+      callers across modules/frontend/exports, or turn on debug mode in production configurations. Ensure safe
+      database change steps are prepared.
+    required_evidence: [changed_shared_contract_or_setting, cross_module_breakage_or_debug_exposure]
+
+  - id: S19
+    title: Can a record be cancelled or deleted without damaging related data?
+    applies_to: [both, procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Cancellation or deletion flows MUST protect linked child records, inventory balances, uploaded files,
+      and audit history. Block unsafe hard-deletes when dependencies exist; archive or soft-delete safely with
+      proper access checks.
+    required_evidence: [changed_deletion_or_cancel_path, orphaned_data_inventory_drift_or_history_loss]
+
+  # ============================================================================
+  # PROCURE-SPECIFIC CHECKLIST RULES (P01 - P07)
+  # ============================================================================
+  - id: P01
+    title: Does Flask check requests and keep business rules organised?
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Inspect changed Flask / Flask-RESTful endpoints and services: enforce consistent input checks, explicit
+      response field filtering (never return raw password hashes or internal tokens), reusable business rule
+      functions (do not duplicate pricing/tax/approval formulas), and strict per-request isolation (never store
+      user/request state in module-level globals or shared mutable defaults).
+    required_evidence: [changed_flask_endpoint_or_service, leaked_field_shared_global_or_duplicated_rule]
+
+  - id: P02
+    title: Is Flask set up safely for the live system?
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Verify live startup configuration uses Gunicorn/WSGI (debug=False, no reloader), keeps FLASKSECRETKEY
+      strictly from secure env/Key Vault with no fallback production secret in app code, keeps confidential data
+      out of browser cookies, enforces MAX_CONTENT_LENGTH / request size caps, and ensures Docker images run as
+      non-root with minimal trusted packages.
+    required_evidence: [changed_flask_config_cookie_or_startup, unsafe_prod_setting_or_missing_limit]
+
+  - id: P03
+    title: Does SQLAlchemy save all related changes together, or none at all?
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      Related database writes within an operation MUST commit atomically together or roll back cleanly on any
+      exception (try/except with db.session.rollback()), avoiding mid-flow partial commits that corrupt
+      procurement/inventory state. Background threads or scripts opening sessions MUST close/remove them in
+      finally blocks to prevent connection pool exhaustion.
+    required_evidence: [changed_db_transaction_or_session, partial_commit_missing_rollback_or_session_leak]
+
+  - id: P04
+    title: Does PostgreSQL protect data and allow safe database changes?
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: high
+    instruction: >-
+      PostgreSQL schemas and Alembic migrations MUST enforce NOT NULL, FOREIGN KEY (matching column types),
+      UNIQUE, and CHECK constraints, store currency in Numeric/Decimal (not Float), maintain single/merged Alembic
+      head hygiene, and use idempotent/non-destructive migrations that do not lose existing production data.
+    required_evidence: [changed_model_or_alembic_migration, constraint_type_money_or_migration_risk]
+
+  - id: P05
+    title: Does Next.js keep private data out of the browser and other users' screens?
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: >-
+      Ensure NEXT_PUBLIC_* environment variables and client components NEVER embed secrets, admin credentials,
+      or internal API keys. Verify client/React-Query/Zustand caches key user-scoped responses safely and clear
+      auth/session caches completely on logout or user switch so one user never sees another user's cached data.
+    required_evidence: [changed_nextjs_client_or_store, exposed_secret_or_cross_user_cache_leak]
+
+  - id: P06
+    title: Are Next.js server actions protected even when the screen is bypassed?
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: >-
+      Every Next.js API route (client/app/api/**) and Server Action MUST independently verify authentication,
+      authorization, and input validity on the server even when the UI is bypassed. Do NOT rely on client-side
+      button hiding or route guards alone. Check file download proxies (/api/download-*) strictly for SSRF and auth!
+    required_evidence: [changed_nextjs_api_route_or_server_action, unauthenticated_or_unauthorized_server_entry]
+
+  - id: P07
+    title: Are the agreed purchase approval rules enforced by the server?
+    applies_to: [procure-hdc]
+    type: claude_check
+    severity: critical
+    instruction: >-
+      Purchase requests (PR), purchase orders (PO), service invoices, and access approvals MUST enforce on the
+      server: valid approver role, amount/budget limits, valid workflow state transitions, separation of requester
+      and approver duties (a requester/creator must NOT self-approve unless explicitly permitted by policy),
+      and invalidation/re-approval whenever approved amounts, suppliers, quantities, or items are modified.
+    required_evidence: [changed_approval_or_procurement_flow, bypassed_limit_self_approval_or_stale_approval]

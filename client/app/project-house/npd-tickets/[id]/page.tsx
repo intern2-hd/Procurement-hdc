@@ -171,6 +171,11 @@ export default function NpdTicketDetailPage() {
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "in_progress" | "overdue" | "completed">("all");
   const [taskTypeFilter, setTaskTypeFilter] = useState<string>("all");
   const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
+  const [taskDeadlineFilter, setTaskDeadlineFilter] = useState<
+    "all" | "overdue" | "due_today" | "next_7_days" | "this_month" | "has_revised" | "custom"
+  >("all");
+  const [taskDeadlineFrom, setTaskDeadlineFrom] = useState<string>("");
+  const [taskDeadlineTo, setTaskDeadlineTo] = useState<string>("");
   const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
   const [taskSortBy, setTaskSortBy] = useState<"order" | "deadline_asc" | "deadline_desc">("order");
   const [taskHasImagesOnly, setTaskHasImagesOnly] = useState<boolean>(false);
@@ -379,11 +384,39 @@ export default function NpdTicketDetailPage() {
   const taskCounts = useMemo(() => {
     const total = tasks.length;
     const completed = tasks.filter((t: any) => t.status === "Completed").length;
-    const inProgress = tasks.filter((t: any) => t.status === "In Progress").length;
-    const overdue = tasks.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated").length;
-    const pending = tasks.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress")).length;
+    const inProgressTasks = tasks.filter((t: any) => t.status === "In Progress");
+    const inProgress = inProgressTasks.length;
+    const inProgressOverdue = inProgressTasks.filter((t: any) => t.is_overdue).length;
+
+    const overdueStatus = tasks.filter(
+      (t: any) => t.status === "Overdue" || t.status === "Escalated"
+    ).length;
+    const pastDueActive = tasks.filter(
+      (t: any) =>
+        t.is_overdue &&
+        t.status !== "Completed" &&
+        t.status !== "Overdue" &&
+        t.status !== "Escalated"
+    ).length;
+    const overdue = overdueStatus + pastDueActive;
+
+    // Count Pending / On Hold strictly so Overdue / Escalated tasks are not double-counted under Pending
+    const onHold = tasks.filter((t: any) => t.status === "On Hold").length;
+    const pendingOnly = tasks.filter((t: any) => t.status === "Pending").length;
+    const pending = pendingOnly + onHold;
     const withImages = tasks.filter((t: any) => Array.isArray(t.reference_images) && t.reference_images.length > 0).length;
-    return { total, completed, inProgress, overdue, pending, withImages };
+    return {
+      total,
+      completed,
+      inProgress,
+      inProgressOverdue,
+      overdue,
+      overdueStatus,
+      pastDueActive,
+      pending,
+      onHold,
+      withImages,
+    };
   }, [tasks]);
 
   // Unique owners present in the actual tasks list
@@ -448,9 +481,14 @@ export default function NpdTicketDetailPage() {
     } else if (taskFilter === "in_progress") {
       result = result.filter((t: any) => t.status === "In Progress");
     } else if (taskFilter === "overdue") {
-      result = result.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated");
+      result = result.filter(
+        (t: any) =>
+          t.status === "Overdue" ||
+          t.status === "Escalated" ||
+          (t.is_overdue && t.status !== "Completed")
+      );
     } else if (taskFilter === "pending") {
-      result = result.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress"));
+      result = result.filter((t: any) => t.status === "Pending" || t.status === "On Hold");
     }
 
     if (taskOwnerFilter !== "all") {
@@ -459,6 +497,59 @@ export default function NpdTicketDetailPage() {
 
     if (taskTypeFilter !== "all") {
       result = result.filter((t: any) => (t.task_type || "General").toLowerCase() === taskTypeFilter.toLowerCase());
+    }
+
+    if (taskDeadlineFilter !== "all") {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const nextWeek = new Date(today);
+      nextWeek.setDate(nextWeek.getDate() + 7);
+      const thisMonthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+      thisMonthEnd.setHours(23, 59, 59, 999);
+
+      if (taskDeadlineFilter === "has_revised") {
+        result = result.filter((t: any) => Boolean(t.revised_deadline));
+      } else if (taskDeadlineFilter === "custom") {
+        if (taskDeadlineFrom || taskDeadlineTo) {
+          result = result.filter((t: any) => {
+            const eff = t.revised_deadline || t.deadline;
+            if (!eff) return false;
+            const d = new Date(eff);
+            d.setHours(0, 0, 0, 0);
+            if (taskDeadlineFrom) {
+              const s = new Date(taskDeadlineFrom);
+              s.setHours(0, 0, 0, 0);
+              if (d < s) return false;
+            }
+            if (taskDeadlineTo) {
+              const e = new Date(taskDeadlineTo);
+              e.setHours(23, 59, 59, 999);
+              if (d > e) return false;
+            }
+            return true;
+          });
+        }
+      } else {
+        result = result.filter((t: any) => {
+          const eff = t.revised_deadline || t.deadline;
+          if (!eff) return false;
+          const d = new Date(eff);
+          d.setHours(0, 0, 0, 0);
+          if (taskDeadlineFilter === "overdue") {
+            return t.status !== "Completed" && (t.is_overdue || d.getTime() < today.getTime());
+          }
+          if (taskDeadlineFilter === "due_today") {
+            return d.getTime() === today.getTime();
+          }
+          if (taskDeadlineFilter === "next_7_days") {
+            return d >= today && d <= nextWeek;
+          }
+          if (taskDeadlineFilter === "this_month") {
+            return d >= today && d <= thisMonthEnd;
+          }
+          return true;
+        });
+      }
     }
 
     if (taskHasImagesOnly) {
@@ -501,7 +592,7 @@ export default function NpdTicketDetailPage() {
     }
 
     return result;
-  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
+  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskDeadlineFilter, taskDeadlineFrom, taskDeadlineTo, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
 
   // Authorization flags
   const isOwner = !!(user && ticket && user.id === ticket.owner_id);
@@ -1797,6 +1888,11 @@ export default function NpdTicketDetailPage() {
                 >
                   <span className="text-[10px] uppercase font-bold text-amber-600 block">Pending</span>
                   <span className="text-xl font-black text-amber-600 mt-0.5 block">{taskCounts.pending}</span>
+                  {taskCounts.onHold > 0 && (
+                    <span className="text-[10px] font-semibold text-amber-600/80 block mt-0.5">
+                      Includes {taskCounts.onHold} On Hold
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1807,6 +1903,11 @@ export default function NpdTicketDetailPage() {
                 >
                   <span className="text-[10px] uppercase font-bold text-blue-600 block">In Progress</span>
                   <span className="text-xl font-black text-blue-600 mt-0.5 block">{taskCounts.inProgress}</span>
+                  {taskCounts.inProgressOverdue > 0 && (
+                    <span className="text-[10px] font-semibold text-rose-500 block mt-0.5">
+                      {taskCounts.inProgressOverdue} past deadline
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1819,6 +1920,15 @@ export default function NpdTicketDetailPage() {
                     <Flame size={12} /> Overdue / Escalated
                   </span>
                   <span className="text-xl font-black text-rose-600 mt-0.5 block">{taskCounts.overdue}</span>
+                  {taskCounts.overdue > 0 && (
+                    <span className="text-[10px] font-semibold text-rose-500/80 block mt-0.5">
+                      {taskCounts.overdueStatus > 0 && taskCounts.pastDueActive > 0
+                        ? `${taskCounts.overdueStatus} status • ${taskCounts.pastDueActive} past due`
+                        : taskCounts.overdueStatus > 0
+                        ? `${taskCounts.overdueStatus} Overdue status`
+                        : `${taskCounts.pastDueActive} past deadline`}
+                    </span>
+                  )}
                 </div>
 
                 <div
@@ -1895,6 +2005,43 @@ export default function NpdTicketDetailPage() {
                       </select>
                     </div>
 
+                    {/* Target Deadline Filter */}
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
+                      <Calendar size={13} className="text-gray-400 shrink-0" />
+                      <select
+                        value={taskDeadlineFilter}
+                        onChange={(e: any) => setTaskDeadlineFilter(e.target.value)}
+                        className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium cursor-pointer"
+                      >
+                        <option value="all">📅 All Deadlines</option>
+                        <option value="overdue">⚠️ Overdue Tasks</option>
+                        <option value="due_today">⚡ Due Today</option>
+                        <option value="next_7_days">🔥 Next 7 Days</option>
+                        <option value="this_month">🗓️ This Month</option>
+                        <option value="has_revised">🔄 Revised Date Only</option>
+                        <option value="custom">📆 Custom Date Range</option>
+                      </select>
+                    </div>
+
+                    {taskDeadlineFilter === "custom" && (
+                      <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-blue-300 dark:border-blue-800 px-2.5 py-1 rounded-xl shadow-xs">
+                        <span className="text-[10px] font-bold text-gray-400">From:</span>
+                        <input
+                          type="date"
+                          value={taskDeadlineFrom}
+                          onChange={(e) => setTaskDeadlineFrom(e.target.value)}
+                          className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium"
+                        />
+                        <span className="text-[10px] font-bold text-gray-400">To:</span>
+                        <input
+                          type="date"
+                          value={taskDeadlineTo}
+                          onChange={(e) => setTaskDeadlineTo(e.target.value)}
+                          className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium"
+                        />
+                      </div>
+                    )}
+
                     {/* Sort Dropdown */}
                     <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
                       <ArrowUpDown size={13} className="text-gray-400 shrink-0" />
@@ -1927,7 +2074,7 @@ export default function NpdTicketDetailPage() {
                 </div>
 
                 {/* Filter Summary & Active Filter Chips */}
-                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
+                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskDeadlineFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex-wrap text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-bold text-gray-400 flex items-center gap-1 mr-1">
@@ -1955,6 +2102,22 @@ export default function NpdTicketDetailPage() {
                         </span>
                       )}
 
+                      {taskDeadlineFilter !== "all" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          Deadline: {taskDeadlineFilter === "custom" ? `${taskDeadlineFrom || "..."} → ${taskDeadlineTo || "..."}` : taskDeadlineFilter.replace(/_/g, " ")}
+                          <button
+                            onClick={() => {
+                              setTaskDeadlineFilter("all");
+                              setTaskDeadlineFrom("");
+                              setTaskDeadlineTo("");
+                            }}
+                            className="hover:text-rose-600 ml-0.5"
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      )}
+
                       {taskHasImagesOnly && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                           Has Images
@@ -1974,6 +2137,9 @@ export default function NpdTicketDetailPage() {
                       onClick={() => {
                         setTaskOwnerFilter("all");
                         setTaskTypeFilter("all");
+                        setTaskDeadlineFilter("all");
+                        setTaskDeadlineFrom("");
+                        setTaskDeadlineTo("");
                         setTaskSearchQuery("");
                         setTaskFilter("all");
                         setTaskHasImagesOnly(false);

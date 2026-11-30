@@ -55,7 +55,7 @@ app.config["SQLALCHEMY_ECHO"] = False  # Set True for debugging SQL queries
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False  # Suppress warning
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 16MB
 
-db_variant = os.getenv("DBVARIANT").lower()
+db_variant = (os.getenv("DBVARIANT") or "postgres").lower()
 
 IS_DEV = os.getenv("FLASKENV") == "development"
 

@@ -1,0 +1,166 @@
+{
+  "info": {
+    "name": "HairDrama - Service Invoice Weekly Cron API",
+    "_postman_id": "a9e4e2a1-7e51-4e6c-b192-3c8c9012f101",
+    "description": "Bi-weekly (Wednesday & Friday morning) Service Invoice Tracker summary email API.\n\ncron-job.org Schedule:\n- Days: Wednesday & Friday\n- Time: 09:00 AM IST (Asia/Kolkata)\n- Cron Expression (IST): 0 9 * * 3,5\n- Cron Expression (UTC): 30 3 * * 3,5\n- Auth Header: X-API-KEY: {{api_key}} (or Authorization: Bearer {{api_key}})",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://hairdrama-internal-pbdh.onrender.com",
+      "type": "string"
+    },
+    {
+      "key": "local_base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "api_key",
+      "value": "REPLACE_WITH_API_KEY",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Send Weekly Summary (Live - Cron Trigger)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-KEY",
+            "value": "{{api_key}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        },
+        "url": {
+          "raw": "{{base_url}}/procurement/service-invoice/cron/weekly-summary",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "procurement",
+            "service-invoice",
+            "cron",
+            "weekly-summary"
+          ]
+        },
+        "description": "Triggers the Wednesday & Friday morning Service Invoice summary email to vivek.pawar@hairdramacompany.com, chintan.bhatt@sharesquare.ae, dilip.chakraborty@resolutecorp.in, and inder@hairdramacompany.com whenever open or overdue invoices exist (skips if none)."
+      }
+    },
+    {
+      "name": "Dry-Run Preview (No Email Sent)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-KEY",
+            "value": "{{api_key}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dry_run\": true,\n  \"include_html\": true\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/procurement/service-invoice/cron/weekly-summary",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "procurement",
+            "service-invoice",
+            "cron",
+            "weekly-summary"
+          ]
+        },
+        "description": "Validates auth, queries uploaded service invoices, computes summary & tab counts, lists resolved recipient emails, and returns the rendered HTML preview without sending any emails."
+      }
+    },
+    {
+      "name": "Send Test Email to Specific Recipient",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-KEY",
+            "value": "{{api_key}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipients\": [\n    \"your-email@hairdramacompany.com\"\n  ],\n  \"send_if_empty\": true\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/procurement/service-invoice/cron/weekly-summary",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "procurement",
+            "service-invoice",
+            "cron",
+            "weekly-summary"
+          ]
+        },
+        "description": "Sends the formatted summary email to a specific test email address instead of all Service Invoice users."
+      }
+    },
+    {
+      "name": "Local Server - Dry-Run Preview",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-API-KEY",
+            "value": "{{api_key}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dry_run\": true,\n  \"include_html\": true\n}"
+        },
+        "url": {
+          "raw": "{{local_base_url}}/procurement/service-invoice/cron/weekly-summary",
+          "host": [
+            "{{local_base_url}}"
+          ],
+          "path": [
+            "procurement",
+            "service-invoice",
+            "cron",
+            "weekly-summary"
+          ]
+        }
+      }
+    }
+  ]
+}

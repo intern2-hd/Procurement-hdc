@@ -762,4 +762,39 @@ public static saveTallyVoucher(
             },
         });
     }
+
+    public static getTallyBomVsActualLastDownload(location?: string): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/tally-bom-vs-actual-last-download",
+            query: location ? { location } : undefined,
+            errors: {
+                401: "Unauthorized",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static exportTallyBomVsActualExcel(params: {
+        from_date: string;
+        to_date: string;
+        location?: string;
+    }): CancelablePromise<Blob> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/export-tally-bom-vs-actual-excel",
+            query: {
+                from_date: params.from_date,
+                to_date: params.to_date,
+                ...(params.location ? { location: params.location } : {}),
+            },
+            responseType: "blob",
+            errors: {
+                400: "Invalid date range",
+                401: "Unauthorized",
+                404: "No Tally-completed records found for the selected date range",
+                500: "Internal Server Error",
+            },
+        } as any);
+    }
 }
