@@ -180,6 +180,7 @@ def run_backup():
     data_command = [
         pg_dump_path,
         "--data-only",
+        "--disable-triggers",
         "--exclude-schema=auth",
         "--exclude-schema=extensions",
         "--exclude-schema=graphql",
@@ -399,14 +400,33 @@ def restore_from_azure():
             conn.autocommit = True
             cur = conn.cursor()
 
+            # Ensure schema "extensions" exists (present in Supabase by default, but not in Azure/vanilla Postgres)
+            cur.execute("CREATE SCHEMA IF NOT EXISTS extensions;")
+
             logging.info(f"Found extensions to enable: {extensions_to_enable}")
             for ext_name in extensions_to_enable:
-                logging.info(f"Enabling extension: {ext_name}")
-                cur.execute(
-                    f'CREATE EXTENSION IF NOT EXISTS "{ext_name}" WITH SCHEMA extensions;'
-                )
+                # Skip Supabase-specific extensions when restoring to Azure or standard PostgreSQL
+                if "supabase" in ext_name.lower():
+                    logging.info(f"Skipping platform-specific extension: {ext_name}")
+                    continue
 
-            logging.info("All required extensions have been enabled successfully.")
+                logging.info(f"Enabling extension: {ext_name}")
+                try:
+                    cur.execute(
+                        f'CREATE EXTENSION IF NOT EXISTS "{ext_name}" WITH SCHEMA extensions;'
+                    )
+                except Exception as ext_err:
+                    logging.warning(
+                        f"Failed to enable extension '{ext_name}' with schema 'extensions': {ext_err}. Retrying without schema..."
+                    )
+                    try:
+                        cur.execute(f'CREATE EXTENSION IF NOT EXISTS "{ext_name}";')
+                    except Exception as fallback_err:
+                        logging.warning(
+                            f"Could not enable extension '{ext_name}': {fallback_err}"
+                        )
+
+            logging.info("All required extensions have been processed.")
             cur.close()
 
     except FileNotFoundError:
@@ -439,6 +459,7 @@ def restore_from_azure():
         cur.execute("DROP SCHEMA public CASCADE;")
         logging.info("Executing: CREATE SCHEMA public;")
         cur.execute("CREATE SCHEMA public;")
+        cur.execute("GRANT ALL ON SCHEMA public TO public;")
         cur.close()
         logging.info("Public schema has been wiped and recreated.")
     except Exception as e:
@@ -461,6 +482,30 @@ def restore_from_azure():
             filename = fname
             local_path = os.path.join(local_backup_dir, filename)
             logging.info(f"Executing restore for: {filename}")
+
+            if filename == "data.sql":
+                # Prepend session_replication_role = 'replica' to data.sql
+                # to prevent foreign key dependency conflicts and trigger failures during bulk insertion
+                logging.info(
+                    "Preparing data.sql: setting session_replication_role = 'replica'..."
+                )
+                temp_prep_path = local_path + ".tmp"
+                try:
+                    with open(
+                        local_path, "r", encoding="utf-8", errors="ignore"
+                    ) as src, open(temp_prep_path, "w", encoding="utf-8") as dst:
+                        dst.write("SET session_replication_role = 'replica';\n\n")
+                        for line in src:
+                            dst.write(line)
+                        dst.write("\n\nSET session_replication_role = 'origin';\n")
+                    os.replace(temp_prep_path, local_path)
+                    logging.info(
+                        "Successfully added replica role statements to data.sql."
+                    )
+                except Exception as prep_err:
+                    logging.warning(
+                        f"Could not prepend replication role to data.sql: {prep_err}"
+                    )
 
             command = [
                 psql_path,
