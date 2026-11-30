@@ -6,6 +6,7 @@ import datetime
 import logging
 import requests
 import json
+import urllib.parse
 import psycopg2
 from dotenv import load_dotenv
 
@@ -110,12 +111,18 @@ def run_backup():
     pg_dumpall_path = get_tool_path("pg_dumpall")
     pg_dump_path = get_tool_path("pg_dump")
 
-    db_url = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}"
+    env = os.environ.copy()
+    if PG_PASSWORD:
+        env["PGPASSWORD"] = str(PG_PASSWORD)
+
+    encoded_user = urllib.parse.quote_plus(str(PG_USER or ""))
+    encoded_pass = urllib.parse.quote_plus(str(PG_PASSWORD or ""))
+    db_url = (
+        f"postgresql://{encoded_user}:{encoded_pass}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}"
+    )
 
     roles_path = os.path.join(backup_dir, backup_files["roles"])
-    base_roles_cmd = (
-        f'"{pg_dumpall_path}" --roles-only --no-role-passwords --dbname="{db_url}"'
-    )
+    base_roles_cmd = f'"{pg_dumpall_path}" -h "{PG_HOST}" -p {PG_PORT or 5432} -U "{PG_USER}" --roles-only --no-role-passwords'
 
     excluded_roles = [
         "postgres",
@@ -164,6 +171,14 @@ def run_backup():
     # Base commands without flags that might be unsupported
     schema_base_command = [
         pg_dump_path,
+        "-h",
+        str(PG_HOST),
+        "-p",
+        str(PG_PORT or 5432),
+        "-U",
+        str(PG_USER),
+        "-d",
+        str(PG_DATABASE),
         "--schema-only",
         "--no-owner",
         "--no-privileges",
@@ -175,10 +190,17 @@ def run_backup():
         "--exclude-schema=realtime",
         "--exclude-schema=storage",
         "--exclude-schema=vault",
-        f"--dbname={db_url}",
     ]
     data_command = [
         pg_dump_path,
+        "-h",
+        str(PG_HOST),
+        "-p",
+        str(PG_PORT or 5432),
+        "-U",
+        str(PG_USER),
+        "-d",
+        str(PG_DATABASE),
         "--data-only",
         "--exclude-schema=auth",
         "--exclude-schema=extensions",
@@ -189,13 +211,17 @@ def run_backup():
         "--exclude-schema=storage",
         "--exclude-schema=vault",
         f"--file={data_path}",
-        f"--dbname={db_url}",
     ]
 
     try:
         logging.info("Running backup for roles...")
         subprocess.run(
-            roles_command_str, shell=True, check=True, capture_output=True, text=True
+            roles_command_str,
+            shell=True,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
         )
         logging.info(f"Roles backup created successfully at: {roles_path}")
         created_files.append({"path": roles_path, "name": backup_files["roles"]})
@@ -209,6 +235,7 @@ def run_backup():
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=env,
         )
         stdout, stderr = process.communicate()
 
@@ -239,7 +266,9 @@ def run_backup():
         created_files.append({"path": schema_path, "name": backup_files["schema"]})
 
         logging.info("Running backup for data...")
-        subprocess.run(data_command, check=True, capture_output=True, text=True)
+        subprocess.run(
+            data_command, check=True, capture_output=True, text=True, env=env
+        )
         logging.info(f"Data backup created successfully at: {data_path}")
         created_files.append({"path": data_path, "name": backup_files["data"]})
 
@@ -470,9 +499,17 @@ def restore_from_azure():
             conn.close()
 
     psql_path = get_tool_path("psql")
-    db_url = f"postgresql://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}"
+    encoded_user = urllib.parse.quote_plus(str(PG_USER or ""))
+    encoded_pass = urllib.parse.quote_plus(str(PG_PASSWORD or ""))
+    db_url = (
+        f"postgresql://{encoded_user}:{encoded_pass}@{PG_HOST}:{PG_PORT}/{PG_DATABASE}"
+    )
 
     logging.warning("Starting psql restore process...")
+
+    env = os.environ.copy()
+    if PG_PASSWORD:
+        env["PGPASSWORD"] = str(PG_PASSWORD)
 
     try:
         restore_order = ["roles.sql", "schema.sql", "data.sql"]
@@ -509,8 +546,14 @@ def restore_from_azure():
 
             command = [
                 psql_path,
-                "--dbname",
-                db_url,
+                "-h",
+                str(PG_HOST),
+                "-p",
+                str(PG_PORT or 5432),
+                "-U",
+                str(PG_USER),
+                "-d",
+                str(PG_DATABASE),
                 "--file",
                 local_path,
                 "-a",
@@ -521,7 +564,7 @@ def restore_from_azure():
                 # because some roles might already exist in the target environment.
                 command.extend(["-v", "ON_ERROR_STOP=0"])
                 result = subprocess.run(
-                    command, check=False, capture_output=True, text=True
+                    command, check=False, capture_output=True, text=True, env=env
                 )
                 logging.info(
                     f"Executed restore for: {filename}. Exit code: {result.returncode}"
@@ -533,7 +576,7 @@ def restore_from_azure():
             else:
                 command.extend(["--single-transaction", "-v", "ON_ERROR_STOP=1"])
                 result = subprocess.run(
-                    command, check=True, capture_output=True, text=True
+                    command, check=True, capture_output=True, text=True, env=env
                 )
                 logging.info(f"Successfully restored {filename}.")
                 logging.debug(f"psql stdout: {result.stdout}")
