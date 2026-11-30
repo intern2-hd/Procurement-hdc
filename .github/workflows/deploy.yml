@@ -91,7 +91,7 @@ jobs:
     name: Deploy and check Production
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     environment: prod
     permissions:
       contents: read
@@ -115,6 +115,54 @@ jobs:
             printf '%s\n' "Previous images for ${app}:" '```json' "$previous" '```' >> "$GITHUB_STEP_SUMMARY"
           done
           echo "New image tag: ${IMAGE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run Database Migration Job
+        timeout-minutes: 33
+        run: |
+          set -euo pipefail
+          job="job-procure-db-migrate-prod"
+          job_rg="$RESOURCE_GROUP"
+          if ! az containerapp job show -g "$job_rg" -n "$job" --only-show-errors -o none 2>/dev/null; then
+            if az containerapp job show -g "rg-procure-uat-01" -n "$job" --only-show-errors -o none 2>/dev/null; then
+              job_rg="rg-procure-uat-01"
+            fi
+          fi
+          az containerapp job update \
+            -g "$job_rg" -n "$job" \
+            --image "$BACKEND_IMAGE" \
+            --only-show-errors -o none
+
+          execution_name=$(az containerapp job start \
+            -g "$job_rg" -n "$job" \
+            --query name --only-show-errors -o tsv)
+
+          if [[ -z "$execution_name" || "$execution_name" == "None" ]]; then
+            echo "::error::Azure did not return a migration execution name."
+            exit 1
+          fi
+
+          echo "Waiting for $execution_name to migrate using $BACKEND_IMAGE"
+          deadline=$((SECONDS + 1860))
+          while (( SECONDS < deadline )); do
+            if status=$(az containerapp job execution show \
+              -g "$job_rg" -n "$job" \
+              --job-execution-name "$execution_name" \
+              --query properties.status --only-show-errors -o tsv); then
+              echo "$execution_name: $status"
+              case "$status" in
+                Succeeded)
+                  exit 0
+                  ;;
+                Failed|Stopped|Degraded)
+                  echo "::error::Migration $execution_name ended with status $status."
+                  exit 1
+                  ;;
+              esac
+            fi
+            sleep 5
+          done
+
+          echo "::error::Migration $execution_name did not report Succeeded before the deadline. Check its Azure execution status before retrying."
+          exit 1
       - name: Deploy backend
         run: |
           az containerapp update -g "$RESOURCE_GROUP" -n ca-procure-api-prod-v2 \

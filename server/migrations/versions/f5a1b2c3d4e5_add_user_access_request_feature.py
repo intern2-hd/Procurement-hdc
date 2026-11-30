@@ -71,8 +71,8 @@ def upgrade():
     
     op.create_index(
         "ix_access_requests_status_requested_at",
+        "access_requests",
         ["status", "requested_at"],
-        table_name="access_requests",
         postgresql_using="btree",
         postgresql_ops={"requested_at": "DESC"},
     )
