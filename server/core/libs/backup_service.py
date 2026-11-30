@@ -180,7 +180,6 @@ def run_backup():
     data_command = [
         pg_dump_path,
         "--data-only",
-        "--disable-triggers",
         "--exclude-schema=auth",
         "--exclude-schema=extensions",
         "--exclude-schema=graphql",
@@ -496,12 +495,13 @@ def restore_from_azure():
                     ) as src, open(temp_prep_path, "w", encoding="utf-8") as dst:
                         dst.write("SET session_replication_role = 'replica';\n\n")
                         for line in src:
+                            # Filter out ALTER TABLE ... TRIGGER ALL which fails on managed/non-superuser cloud DBs
+                            if "TRIGGER ALL;" in line:
+                                continue
                             dst.write(line)
                         dst.write("\n\nSET session_replication_role = 'origin';\n")
                     os.replace(temp_prep_path, local_path)
-                    logging.info(
-                        "Successfully added replica role statements to data.sql."
-                    )
+                    logging.info("Successfully prepared data.sql with replica role.")
                 except Exception as prep_err:
                     logging.warning(
                         f"Could not prepend replication role to data.sql: {prep_err}"
