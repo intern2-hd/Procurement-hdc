@@ -69,6 +69,7 @@ def upgrade():
         sa.UniqueConstraint("entra_tenant_id", "entra_object_id", name="uq_access_requests_entra_identity"),
     )
     
+    # ✅ CORRECT:
     op.create_index(
         "ix_access_requests_status_requested_at",
         "access_requests",
