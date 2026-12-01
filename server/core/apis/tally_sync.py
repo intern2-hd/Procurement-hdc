@@ -3,12 +3,17 @@ from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required, api_key_required
-from sqlalchemy import create_engine, text
-from sqlalchemy.pool import NullPool
+from sqlalchemy import text
+import base64
 import os
+import re
 import pytz
 from datetime import datetime
+from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives import serialization
 from psycopg2.extras import execute_values
+import snowflake.connector
+from snowflake.connector import DictCursor
 from core import db, cache
 from core.models.app_settings import AppSettings
 
@@ -18,8 +23,84 @@ from core.apis.procurement.upload_lock import (
     _acquire_upload_lock,
     _release_upload_lock,
 )
-from core.models.procurement.godown_inventory import GodownInventory
 from core.apis.procurement.open_purchase_order import sync_open_pos_from_tally_rows
+
+
+def _upsert_app_setting(setting_key: str, setting_value: str) -> None:
+    """Update an AppSettings row in-place or stage a new one in the current session."""
+    setting = AppSettings.query.filter_by(setting_key=setting_key).first()
+    if setting:
+        setting.setting_value = setting_value
+    else:
+        db.session.add(
+            AppSettings(setting_key=setting_key, setting_value=setting_value)
+        )
+
+
+def _load_snowflake_private_key_bytes() -> bytes | None:
+    """Load and decrypt a PEM private key from SNOWFLAKE_PRIVATE_KEY (PEM or base64) or SNOWFLAKE_PRIVATE_KEY_PATH."""
+    raw_key = (os.environ.get("SNOWFLAKE-PRIVATE-KEY") or "").strip()
+    key_path = (os.environ.get("SNOWFLAKE-PRIVATE-KEY-PATH") or "").strip()
+
+    pem_bytes = None
+    if raw_key:
+        if "-----BEGIN" in raw_key:
+            pem_bytes = raw_key.replace("\\n", "\n").encode("utf-8")
+        else:
+            pem_bytes = base64.b64decode(raw_key)
+    elif key_path:
+        with open(key_path, "rb") as f:
+            pem_bytes = f.read()
+
+    if not pem_bytes:
+        return None
+
+    passphrase = os.environ.get("SNOWFLAKE-PRIVATE-KEY-PASSPHRASE")
+    password = passphrase.encode("utf-8") if passphrase else None
+    private_key = serialization.load_pem_private_key(
+        pem_bytes, password=password, backend=default_backend()
+    )
+    return private_key.private_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+
+
+def _get_snowflake_connection():
+    """Open a Snowflake connection using SNOWFLAKE_* env vars (key-pair auth preferred)."""
+    account = (os.environ.get("SNOWFLAKE-ACCOUNT") or "").strip()
+    account = re.sub(r"^https?://", "", account, flags=re.IGNORECASE)
+    account = re.sub(r"\.snowflakecomputing\.com.*$", "", account, flags=re.IGNORECASE)
+
+    user = (os.environ.get("SNOWFLAKE-USER") or "").strip()
+    database = (os.environ.get("SNOWFLAKE-DATABASE") or "TALLY_DB").strip()
+    schema = (os.environ.get("SNOWFLAKE-SCHEMA") or "TALLY_SCHEMA").strip()
+    warehouse = (os.environ.get("SNOWFLAKE-WAREHOUSE") or "COMPUTE_WH").strip()
+    role = (os.environ.get("SNOWFLAKE-ROLE") or "").strip()
+
+    if not account or not user:
+        raise ValueError("SNOWFLAKE-ACCOUNT and SNOWFLAKE-USER must be configured.")
+
+    connect_kwargs = {
+        "account": account,
+        "user": user,
+        "database": database,
+        "schema": schema,
+        "warehouse": warehouse,
+        "login_timeout": 30,
+        "network_timeout": 120,
+    }
+    if role:
+        connect_kwargs["role"] = role
+
+    pk_bytes = _load_snowflake_private_key_bytes()
+    if pk_bytes:
+        connect_kwargs["private_key"] = pk_bytes
+    else:
+        connect_kwargs["password"] = os.environ.get("SNOWFLAKE-PASSWORD", "")
+
+    return snowflake.connector.connect(**connect_kwargs)
 
 
 def bulk_sync_tally_data():
@@ -85,9 +166,13 @@ def bulk_sync_tally_data():
                     dt = datetime.strptime(
                         f"{d}/{m}/{y}, {parts[1]}", "%d/%m/%Y, %I:%M:%S %p"
                     )
-                    conn_sync_ms = dt.timestamp()
+                    conn_sync_ms = (
+                        pytz.timezone("Asia/Kolkata").localize(dt).timestamp()
+                    )
                 else:
-                    conn_sync_ms = datetime.fromisoformat(raw_val).timestamp()
+                    conn_sync_ms = datetime.fromisoformat(
+                        raw_val.replace("Z", "+00:00")
+                    ).timestamp()
             except Exception:
                 pass
 
@@ -101,61 +186,34 @@ def bulk_sync_tally_data():
                 "You have already pulled the latest data from Tally."
             )
 
-        host = os.environ.get("TALLY_DB_HOST")
-        port = os.environ.get("TALLY_DB_PORT", "6543")
-        dbname = os.environ.get("TALLY_DB_NAME", "postgres")
-        user = os.environ.get("TALLY_DB_USER")
-        password = os.environ.get("TALLY_DB_PASSWORD", "")
+        # 1. Fetch data from Snowflake Tally DB (rpt_stock_godown, rpt_open_po)
+        sf_conn = _get_snowflake_connection()
+        try:
+            with sf_conn.cursor(DictCursor) as cur:
+                # Godown-wise closing stock, pre-computed by the Tally connector after every sync.
+                cur.execute(
+                    """
+                    SELECT sku, godown, closing_quantity
+                    FROM rpt_stock_godown
+                    """
+                )
+                tally_rows = [
+                    {k.lower(): v for k, v in row.items()} for row in cur.fetchall()
+                ]
 
-        conn_str = f"postgresql://{user}:{password}@{host}:{port}/{dbname}"
-        # NullPool: the connection is closed when the `with` block ends (no idle pools left per request)
-        engine = create_engine(conn_str, poolclass=NullPool)
-
-        # 1. Fetch data from Tally DB
-        with engine.connect() as connection:
-            # Godown-wise closing stock, pre-computed by the Tally connector after every sync
-            # (tally_connector/report-tables.sql). Matches Tally's godown closing stock, sign included.
-            tally_query = text(
-                """
-            SELECT sku, godown, closing_quantity
-            FROM rpt_stock_godown
-            """
-            )
-            tally_result = connection.execute(tally_query)
-            tally_rows = tally_result.mappings().all()
-
-            # Open purchase-order lines, pre-computed by the Tally connector (rpt_open_po).
-            # All open lines, including those not yet due; matches Tally's Purchase Orders Outstanding.
-            open_po_rows = (
-                connection.execute(
-                    text(
-                        """
+                # Open purchase-order lines, pre-computed by the Tally connector (rpt_open_po).
+                cur.execute(
+                    """
                     SELECT order_date, order_no, party_name, item_name, ordered_qty, pending_qty,
                            rate, value, due_on, overdue_days
                     FROM rpt_open_po
                     """
-                    )
                 )
-                .mappings()
-                .all()
-            )
-
-            # Get timestamp config
-            result = connection.execute(text("SELECT * FROM config LIMIT 1"))
-            config_row = result.mappings().first()
-            if config_row:
-                raw_val = config_row.get("value")
-                try:
-                    dt = datetime.strptime(raw_val, "%d/%m/%Y, %I:%M:%S %p")
-                    timestamp = (
-                        dt.strftime("%d-%b %Y, %I:%M:%S %p")
-                        .replace("AM", "am")
-                        .replace("PM", "pm")
-                    )
-                except Exception:
-                    timestamp = str(raw_val)
-            else:
-                timestamp = "No config found"
+                open_po_rows = [
+                    {k.lower(): v for k, v in row.items()} for row in cur.fetchall()
+                ]
+        finally:
+            sf_conn.close()
 
         # 2. Process and map data in-memory (O(N) operations)
         # Fetch Product map (id, sku, unit_of_measure, type) in a single O(1) bulk fetch
@@ -241,13 +299,7 @@ def bulk_sync_tally_data():
             # 3.6 Save sync timestamps (Tally sync + the PO page's "last updated")
             now_str = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
             for ts_key in ("last_tally_db_sync_time", "last_po_upload_time"):
-                setting = AppSettings.query.filter_by(setting_key=ts_key).first()
-                if setting:
-                    setting.setting_value = now_str
-                else:
-                    db.session.add(
-                        AppSettings(setting_key=ts_key, setting_value=now_str)
-                    )
+                _upsert_app_setting(ts_key, now_str)
 
             db.session.commit()
             cache.clear()
@@ -285,6 +337,43 @@ def sync_tally_data(user_id, user_role):
 def update_tally_via_api():
     """API endpoint to upload/sync tally data via external API key."""
     return bulk_sync_tally_data()
+
+
+@tally_sync_bp.route("/connector-status", methods=["POST"], strict_slashes=False)
+@api_key_required
+def update_connector_status():
+    """Update Tally connector sync status and timestamps in AppSettings via API key."""
+    try:
+        payload = request.get_json(silent=True) or {}
+        status = (payload.get("status") or "").strip().lower()
+        if status not in ("syncing", "success", "failed"):
+            return HDCoError.bad_request(
+                "Invalid status. Must be one of: syncing, success, failed."
+            )
+
+        status_time_utc = datetime.now(pytz.UTC).isoformat()
+        _upsert_app_setting("Tally connector Sync Status", status)
+        _upsert_app_setting("Tally connector Sync Status Time", status_time_utc)
+
+        sync_time_ist = None
+        if status == "success":
+            sync_time_ist = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+            _upsert_app_setting("Tally connector Sync Time", sync_time_ist)
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Tally connector status updated to '{status}'.",
+                "status": status,
+                "status_time": status_time_utc,
+                "sync_time": sync_time_ist,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=False, error=str(e))
 
 
 @tally_sync_bp.route("/last_sync_time", methods=["GET"], strict_slashes=False)
