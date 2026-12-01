@@ -15,7 +15,7 @@ charset-normalizer==3.4.2
 click==8.1.8
 colorama==0.4.6
 croniter==6.0.0
-cryptography==46.0.3
+cryptography==50.0.2
 distlib==0.3.9
 et_xmlfile==2.0.0
 filelock==3.18.0
@@ -66,7 +66,7 @@ pillow==11.2.1
 platformdirs==4.3.7
 pre_commit==4.2.0
 proto-plus==1.26.1
-protobuf==6.31.1
+protobuf==6.33.6
 psutil==7.0.0
 psycopg2-binary==2.9.10
 pyasn1==0.6.1
@@ -112,3 +112,5 @@ zope.interface==7.2
 azure-storage-blob==12.19.0
 imgkit==1.2.3
 xhtml2pdf==0.2.17
+snowflake-connector-python==5.2.0
+tomlkit==0.15.3
