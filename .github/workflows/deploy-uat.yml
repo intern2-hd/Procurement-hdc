@@ -85,9 +85,7 @@ jobs:
           file: ${{ matrix.context }}/Dockerfile
           push: true
           tags: ${{ steps.image.outputs.address }}
-          build-args: ${{ matrix.component == 'frontend' && format('NEXT_PUBLIC_API_BASE_URL={0}
-CANONICAL_FRONTEND_URL={1}
-AZURE_FRONTEND_HOSTNAME={2}', secrets.AZURE_API_BASE_URL, secrets.CANONICAL_FRONTEND_URL, secrets.AZURE_FRONTEND_HOSTNAME) || '' }}
+          build-args: ${{ matrix.component == 'frontend' && format('NEXT_PUBLIC_API_BASE_URL={0}\nCANONICAL_FRONTEND_URL={1}\nAZURE_FRONTEND_HOSTNAME={2}', secrets.AZURE_API_BASE_URL, secrets.CANONICAL_FRONTEND_URL, secrets.AZURE_FRONTEND_HOSTNAME) || '' }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
