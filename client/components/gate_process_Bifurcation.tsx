@@ -3492,6 +3492,7 @@ export default function GateEntryBifurcation({
             gateEntryId={entry.id}
             poNumber={form.po_number}
             location={entry?.location || form.location || "Ahmedabad"}
+            materialType={entry?.material_type || ""}
             isQcCompleted={Boolean(entry?.qc_completed)}
             onComplete={() => {
               toast.success("QC Process Completed");
