@@ -2660,7 +2660,8 @@ export default function TicketPreview({
 
         {/* ✳️ View All SKUs Modal */}
         <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl sm:max-w-[780px] w-full p-0 overflow-hidden">
+          {skuViewDialogOpen && (
+            <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl sm:max-w-[780px] w-full p-0 overflow-hidden">
             {(() => {
               const activeViewTicket =
                 printTicket ||
@@ -3068,6 +3069,7 @@ export default function TicketPreview({
               );
             })()}
           </DialogContent>
+          )}
         </Dialog>
 
         {/* ✳️ Missing Bin Dialog — stacked above the View SKU dialog */}
@@ -3146,7 +3148,8 @@ export default function TicketPreview({
           open={completionViewDialogOpen}
           onOpenChange={setCompletionViewDialogOpen}
         >
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
+          {completionViewDialogOpen && (
+            <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
             <DialogTitle className="text-base font-semibold text-purple-600 dark:text-purple-400 mb-2">
               Completed SKUs for Ticket #{viewCompletionTicketId}
               <span className="text-sm text-gray-500 dark:text-gray-400 ml-2">
@@ -3242,6 +3245,7 @@ export default function TicketPreview({
               </Button>
             </DialogFooter>
           </DialogContent>
+          )}
         </Dialog>
 
         {/* Full Remarks Modal */}
@@ -3484,7 +3488,8 @@ export default function TicketPreview({
           Pivot: SKU (rows) × Effective Deadline (columns) → Combined Qty
           ═══════════════════════════════════════════════════════════════════ */}
       <Dialog open={whDashOpen} onOpenChange={setWhDashOpen}>
-        <DialogContent className="bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-[98vw] max-w-[1450px] max-h-[92vh] flex flex-col p-0 overflow-hidden [&>button]:text-slate-400 [&>button:hover]:text-white [&>button]:top-4 [&>button]:right-5 [&>button]:h-8 [&>button]:w-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:rounded-lg [&>button]:bg-white/10 [&>button:hover]:bg-white/20 [&>button]:border [&>button]:border-white/10 [&>button]:transition-all">
+        {whDashOpen && (
+          <DialogContent className="bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-[98vw] max-w-[1450px] max-h-[92vh] flex flex-col p-0 overflow-hidden [&>button]:text-slate-400 [&>button:hover]:text-white [&>button]:top-4 [&>button]:right-5 [&>button]:h-8 [&>button]:w-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:rounded-lg [&>button]:bg-white/10 [&>button:hover]:bg-white/20 [&>button]:border [&>button]:border-white/10 [&>button]:transition-all">
           {(() => {
             // ── 1. Collect WareHouse (Bulk-Ond) open tickets ──────────────
             const whTickets = statusTickets.filter(
@@ -4695,6 +4700,7 @@ export default function TicketPreview({
             );
           })()}
         </DialogContent>
+        )}
       </Dialog>
 
       {/* ═══════════════════════════════════════════════════════════════════════
@@ -4703,7 +4709,8 @@ export default function TicketPreview({
            Pivot: SKU × Deadline, grouped by channel, with project name info.
            ═══════════════════════════════════════════════════════════════════════ */}
       <Dialog open={bulkMatrixOpen} onOpenChange={setBulkMatrixOpen}>
-        <DialogContent className="bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-[98vw] max-w-[1450px] max-h-[92vh] flex flex-col p-0 overflow-hidden [&>button]:text-slate-400 [&>button:hover]:text-white [&>button]:top-4 [&>button]:right-5 [&>button]:h-8 [&>button]:w-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:rounded-lg [&>button]:bg-white/10 [&>button:hover]:bg-white/20 [&>button]:border [&>button]:border-white/10 [&>button]:transition-all">
+        {bulkMatrixOpen && (
+          <DialogContent className="bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl w-[98vw] max-w-[1450px] max-h-[92vh] flex flex-col p-0 overflow-hidden [&>button]:text-slate-400 [&>button:hover]:text-white [&>button]:top-4 [&>button]:right-5 [&>button]:h-8 [&>button]:w-8 [&>button]:flex [&>button]:items-center [&>button]:justify-center [&>button]:rounded-lg [&>button]:bg-white/10 [&>button:hover]:bg-white/20 [&>button]:border [&>button]:border-white/10 [&>button]:transition-all">
           {(() => {
             // ── 1. Collect Bulk open tickets ───────────────────────────────
             const bulkTickets = statusTickets.filter(
@@ -5657,6 +5664,7 @@ export default function TicketPreview({
             );
           })()}
         </DialogContent>
+        )}
       </Dialog>
 
       <BulkHamleysPoDialog

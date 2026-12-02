@@ -28,6 +28,7 @@ import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogFooter, DialogHeader } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
+import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 import {
   Activity,
@@ -37,6 +38,7 @@ import {
   Clock,
   ExternalLink,
   Loader2,
+  Mail,
 } from "lucide-react";
 
 type GateEntry = {
@@ -182,6 +184,67 @@ export default function GateEntryList({
   const [reviewLoading, setReviewLoading] = useState(false);
   const [reviewNote, setReviewNote] = useState("");
   const [isActioning, setIsActioning] = useState(false);
+  const [isBulkResending, setIsBulkResending] = useState(false);
+  const [isBulkClearing, setIsBulkClearing] = useState(false);
+  const currentUser = useStore((state) => state.user);
+  const isDev = Number(currentUser?.role) === 7;
+
+  const handleBulkClearPendingApprovals = async () => {
+    if (
+      !confirm(
+        `One-shot clear ALL pending QC recipient & GRN owner approvals${location && location !== "All" ? ` for ${location}` : ""} and move them directly to Purchase Booking / Invoice Pending?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      setIsBulkClearing(true);
+      const res = await GateEntryPointService.bulkClearPendingApprovals({
+        location: location || "All",
+      });
+      toast.success(
+        res?.message ||
+          `Cleared ${res?.cleared_count ?? 0} pending entry(ies).`,
+      );
+      reload?.();
+    } catch (err: any) {
+      toast.error(
+        err?.body?.message ||
+          err?.message ||
+          "Failed to clear pending approvals",
+      );
+    } finally {
+      setIsBulkClearing(false);
+    }
+  };
+
+  const handleBulkResendApprovals = async () => {
+    if (
+      !confirm(
+        `Resend pending QC batch and GRN receipt approval emails${location && location !== "All" ? ` for ${location}` : ""}?`,
+      )
+    ) {
+      return;
+    }
+    try {
+      setIsBulkResending(true);
+      const res = await GateEntryPointService.bulkResendApprovalEmails({
+        location: location || "All",
+      });
+      toast.success(
+        res?.message ||
+          `Resent ${res?.total_sent ?? 0} pending approval email(s).`,
+      );
+    } catch (err: any) {
+      toast.error(
+        err?.body?.message ||
+          err?.message ||
+          "Failed to bulk resend approval emails",
+      );
+    } finally {
+      setIsBulkResending(false);
+    }
+  };
 
   // Users mapping for owner display
   const [userMap, setUserMap] = useState<Record<string, string>>({});
@@ -448,6 +511,43 @@ export default function GateEntryList({
           >
             Sort: {sortOrder === "asc" ? "↑ ASC" : "↓ DESC"}
           </Button>
+
+          {(activeTab === "QC Pending" ||
+            activeTab === "invoice-uploaded" ||
+            activeTab === "grn-uploaded") && (
+            <>
+              <Button
+                variant="outline"
+                disabled={isBulkResending}
+                onClick={handleBulkResendApprovals}
+                className="w-full sm:w-auto border-amber-300 text-amber-700 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-950/40 flex items-center gap-2"
+                title="Resend approval emails for all pending QC batches and GRN receipt approvals"
+              >
+                {isBulkResending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Mail className="w-4 h-4" />
+                )}
+                Bulk Resend Pending Mails
+              </Button>
+              {isDev && (
+                <Button
+                  variant="outline"
+                  disabled={isBulkClearing}
+                  onClick={handleBulkClearPendingApprovals}
+                  className="w-full sm:w-auto border-emerald-300 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-700 dark:text-emerald-300 dark:hover:bg-emerald-950/40 flex items-center gap-2"
+                  title="One-shot Dev clear: approve all pending QC/GRN entries and move to Purchase Booking or Invoice Pending"
+                >
+                  {isBulkClearing ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  One-Shot Clear Pending (Dev)
+                </Button>
+              )}
+            </>
+          )}
         </div>
       </div>
 
