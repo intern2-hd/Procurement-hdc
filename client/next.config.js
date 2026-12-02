@@ -16,14 +16,31 @@ const nextConfig = {
     parallelServerCompiles: true,
   },
   async redirects() {
+    const destination = process.env.CANONICAL_FRONTEND_URL;
+    const azureHostname = process.env.AZURE_FRONTEND_HOSTNAME;
+    if (!destination && !azureHostname) return [];
+    if (!destination || !azureHostname) {
+      throw new Error("Both frontend redirect settings are required.");
+    }
+    const canonical = new URL(destination);
+    if (
+      canonical.protocol !== "https:" ||
+      canonical.hostname === azureHostname ||
+      canonical.pathname !== "/" ||
+      canonical.search ||
+      canonical.hash ||
+      canonical.username ||
+      canonical.password
+    ) {
+      throw new Error("Invalid canonical frontend URL.");
+    }
     return [
       {
         source: "/:path*",
         has: [
           {
             type: "host",
-            value:
-              "ca-procure-web-uat.jollysea-e348033c.centralindia.azurecontainerapps.io",
+            value: azureHostname.replace(/\./g, "\\."),
           },
         ],
         missing: [
@@ -32,7 +49,7 @@ const nextConfig = {
             key: "x-azure-fdid",
           },
         ],
-        destination: "https://uat-internal-procure.hairdrama.in/:path*",
+        destination: `${canonical.origin}/:path*`,
         permanent: false,
       },
     ];
