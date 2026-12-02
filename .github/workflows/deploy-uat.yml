@@ -85,7 +85,10 @@ jobs:
           file: ${{ matrix.context }}/Dockerfile
           push: true
           tags: ${{ steps.image.outputs.address }}
-          build-args: ${{ matrix.component == 'frontend' && format('NEXT_PUBLIC_API_BASE_URL={0}\nCANONICAL_FRONTEND_URL={1}\nAZURE_FRONTEND_HOSTNAME={2}', secrets.AZURE_API_BASE_URL, secrets.CANONICAL_FRONTEND_URL, secrets.AZURE_FRONTEND_HOSTNAME) || '' }}
+          build-args: |
+            ${{ matrix.component == 'frontend' && format('NEXT_PUBLIC_API_BASE_URL={0}', secrets.AZURE_API_BASE_URL) || '' }}
+            ${{ matrix.component == 'frontend' && format('CANONICAL_FRONTEND_URL={0}', secrets.CANONICAL_FRONTEND_URL) || '' }}
+            ${{ matrix.component == 'frontend' && format('AZURE_FRONTEND_HOSTNAME={0}', secrets.AZURE_FRONTEND_HOSTNAME) || '' }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
@@ -148,52 +151,3 @@ jobs:
                 Succeeded)
                   exit 0
                   ;;
-                Failed|Stopped|Degraded)
-                  echo "::error::Migration $execution_name ended with status $status."
-                  exit 1
-                  ;;
-              esac
-            fi
-            sleep 5
-          done
-
-          echo "::error::Migration $execution_name did not report Succeeded before the deadline. Check its Azure execution status before retrying."
-          exit 1
-      - name: Deploy backend
-        run: |
-          az containerapp update -g "$RESOURCE_GROUP" -n "$BACKEND_APP" \
-            --image "$BACKEND_IMAGE" --output none
-      - name: Check backend revision and endpoint
-        env:
-          HEALTH_URL: ${{ secrets.UAT_API_HEALTH_URL }}
-        run: |
-          ready=false
-          for attempt in {1..60}; do
-            latest=$(az containerapp show -g "$RESOURCE_GROUP" -n "$BACKEND_APP" \
-              --query '{latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName}' -o tsv)
-            read -r revision ready_revision <<< "$latest"
-            if [ -n "$revision" ] && [ "$revision" = "$ready_revision" ]; then ready=true; break; fi
-            sleep 10
-          done
-          if [ "$ready" != true ]; then echo "::error::Backend revision did not become ready."; exit 1; fi
-          curl --fail --silent --show-error --connect-timeout 15 --max-time 60 \
-            --retry 5 --retry-delay 10 --retry-all-errors "$HEALTH_URL" --output /dev/null
-      - name: Deploy frontend
-        run: |
-          az containerapp update -g "$RESOURCE_GROUP" -n "$FRONTEND_APP" \
-            --image "$FRONTEND_IMAGE" --output none
-      - name: Check frontend revision and endpoint
-        env:
-          HEALTH_URL: ${{ secrets.UAT_WEB_HEALTH_URL }}
-        run: |
-          ready=false
-          for attempt in {1..60}; do
-            latest=$(az containerapp show -g "$RESOURCE_GROUP" -n "$FRONTEND_APP" \
-              --query '{latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName}' -o tsv)
-            read -r revision ready_revision <<< "$latest"
-            if [ -n "$revision" ] && [ "$revision" = "$ready_revision" ]; then ready=true; break; fi
-            sleep 10
-          done
-          if [ "$ready" != true ]; then echo "::error::Frontend revision did not become ready."; exit 1; fi
-          curl --fail --silent --show-error --connect-timeout 15 --max-time 60 \
-            --retry 5 --retry-delay 10 --retry-all-errors "$HEALTH_URL" --output /dev/null
