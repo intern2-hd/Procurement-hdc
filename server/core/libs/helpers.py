@@ -613,7 +613,7 @@ def send_inventory_update_email(
             email=main_recipient,
         )
 
-        action_url = f"{get_api_base_url()}/project/ticket/direct-update-status?token={token}"
+        action_url = f"https://ca-procure-api-prod-v2.calmglacier-0065ac67.centralindia.azurecontainerapps.io/project/ticket/direct-update-status?token={token}"
 
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
@@ -2310,7 +2310,9 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
 
     # 3. ADDRESS BLOCK
     for line in lines:
-        kw_match = re.search(r"(?:Care\s*of|C/O|Ship\s*To|Delivery\s*Address)\s*[:\-]", line, re.I)
+        kw_match = re.search(
+            r"(?:Care\s*of|C/O|Ship\s*To|Delivery\s*Address)\s*[:\-]", line, re.I
+        )
         if kw_match:
             capture_address = True
             start_idx = kw_match.end()
@@ -4915,7 +4917,13 @@ def send_transfer_sent_email_combined(
 
 
 def send_transfer_receive_email_combined(
-    app_context, transfer_id, mail_items, is_final, updater_email, host_url, override_recipients=None
+    app_context,
+    transfer_id,
+    mail_items,
+    is_final,
+    updater_email,
+    host_url,
+    override_recipients=None,
 ):
     with app_context.app_context():
         from core.libs.helpers import generate_email_action_token
@@ -4926,8 +4934,8 @@ def send_transfer_receive_email_combined(
             email="utsav@hairdramacompany.com",
         )
 
-    # We will point the action url to a new transfer endpoint using configured API base URL
-    action_url = f"{get_api_base_url()}/project/transfer/direct-update-status?token={token}"
+    # We will point the action url to a new transfer endpoint using host_url
+    action_url = f"https://ca-procure-api-prod-v2.calmglacier-0065ac67.centralindia.azurecontainerapps.io/project/transfer/direct-update-status?token={token}"
     ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
     button_text = "Mark as Completed" if is_final else "Unlock Tickets"
@@ -5978,8 +5986,17 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
     img_filename = jpeg_filename
     img_path = jpeg_path
 
-    # Build public URL
-    base_url = get_api_base_url(url_root)
+    # Build public URL (fixed production URL: https://hairdrama-internal-pbdh.onrender.com)
+    base_url = (url_root or "").rstrip("/")
+    if (
+        not base_url
+        or "localhost" in base_url
+        or "127.0.0.1" in base_url
+        or "ngrok" in base_url
+    ):
+        base_url = "https://ca-procure-api-prod-v2.calmglacier-0065ac67.centralindia.azurecontainerapps.io"
+    elif base_url.startswith("http://"):
+        base_url = "https://" + base_url[len("http://") :]
     public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
@@ -8697,7 +8714,7 @@ def send_warehouse_ticket_sku_email(
             return None
 
         # ── Build public URL ─────────────────────────────────────────────────
-        base_url = get_api_base_url()
+        base_url = "https://ca-procure-api-prod-v2.calmglacier-0065ac67.centralindia.azurecontainerapps.io"
         public_url = f"{base_url}/upload/{jpeg_filename}"
 
         logging.info(f"[WH-Ticket-SKU] Screenshot saved → {public_url}")

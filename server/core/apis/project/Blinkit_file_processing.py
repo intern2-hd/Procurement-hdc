@@ -1,4 +1,4 @@
-﻿from core import db
+from core import db
 import os
 import json
 from uuid import uuid4
@@ -693,7 +693,7 @@ def check_blinkit_mrp_logic(file_id):
         if not items:
             return {"message": "No items found for this file"}, 400
 
-        api_key = os.getenv("VINCULUM_API_KEY")
+        api_key = os.getenv("VINCULUMAPIKEY") or os.getenv("VINCULUM_API_KEY")
         api_owner = "API"
         detail_url = "https://hairdramaco.vineretail.com/RestWS/api/eretail/v1/sku/skuDetail"
 
