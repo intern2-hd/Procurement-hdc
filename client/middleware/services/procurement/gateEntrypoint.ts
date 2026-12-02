@@ -473,6 +473,74 @@ export class GateEntryPointService {
   }
 
   /**
+   * Unlocks a completed/locked QC Batch (Dev role only).
+   * @param batchId The primary key ID of the batch
+   */
+  public static unlockQcBatch(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/gate-entry/qc/unlock-batch/${batchId}`,
+      errors: {
+        400: "Batch is not locked",
+        403: "Unauthorized",
+        404: "Batch not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Resends the 'Approve QC Batch' email for a completed, unapproved QC Batch.
+   * @param batchId The primary key ID of the batch
+   */
+  public static resendQcBatchApproval(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/gate-entry/qc/resend-approval/${batchId}`,
+      errors: {
+        400: "Batch is not completed or already approved",
+        404: "Batch not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Bulk resends pending QC batch & GRN receipt approval emails.
+   */
+  public static bulkResendApprovalEmails(data?: {
+    location?: string;
+    gate_entry_ids?: number[];
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/gate-entry/qc/bulk-resend-approval",
+      body: data || {},
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * One-shot Dev action to approve all pending QC/GRN entries and move them to PB or Invoice Pending.
+   */
+  public static bulkClearPendingApprovals(data?: {
+    location?: string;
+    gate_entry_ids?: number[];
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/gate-entry/qc/bulk-clear-pending-approvals",
+      body: data || {},
+      errors: {
+        403: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
    * Lists all existing QC batches for a specific Gate Entry.
    * @param gateEntryId The ID of the Gate Entry
    */

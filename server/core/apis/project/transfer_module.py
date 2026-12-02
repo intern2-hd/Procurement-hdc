@@ -584,7 +584,7 @@ def receive_transfer(user_id, user_role, transfer_id):
         import threading
 
         app_obj = current_app._get_current_object()
-        host_url = request.host_url
+        host_url = helpers.get_api_base_url(request.host_url)
 
         def _send_receive_mail(app_context, t_id, u_email, h_url):
             with app_context.app_context():

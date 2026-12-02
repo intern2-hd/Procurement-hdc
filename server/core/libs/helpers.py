@@ -1,4 +1,4 @@
-﻿import random
+import random
 import string
 from datetime import datetime, timezone
 
@@ -30,6 +30,34 @@ import PIL.Image
 import gc
 from flask import render_template_string
 from thefuzz import process, fuzz
+
+
+DEFAULT_PROD_API_BASE_URL = "https://ca-procure-api-prod-v2.calmglacier-0065ac67.centralindia.azurecontainerapps.io"
+
+
+def get_api_base_url(request_host_url: Optional[str] = None) -> str:
+    """Return the public backend API base URL without a trailing slash."""
+    configured = (
+        os.getenv("API_BASE_URL")
+        or os.getenv("BACKEND_URL")
+        or ""
+    ).strip().rstrip("/")
+    if configured:
+        return configured
+
+    if request_host_url:
+        base_url = request_host_url.strip().rstrip("/")
+        if (
+            base_url
+            and "localhost" not in base_url
+            and "127.0.0.1" not in base_url
+            and "ngrok" not in base_url
+        ):
+            if base_url.startswith("http://"):
+                base_url = "https://" + base_url[len("http://"):]
+            return base_url
+
+    return DEFAULT_PROD_API_BASE_URL
 
 
 # def setup_mail(app): # Add app parameter

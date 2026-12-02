@@ -1,4 +1,4 @@
-﻿from unicodedata import name
+from unicodedata import name
 
 from core.models.user.user import User
 from core import db
@@ -2437,6 +2437,84 @@ def mark_received(id):
         return f"<h1>Error</h1><p>{str(e)}</p>", 500
 
 
+def _send_gate_entry_receipt_approval_email(entry) -> bool:
+    """Send the 'Mark as Received' approval email for a GRN'd Gate Entry bypassing QC."""
+    if not entry or not entry.material_type:
+        return False
+
+    email_mapping = {
+        "1": [
+            "sabina.shaikh@hairdramacompany.com",
+            "utsav@hairdramacompany.com",
+        ],
+        "2": ["inv.ahmd@hairdramacompany.com"],
+        "3": [
+            "sabina.shaikh@hairdramacompany.com",
+            "utsav@hairdramacompany.com",
+        ],
+        "4": ["inv.ahmd@hairdramacompany.com"],
+        "5": ["nagji@hairdramacompany.com"],
+    }
+    prefix = str(entry.material_type).split(":")[0].strip()
+
+    if entry.location == "Delhi":
+        owner_emails = ["veerendra.kumar@hairdramacompany.com"]
+    else:
+        owner_emails = email_mapping.get(prefix, [])
+
+    if not owner_emails:
+        return False
+
+    from core.libs.helpers import send_warehouse_email
+
+    items_html = ""
+    items_data = entry.identified_items or []
+    if isinstance(items_data, str):
+        import json
+
+        try:
+            items_data = json.loads(items_data)
+        except Exception:
+            items_data = []
+
+    if items_data:
+        items_html = "<h4>Identified Items:</h4><ul>"
+        for item in items_data:
+            if "__snapshot__" in item or not item.get("sku"):
+                continue
+            sku = item.get("sku", "Unknown")
+            qty = item.get("received_qty") or item.get("qty") or 0
+            items_html += f"<li>SKU: <strong>{sku}</strong> | Qty: <strong>{qty}</strong></li>"
+        items_html += "</ul>"
+
+    greeting = ""
+    if entry.location == "Delhi":
+        greeting = "<p>Hi Veerendra,</p>"
+    elif prefix in ["1", "3"]:
+        greeting = "<p>Hi Drashty,</p>"
+    elif prefix in ["2", "4"]:
+        greeting = "<p>Hi Inventory Team,</p>"
+    elif prefix == "5":
+        greeting = "<p>Hi Nagji,</p>"
+
+    subject = f"Gate Entry Approval Required: PO {entry.po_number or 'N/A'}"
+    approval_link = f"{helpers.get_api_base_url(request.host_url)}/procurement/gate-entry/mark-received/{entry.id}"
+    html = f"""
+    {greeting}
+    <h3>Gate Entry Approval Required</h3>
+    <p>Gate Entry <strong>{entry.gate_entry_no}</strong> (PO: {entry.po_number or 'N/A'}) has been GRN'd.</p>
+    <p>Material Type: {entry.material_type}</p>
+    {items_html}
+    <p>Please confirm receipt of the goods by clicking the button below:</p>
+    <a href="{approval_link}" style="display: inline-block; padding: 10px 20px; background-color: #28a745; color: white; text-decoration: none; border-radius: 5px;">Mark as Received</a>
+    """
+    return bool(
+        send_warehouse_email(
+            subject=subject, recipients=owner_emails, html=html
+        )
+    )
+
+
 @gate_entry_resource.route("/update-extra/<int:id>", methods=["PUT"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
@@ -2476,83 +2554,10 @@ def update_gate_entry_extra(user_id, user_role, id):
 
         # 🆕 Send email to owners if QC is bypassed
         if entry.is_qc_required is False and entry.grn_number and material_type:
-            # We map emails based on material_type
-            email_mapping = {
-                "1": [
-                    "sabina.shaikh@hairdramacompany.com",
-                    "utsav@hairdramacompany.com",
-                ],
-                "2": ["inv.ahmd@hairdramacompany.com"],
-                "3": [
-                    "sabina.shaikh@hairdramacompany.com",
-                    "utsav@hairdramacompany.com",
-                ],
-                "4": ["inv.ahmd@hairdramacompany.com"],
-                "5": ["nagji@hairdramacompany.com"],
-            }
-            # The dropdown will likely send "1: Finished good"
-            prefix = str(material_type).split(":")[0].strip()
-
-            if entry.location == "Delhi":
-                owner_emails = ["veerendra.kumar@hairdramacompany.com"]
-            else:
-                owner_emails = email_mapping.get(prefix, [])
-
-            if owner_emails:
-                try:
-                    from core.libs.helpers import send_warehouse_email
-
-                    # Parse identified items
-                    items_html = ""
-                    items_data = entry.identified_items or []
-                    if isinstance(items_data, str):
-                        import json
-
-                        try:
-                            items_data = json.loads(items_data)
-                        except:
-                            items_data = []
-
-                    if items_data:
-                        items_html = "<h4>Identified Items:</h4><ul>"
-                        for item in items_data:
-                            if "__snapshot__" in item or not item.get("sku"):
-                                continue
-                            sku = item.get("sku", "Unknown")
-                            qty = item.get("received_qty") or item.get("qty") or 0
-                            items_html += f"<li>SKU: <strong>{sku}</strong> | Qty: <strong>{qty}</strong></li>"
-                        items_html += "</ul>"
-
-                    # Add personalized greeting based on material type
-                    greeting = ""
-                    if entry.location == "Delhi":
-                        greeting = "<p>Hi Veerendra,</p>"
-                    elif prefix in ["1", "3"]:
-                        greeting = "<p>Hi Drashty,</p>"
-                    elif prefix in ["2", "4"]:
-                        greeting = "<p>Hi Inventory Team,</p>"
-                    elif prefix == "5":
-                        greeting = "<p>Hi Nagji,</p>"
-
-                    # Build email content
-                    subject = (
-                        f"Gate Entry Approval Required: PO {entry.po_number or 'N/A'}"
-                    )
-                    approval_link = f"{request.host_url}procurement/gate-entry/mark-received/{entry.id}"
-                    html = f"""
-                    {greeting}
-                    <h3>Gate Entry Approval Required</h3>
-                    <p>Gate Entry <strong>{entry.gate_entry_no}</strong> (PO: {entry.po_number or 'N/A'}) has been GRN'd.</p>
-                    <p>Material Type: {material_type}</p>
-                    {items_html}
-                    <p>Please confirm receipt of the goods by clicking the button below:</p>
-                    <a href="{approval_link}" style="display: inline-block; padding: 10px 20px; background-color: #28a745; color: white; text-decoration: none; border-radius: 5px;">Mark as Received</a>
-                    """
-                    send_warehouse_email(
-                        subject=subject, recipients=owner_emails, html=html
-                    )
-                except Exception as e:
-                    print(f"Failed to send approval email: {e}")
+            try:
+                _send_gate_entry_receipt_approval_email(entry)
+            except Exception as e:
+                print(f"Failed to send approval email: {e}")
 
         # 🆕 Trigger lead time calculation if QC is bypassed and GRN is completed
         if entry.is_qc_required is False and entry.grn_number:
@@ -3812,6 +3817,118 @@ def create_qc_batch(user_id, user_role):
         return {"message": "Internal Server Error", "error": str(e)}, 500
 
 
+def _is_job_work_sfg(material_type) -> bool:
+    """Return True if material_type is Job Work SFG (production floor, no Vinculum AdjKey)."""
+    mat = str(material_type or "").strip().lower().replace("_", " ")
+    return mat.startswith("4") or "job work sfg" in mat
+
+
+def _send_qc_batch_approval_email(batch, entry, items) -> bool:
+    """Send the 'Approve QC Batch' email to the designated warehouse/material owner."""
+    if not entry or not entry.material_type:
+        return False
+
+    email_mapping = {
+        "1": [
+            "sabina.shaikh@hairdramacompany.com",
+            "utsav@hairdramacompany.com",
+        ],
+        "2": ["inv.ahmd@hairdramacompany.com"],
+        "3": [
+            "sabina.shaikh@hairdramacompany.com",
+            "utsav@hairdramacompany.com",
+        ],
+        "4": ["inv.ahmd@hairdramacompany.com"],
+        "5": ["nagji@hairdramacompany.com"],
+    }
+    prefix = str(entry.material_type).split(":")[0].strip()
+
+    if entry.location == "Delhi":
+        owner_emails = ["veerendra.kumar@hairdramacompany.com"]
+    else:
+        owner_emails = email_mapping.get(prefix, [])
+
+    if not owner_emails:
+        return False
+
+    from core.libs.helpers import send_warehouse_email
+    from core.models.product import Product
+
+    batch_received = sum(int(item.get("qc_qty") or 0) for item in items)
+    batch_passed = sum(int(item.get("passed") or 0) for item in items)
+    batch_failed = sum(int(item.get("failed") or 0) for item in items)
+
+    approve_url = f"{helpers.get_api_base_url(request.host_url)}/procurement/gate-entry/qc/batch-mark-received/{batch.id}"
+
+    sku_ids = [
+        int(item.get("sku_id") or 0)
+        for item in items
+        if item.get("sku_id")
+    ]
+    product_map = {}
+    if sku_ids:
+        products = Product.query.filter(Product.id.in_(sku_ids)).all()
+        product_map = {p.id: p.sku for p in products}
+
+    items_html = """
+    <table style="width: 100%; border-collapse: collapse; margin-top: 15px; border: 1px solid #ddd;">
+        <thead>
+            <tr style="background-color: #f4f4f4;">
+                <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">SKU</th>
+                <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">Checked</th>
+                <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">Passed</th>
+                <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">Failed</th>
+            </tr>
+        </thead>
+        <tbody>
+    """
+    for item in items:
+        s_id = int(item.get("sku_id") or 0)
+        if not s_id:
+            continue
+        sku_name = product_map.get(s_id, f"Unknown (ID: {s_id})")
+        qc_qty = int(item.get("qc_qty") or 0)
+        passed = int(item.get("passed") or 0)
+        failed = int(item.get("failed") or 0)
+
+        items_html += f"""
+            <tr>
+                <td style="padding: 10px; border: 1px solid #ddd;">{sku_name}</td>
+                <td style="padding: 10px; border: 1px solid #ddd; text-align: right;">{qc_qty}</td>
+                <td style="padding: 10px; border: 1px solid #ddd; text-align: right; color: #28a745;">{passed}</td>
+                <td style="padding: 10px; border: 1px solid #ddd; text-align: right; color: #dc3545;">{failed}</td>
+            </tr>
+        """
+    items_html += "</tbody></table>"
+
+    html_content = f"""
+    <html>
+    <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+        <h2>QC Batch Completed: {batch.batch_no} (Gate Entry {entry.gate_entry_no})</h2>
+        <p><strong>Material Type:</strong> {entry.material_type}</p>
+        <div style="display: flex; gap: 20px; margin-bottom: 15px;">
+            <div><strong>Total Checked:</strong> {batch_received}</div>
+            <div><strong>Total Passed:</strong> <span style="color: #28a745;">{batch_passed}</span></div>
+            <div><strong>Total Failed:</strong> <span style="color: #dc3545;">{batch_failed}</span></div>
+        </div>
+
+        <h4>Itemized Details:</h4>
+        {items_html}
+        <br/>
+        <p>Please confirm receipt of this QC Batch by clicking the button below:</p>
+        <a href="{approve_url}" style="display: inline-block; padding: 10px 20px; color: #fff; background-color: #28a745; text-decoration: none; border-radius: 5px; font-weight: bold;">Approve QC Batch</a>
+    </body>
+    </html>
+    """
+    return bool(
+        send_warehouse_email(
+            subject=f"Action Required: QC Batch {batch.batch_no} Completed for Gate Entry {entry.gate_entry_no}",
+            recipients=owner_emails,
+            html=html_content,
+        )
+    )
+
+
 @gate_entry_resource.route("/qc/save-batch-items", methods=["POST"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
@@ -3829,6 +3946,8 @@ def save_batch_items(user_id, user_role):
 
         entry = GateEntry.query.get(batch.gate_entry_id) if batch else None
         is_delhi = bool(entry and str(entry.location or "").strip().lower() == "delhi")
+        is_job_work_sfg = _is_job_work_sfg(entry.material_type if entry else None)
+        skip_vinculum = is_delhi or is_job_work_sfg
 
         # 1. Update items in-place (Update existing, add new, delete removed)
         existing_items = QCBatchItem.query.filter_by(batch_id=batch_id).all()
@@ -3849,8 +3968,8 @@ def save_batch_items(user_id, user_role):
             vinculum_adj_key = str(item.get("vinculum_adj_key") or "").strip()
             remarks = item.get("remarks") or ""
 
-            # Vinculum Adjustment Key is compulsory ONLY for non-Delhi locations
-            if finalize_batch and passed > 0 and not is_delhi:
+            # Vinculum Adjustment Key is compulsory ONLY when Vinculum inwarding applies (not Delhi, not Job Work SFG)
+            if finalize_batch and passed > 0 and not skip_vinculum:
                 if not vinculum_adj_key:
                     return APIResponse.respond(
                         {
@@ -3974,118 +4093,10 @@ def save_batch_items(user_id, user_role):
 
             # 🆕 Send Email to Owner for this Batch
             entry = GateEntry.query.get(batch.gate_entry_id)
-            if entry and entry.material_type:
-                email_mapping = {
-                    "1": [
-                        "sabina.shaikh@hairdramacompany.com",
-                        "utsav@hairdramacompany.com",
-                    ],
-                    "2": ["inv.ahmd@hairdramacompany.com"],
-                    "3": [
-                        "sabina.shaikh@hairdramacompany.com",
-                        "utsav@hairdramacompany.com",
-                    ],
-                    "4": ["inv.ahmd@hairdramacompany.com"],
-                    "5": ["nagji@hairdramacompany.com"],
-                }
-                prefix = str(entry.material_type).split(":")[0].strip()
-
-                if entry.location == "Delhi":
-                    owner_emails = ["veerendra.kumar@hairdramacompany.com"]
-                else:
-                    owner_emails = email_mapping.get(prefix, [])
-
-                if owner_emails:
-                    try:
-                        from core.libs.helpers import send_warehouse_email
-
-                        # Parse identified items
-                        items_html = ""
-                        # Calculate totals for this batch
-                        batch_received = sum(
-                            int(item.get("qc_qty") or 0) for item in items
-                        )
-                        batch_passed = sum(
-                            int(item.get("passed") or 0) for item in items
-                        )
-                        batch_failed = sum(
-                            int(item.get("failed") or 0) for item in items
-                        )
-
-                        approve_url = f"{request.host_url}procurement/gate-entry/qc/batch-mark-received/{batch.id}"
-
-                        # Build SKU Table
-                        from core.models.product import Product
-
-                        sku_ids = [
-                            int(item.get("sku_id") or 0)
-                            for item in items
-                            if item.get("sku_id")
-                        ]
-                        product_map = {}
-                        if sku_ids:
-                            products = Product.query.filter(
-                                Product.id.in_(sku_ids)
-                            ).all()
-                            product_map = {p.id: p.sku for p in products}
-
-                        items_html = """
-                        <table style="width: 100%; border-collapse: collapse; margin-top: 15px; border: 1px solid #ddd;">
-                            <thead>
-                                <tr style="background-color: #f4f4f4;">
-                                    <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">SKU</th>
-                                    <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">Checked</th>
-                                    <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">Passed</th>
-                                    <th style="padding: 10px; border: 1px solid #ddd; text-align: right;">Failed</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                        """
-                        for item in items:
-                            s_id = int(item.get("sku_id") or 0)
-                            if not s_id:
-                                continue
-                            sku_name = product_map.get(s_id, f"Unknown (ID: {s_id})")
-                            qc_qty = int(item.get("qc_qty") or 0)
-                            passed = int(item.get("passed") or 0)
-                            failed = int(item.get("failed") or 0)
-
-                            items_html += f"""
-                                <tr>
-                                    <td style="padding: 10px; border: 1px solid #ddd;">{sku_name}</td>
-                                    <td style="padding: 10px; border: 1px solid #ddd; text-align: right;">{qc_qty}</td>
-                                    <td style="padding: 10px; border: 1px solid #ddd; text-align: right; color: #28a745;">{passed}</td>
-                                    <td style="padding: 10px; border: 1px solid #ddd; text-align: right; color: #dc3545;">{failed}</td>
-                                </tr>
-                            """
-                        items_html += "</tbody></table>"
-
-                        html_content = f"""
-                        <html>
-                        <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-                            <h2>QC Batch Completed: {batch.batch_no} (Gate Entry {entry.gate_entry_no})</h2>
-                            <p><strong>Material Type:</strong> {entry.material_type}</p>
-                            <div style="display: flex; gap: 20px; margin-bottom: 15px;">
-                                <div><strong>Total Checked:</strong> {batch_received}</div>
-                                <div><strong>Total Passed:</strong> <span style="color: #28a745;">{batch_passed}</span></div>
-                                <div><strong>Total Failed:</strong> <span style="color: #dc3545;">{batch_failed}</span></div>
-                            </div>
-
-                            <h4>Itemized Details:</h4>
-                            {items_html}
-                            <br/>
-                            <p>Please confirm receipt of this QC Batch by clicking the button below:</p>
-                            <a href="{approve_url}" style="display: inline-block; padding: 10px 20px; color: #fff; background-color: #28a745; text-decoration: none; border-radius: 5px; font-weight: bold;">Approve QC Batch</a>
-                        </body>
-                        </html>
-                        """
-                        send_warehouse_email(
-                            subject=f"Action Required: QC Batch {batch.batch_no} Completed for Gate Entry {entry.gate_entry_no}",
-                            recipients=owner_emails,
-                            html=html_content,
-                        )
-                    except Exception as e:
-                        print(f"Failed to send QC batch approval email: {e}")
+            try:
+                _send_qc_batch_approval_email(batch, entry, items)
+            except Exception as e:
+                print(f"Failed to send QC batch approval email: {e}")
         else:
             # 🚀 Save Progress path: keep it editable
             batch.status = "in_progress"
@@ -4341,6 +4352,295 @@ def mark_qc_batch_received(batch_id):
         return f"<h1>Error processing request: {str(e)}</h1>", 500
 
 
+@gate_entry_resource.route("/qc/unlock-batch/<int:batch_id>", methods=["POST"])
+@check_jwt
+@role_required([7])
+def unlock_qc_batch(user_id, user_role, batch_id):
+    """Unlock a completed/locked QC batch so it can be edited again (Dev role only)."""
+    try:
+        batch = QCBatch.query.get(batch_id)
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        if batch.status != "completed":
+            return APIResponse.respond(
+                {"message": "Batch is not locked."}, 400
+            )
+
+        batch.status = "in_progress"
+        batch.end_time = None
+        batch.is_received_by_owner = False
+        batch.is_received_by_owner_at = None
+
+        entry = GateEntry.query.get(batch.gate_entry_id)
+        if entry:
+            if entry.qc_completed:
+                entry.qc_completed = False
+                entry.is_received_by_owner = False
+                entry.is_received_by_owner_at = None
+            if entry.status in [
+                "qc_receipient_pending",
+                "pending_pb",
+                "invoice_pending",
+                "qc_review_pending",
+                "pending_receipt_approval",
+            ]:
+                entry.status = "qc_pending"
+            entry.updated_by = user_id
+
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"Batch {batch.batch_no} unlocked successfully."}, 200
+        )
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@gate_entry_resource.route("/qc/resend-approval/<int:batch_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def resend_qc_batch_approval(user_id, user_role, batch_id):
+    """Resend the 'Approve QC Batch' email for a completed, unapproved QC batch."""
+    try:
+        batch = QCBatch.query.get(batch_id)
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        if batch.status != "completed":
+            return APIResponse.respond(
+                {"message": "Only completed batches can resend approval emails."}, 400
+            )
+
+        if batch.is_received_by_owner:
+            return APIResponse.respond(
+                {"message": "This batch has already been approved by the owner."}, 400
+            )
+
+        entry = GateEntry.query.get(batch.gate_entry_id)
+        if not entry:
+            return APIResponse.respond({"message": "Gate Entry not found"}, 404)
+
+        items_payload = [
+            {
+                "sku_id": item.sku_id,
+                "qc_qty": item.received_qty,
+                "passed": item.passed_qty,
+                "failed": item.failed_qty,
+            }
+            for item in (batch.items or [])
+        ]
+        sent = _send_qc_batch_approval_email(batch, entry, items_payload)
+        if not sent:
+            return APIResponse.respond(
+                {"message": "Failed to send approval email. Check material type or mail configuration."},
+                500,
+            )
+
+        return APIResponse.respond(
+            {"message": f"Approval email resent for {batch.batch_no}."}, 200
+        )
+    except Exception as e:
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@gate_entry_resource.route("/qc/bulk-resend-approval", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def bulk_resend_pending_approvals(user_id, user_role):
+    """Bulk resend pending QC batch & GRN receipt approval emails."""
+    try:
+        data = request.get_json(silent=True) or {}
+        location = (data.get("location") or "").strip()
+        gate_entry_ids = data.get("gate_entry_ids")
+
+        query = GateEntry.query.options(
+            joinedload(GateEntry.qc_batches).joinedload(QCBatch.items)
+        ).filter(
+            or_(
+                GateEntry.status.in_(["qc_receipient_pending", "pending_receipt_approval"]),
+                and_(
+                    GateEntry.status == "qc_pending",
+                    GateEntry.qc_batches.any(
+                        and_(
+                            QCBatch.status == "completed",
+                            or_(
+                                QCBatch.is_received_by_owner == False,
+                                QCBatch.is_received_by_owner.is_(None),
+                            ),
+                        )
+                    ),
+                ),
+            )
+        )
+
+        if location and location.lower() != "all":
+            query = query.filter(GateEntry.location == location)
+
+        if gate_entry_ids and isinstance(gate_entry_ids, list):
+            query = query.filter(GateEntry.id.in_(gate_entry_ids))
+
+        entries = query.all()
+
+        qc_batch_emails_sent = 0
+        grn_emails_sent = 0
+        failed_count = 0
+
+        for entry in entries:
+            if entry.status == "pending_receipt_approval":
+                try:
+                    if _send_gate_entry_receipt_approval_email(entry):
+                        grn_emails_sent += 1
+                    else:
+                        failed_count += 1
+                except Exception as ex:
+                    print(f"Bulk resend GRN approval failed for GE {entry.id}: {ex}")
+                    failed_count += 1
+            else:
+                for batch in entry.qc_batches or []:
+                    if batch.status == "completed" and not batch.is_received_by_owner:
+                        items_payload = [
+                            {
+                                "sku_id": item.sku_id,
+                                "qc_qty": item.received_qty,
+                                "passed": item.passed_qty,
+                                "failed": item.failed_qty,
+                            }
+                            for item in (batch.items or [])
+                        ]
+                        try:
+                            if _send_qc_batch_approval_email(batch, entry, items_payload):
+                                qc_batch_emails_sent += 1
+                            else:
+                                failed_count += 1
+                        except Exception as ex:
+                            print(f"Bulk resend QC batch failed for batch {batch.id}: {ex}")
+                            failed_count += 1
+
+        total_sent = qc_batch_emails_sent + grn_emails_sent
+        return APIResponse.respond(
+            {
+                "message": (
+                    f"Resent {qc_batch_emails_sent} QC batch email(s) and "
+                    f"{grn_emails_sent} GRN receipt approval email(s)."
+                ),
+                "qc_batch_emails_sent": qc_batch_emails_sent,
+                "grn_emails_sent": grn_emails_sent,
+                "total_sent": total_sent,
+                "failed_count": failed_count,
+            },
+            200,
+        )
+    except Exception as e:
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@gate_entry_resource.route("/qc/bulk-clear-pending-approvals", methods=["POST"])
+@check_jwt
+@role_required([7])
+def bulk_clear_pending_approvals(user_id, user_role):
+    """One-shot Dev action to approve pending QC/GRN entries and route them to PB or Invoice Pending."""
+    try:
+        data = request.get_json(silent=True) or {}
+        location = (data.get("location") or "").strip()
+        gate_entry_ids = data.get("gate_entry_ids")
+
+        query = GateEntry.query.options(
+            joinedload(GateEntry.qc_batches).joinedload(QCBatch.items)
+        ).filter(
+            or_(
+                GateEntry.status.in_(["qc_receipient_pending", "pending_receipt_approval"]),
+                and_(
+                    GateEntry.status == "qc_pending",
+                    GateEntry.qc_batches.any(
+                        and_(
+                            QCBatch.status == "completed",
+                            or_(
+                                QCBatch.is_received_by_owner == False,
+                                QCBatch.is_received_by_owner.is_(None),
+                            ),
+                        )
+                    ),
+                ),
+            )
+        )
+
+        if location and location.lower() != "all":
+            query = query.filter(GateEntry.location == location)
+
+        if gate_entry_ids and isinstance(gate_entry_ids, list):
+            query = query.filter(GateEntry.id.in_(gate_entry_ids))
+
+        entries = query.all()
+        now_val = helpers.get_ist_now()
+
+        cleared_count = 0
+        moved_to_pb = 0
+        moved_to_invoice_pending = 0
+
+        for entry in entries:
+            if entry.status in ["qc_receipient_pending", "qc_pending"]:
+                mat_type_str = str(entry.material_type or "").strip()
+                is_job_work_fg = (
+                    mat_type_str.startswith("3") or "Job Work FG" in mat_type_str
+                )
+                for batch in entry.qc_batches or []:
+                    if batch.status == "completed" and not batch.is_received_by_owner:
+                        batch.is_received_by_owner = True
+                        batch.is_received_by_owner_at = now_val
+                        if is_job_work_fg and batch.items:
+                            for b_item in batch.items:
+                                if not b_item.is_vinculum_updated:
+                                    b_item.is_vinculum_updated = True
+                                    b_item.vinculum_updated_at = now_val
+                                    b_item.vinculum_qty_added = b_item.passed_qty
+                entry.qc_completed = True
+
+            entry.is_received_by_owner = True
+            entry.is_received_by_owner_at = now_val
+            entry.updated_by = user_id
+
+            has_challan, has_invoice = get_invoice_flags(entry.id)
+            is_challan = (has_challan and not has_invoice) or bool(
+                entry.is_challan_flow and not has_invoice
+            )
+            if is_challan:
+                entry.status = "invoice_pending"
+                moved_to_invoice_pending += 1
+            else:
+                entry.status = "pending_pb"
+                moved_to_pb += 1
+
+            cleared_count += 1
+
+        db.session.commit()
+
+        if cleared_count > 0:
+            try:
+                from core.apis.planner.beauty_planner import sync_po_deliveries_to_planner
+
+                sync_po_deliveries_to_planner()
+            except Exception as pe:
+                print(f"Warning: Failed to sync planner after bulk clear: {pe}")
+
+        return APIResponse.respond(
+            {
+                "message": (
+                    f"Cleared {cleared_count} pending entry(ies): "
+                    f"{moved_to_pb} moved to Purchase Booking, "
+                    f"{moved_to_invoice_pending} moved to Invoice Pending."
+                ),
+                "cleared_count": cleared_count,
+                "moved_to_pb": moved_to_pb,
+                "moved_to_invoice_pending": moved_to_invoice_pending,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
 @gate_entry_resource.route("/qc/delete-batch/<int:batch_id>", methods=["DELETE"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
@@ -4378,6 +4678,8 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
         entry = GateEntry.query.get(gate_entry_id)
         entry_location = entry.location if entry and entry.location else "Ahmedabad"
         is_delhi = bool(entry_location.strip().lower() == "delhi")
+        entry_material_type = entry.material_type if entry else None
+        is_job_work_sfg = _is_job_work_sfg(entry_material_type)
 
         batches = (
             QCBatch.query.filter_by(gate_entry_id=gate_entry_id)
@@ -4423,6 +4725,8 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
                     "status": b.status,
                     "location": entry_location,
                     "is_delhi": is_delhi,
+                    "material_type": entry_material_type,
+                    "is_job_work_sfg": is_job_work_sfg,
                     "created_by_name": creator_name,
                     "duration_seconds": b.duration_seconds,
                     # 🚀 FIXED LINE BELOW
