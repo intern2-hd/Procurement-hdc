@@ -1,4 +1,4 @@
-﻿import random
+import random
 import string
 from datetime import datetime, timezone
 
@@ -30,6 +30,34 @@ import PIL.Image
 import gc
 from flask import render_template_string
 from thefuzz import process, fuzz
+
+
+DEFAULT_PROD_API_BASE_URL = "https://ca-procure-api-prod-v2.calmglacier-0065ac67.centralindia.azurecontainerapps.io"
+
+
+def get_api_base_url(request_host_url: Optional[str] = None) -> str:
+    """Return the public backend API base URL without a trailing slash."""
+    configured = (
+        os.getenv("API_BASE_URL")
+        or os.getenv("BACKEND_URL")
+        or ""
+    ).strip().rstrip("/")
+    if configured:
+        return configured
+
+    if request_host_url:
+        base_url = request_host_url.strip().rstrip("/")
+        if (
+            base_url
+            and "localhost" not in base_url
+            and "127.0.0.1" not in base_url
+            and "ngrok" not in base_url
+        ):
+            if base_url.startswith("http://"):
+                base_url = "https://" + base_url[len("http://"):]
+            return base_url
+
+    return DEFAULT_PROD_API_BASE_URL
 
 
 # def setup_mail(app): # Add app parameter
@@ -585,7 +613,7 @@ def send_inventory_update_email(
             email=main_recipient,
         )
 
-        action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
+        action_url = f"{get_api_base_url()}/project/ticket/direct-update-status?token={token}"
 
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
@@ -4898,8 +4926,8 @@ def send_transfer_receive_email_combined(
             email="utsav@hairdramacompany.com",
         )
 
-    # We will point the action url to a new transfer endpoint using host_url
-    action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/transfer/direct-update-status?token={token}"
+    # We will point the action url to a new transfer endpoint using configured API base URL
+    action_url = f"{get_api_base_url()}/project/transfer/direct-update-status?token={token}"
     ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
     button_text = "Mark as Completed" if is_final else "Unlock Tickets"
@@ -5950,17 +5978,8 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
     img_filename = jpeg_filename
     img_path = jpeg_path
 
-    # Build public URL (fixed production URL: https://hairdrama-internal-pbdh.onrender.com)
-    base_url = (url_root or "").rstrip("/")
-    if (
-        not base_url
-        or "localhost" in base_url
-        or "127.0.0.1" in base_url
-        or "ngrok" in base_url
-    ):
-        base_url = "https://hairdrama-internal-pbdh.onrender.com"
-    elif base_url.startswith("http://"):
-        base_url = "https://" + base_url[len("http://") :]
+    # Build public URL
+    base_url = get_api_base_url(url_root)
     public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
@@ -8678,7 +8697,7 @@ def send_warehouse_ticket_sku_email(
             return None
 
         # ── Build public URL ─────────────────────────────────────────────────
-        base_url = "https://hairdrama-internal-pbdh.onrender.com"
+        base_url = get_api_base_url()
         public_url = f"{base_url}/upload/{jpeg_filename}"
 
         logging.info(f"[WH-Ticket-SKU] Screenshot saved → {public_url}")

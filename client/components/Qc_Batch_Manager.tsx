@@ -13,6 +13,8 @@ import {
   ClipboardList,
   Loader2,
   ShieldCheck,
+  Mail,
+  Unlock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,14 +37,18 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { X, Image as ImageIcon } from "lucide-react";
 import { CachedImage } from "@/components/ui/cached-image";
+import useStore from "@/stores/authStore";
 
 export default function QCBatchManager({
   gateEntryId,
   poNumber,
   location = "Ahmedabad",
+  materialType = "",
   onComplete,
   isQcCompleted = false,
 }: any) {
+  const currentUser = useStore((state) => state.user);
+  const isDev = Number(currentUser?.role) === 7;
   const [availableSkus, setAvailableSkus] = useState<any[]>([]);
   const [batches, setBatches] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,6 +63,20 @@ export default function QCBatchManager({
         b.is_delhi || String(b.location || "").trim().toLowerCase() === "delhi",
     );
   }, [location, batches]);
+
+  // 🏭 Check if material type is Job Work SFG (no Vinculum AdjKey required)
+  const isJobWorkSfg = useMemo(() => {
+    const check = (val: any) => {
+      const s = String(val || "").trim().toLowerCase().replace(/_/g, " ");
+      return s.startsWith("4") || s.includes("job work sfg");
+    };
+    return (
+      check(materialType) ||
+      batches.some((b: any) => b.is_job_work_sfg || check(b.material_type))
+    );
+  }, [materialType, batches]);
+
+  const skipVinculum = isDelhi || isJobWorkSfg;
 
   // 🚨 QC Threshold Breach States
   const [isBreachDialogOpen, setIsBreachDialogOpen] = useState(false);
@@ -313,15 +333,20 @@ export default function QCBatchManager({
 
       {/* 🛡️ Anti-Duplication & Vinculum AdjKey Warning */}
       {!isQcCompleted && (
-        isDelhi ? (
+        skipVinculum ? (
           <div className="p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex items-start gap-3 shadow-xs">
             <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
             <div className="text-xs text-slate-700 dark:text-slate-300 space-y-0.5">
               <p className="font-bold text-indigo-900 dark:text-indigo-200 uppercase text-[11px] tracking-wider">
-                📍 Delhi Location QC Flow:
+                {isJobWorkSfg
+                  ? "🏭 Job Work SFG QC Flow:"
+                  : "📍 Delhi Location QC Flow:"}
               </p>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                Vinculum Stock Adjustment is <b>not required</b> for Delhi location. Batches can be locked and completed directly with passed/failed quantities without entering an AdjKey.
+                Vinculum Stock Adjustment is <b>not required</b>{" "}
+                {isJobWorkSfg ? "for Job Work SFG" : "for Delhi location"}. Batches
+                can be locked and completed directly with passed/failed quantities
+                without entering an AdjKey.
               </p>
             </div>
           </div>
@@ -347,6 +372,9 @@ export default function QCBatchManager({
             batch={batch}
             availableSkus={availableSkus}
             isDelhi={isDelhi}
+            isJobWorkSfg={isJobWorkSfg}
+            skipVinculum={skipVinculum}
+            isDev={isDev}
             onDelete={() => handleDeleteBatch(batch.id)}
             onRefresh={loadData}
           />
@@ -508,12 +536,45 @@ function BatchWorksheet({
   batch,
   availableSkus,
   isDelhi = false,
+  isJobWorkSfg = false,
+  skipVinculum = false,
+  isDev = false,
   onDelete,
   onRefresh,
 }: any) {
   const [selectedItems, setSelectedItems] = useState<any[]>(batch.items || []);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUnlocking, setIsUnlocking] = useState(false);
+  const [isResending, setIsResending] = useState(false);
   const [isOpen, setIsOpen] = useState(true);
+
+  const handleUnlockBatch = async () => {
+    if (!confirm(`Unlock ${batch.batch_no} so it can be edited again?`)) return;
+    try {
+      setIsUnlocking(true);
+      await GateEntryPointService.unlockQcBatch(batch.id);
+      toast.success(`Batch ${batch.batch_no} unlocked`);
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err?.body?.message || err?.message || "Failed to unlock batch");
+    } finally {
+      setIsUnlocking(false);
+    }
+  };
+
+  const handleResendApproval = async () => {
+    try {
+      setIsResending(true);
+      await GateEntryPointService.resendQcBatchApproval(batch.id);
+      toast.success(`Approval email resent for ${batch.batch_no}`);
+    } catch (err: any) {
+      toast.error(
+        err?.body?.message || err?.message || "Failed to resend approval email",
+      );
+    } finally {
+      setIsResending(false);
+    }
+  };
 
   // Sync items when batch changes or refreshes
   useEffect(() => {
@@ -563,8 +624,8 @@ function BatchWorksheet({
         return;
       }
 
-      // 🔒 Vinculum Qty & Adjustment Key are compulsory ONLY for non-Delhi locations
-      if (!isDelhi) {
+      // 🔒 Vinculum Qty & Adjustment Key are compulsory ONLY when Vinculum inwarding applies (not Delhi, not Job Work SFG)
+      if (!skipVinculum) {
         const vinculumMismatch = selectedItems.some(
           (i) => Number(i.passed) !== Number(i.vinculum_qty),
         );
@@ -744,6 +805,40 @@ function BatchWorksheet({
               </SelectContent>
             </Select>
           )}
+          {batch.status === "completed" && !batch.is_received_by_owner && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isResending}
+              onClick={handleResendApproval}
+              className="rounded-xl h-9 px-3 text-[10px] font-black uppercase border-amber-300 text-amber-700 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-950/40 flex items-center gap-1.5"
+              title="Resend 'Approve QC Batch' email to owner"
+            >
+              {isResending ? (
+                <Loader2 className="animate-spin" size={14} />
+              ) : (
+                <Mail size={14} />
+              )}
+              Resend Approval
+            </Button>
+          )}
+          {batch.status === "completed" && isDev && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isUnlocking}
+              onClick={handleUnlockBatch}
+              className="rounded-xl h-9 px-3 text-[10px] font-black uppercase border-indigo-300 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-700 dark:text-indigo-300 dark:hover:bg-indigo-950/40 flex items-center gap-1.5"
+              title="Unlock batch for editing (Dev Role)"
+            >
+              {isUnlocking ? (
+                <Loader2 className="animate-spin" size={14} />
+              ) : (
+                <Unlock size={14} />
+              )}
+              Unlock
+            </Button>
+          )}
           <Button
             variant="ghost"
             onClick={onDelete}
@@ -758,16 +853,19 @@ function BatchWorksheet({
       {isOpen && (
         <div className="p-8">
           {batch.status !== "completed" && (
-            isDelhi ? (
+            skipVinculum ? (
               <div className="mb-6 p-4 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 shadow-xs">
                 <div className="flex items-start gap-3">
                   <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400 mt-0.5 shrink-0" />
                   <div className="space-y-1 text-xs text-indigo-950 dark:text-indigo-200">
                     <p className="font-black text-sm uppercase tracking-wide text-indigo-900 dark:text-indigo-100 flex items-center gap-2">
-                      📍 Delhi Location QC Inspection
+                      {isJobWorkSfg
+                        ? "🏭 Job Work SFG QC Inspection"
+                        : "📍 Delhi Location QC Inspection"}
                     </p>
                     <p className="font-medium text-[11px] leading-relaxed text-indigo-900/80 dark:text-indigo-200">
-                      Vinculum stock adjustment is <b>not required</b> for Delhi location. You can enter passed and failed quantities and click <b>Complete &amp; Lock Batch</b> directly without an AdjKey.
+                      Vinculum stock adjustment is <b>not required</b>{" "}
+                      {isJobWorkSfg ? "for Job Work SFG" : "for Delhi location"}. You can enter passed and failed quantities and click <b>Complete &amp; Lock Batch</b> directly without an AdjKey.
                     </p>
                   </div>
                 </div>
@@ -822,7 +920,7 @@ function BatchWorksheet({
                     Number(item.passed) + Number(item.failed) ===
                       Number(item.qc_qty);
                   const matchesSystem =
-                    isDelhi || Number(item.qc_qty) === Number(item.vinculum_qty);
+                    skipVinculum || Number(item.qc_qty) === Number(item.vinculum_qty);
 
                   return (
                     <tr
@@ -852,7 +950,7 @@ function BatchWorksheet({
                           disabled={batch.status === "completed"}
                           type="number"
                           value={item.vinculum_qty || ""}
-                          placeholder={isDelhi ? "N/A" : "0"}
+                          placeholder={skipVinculum ? "N/A" : "0"}
                           className="h-9 w-20 mx-auto text-center font-black bg-transparent border-none text-slate-400 dark:text-slate-500 focus:text-blue-500 transition-colors"
                           onChange={(e) =>
                             updateItem(item.sku_id, "vinculum_qty", e.target.value)
@@ -866,11 +964,11 @@ function BatchWorksheet({
                           disabled={batch.status === "completed"}
                           type="text"
                           value={item.vinculum_adj_key || ""}
-                          placeholder={isDelhi ? "N/A" : "Adj Key *"}
+                          placeholder={skipVinculum ? "N/A" : "Adj Key *"}
                           className={`h-9 w-24 mx-auto text-center font-bold text-xs rounded-xl transition-colors ${
                             batch.status === "completed"
                               ? "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-none"
-                              : !isDelhi && !item.vinculum_adj_key && Number(item.passed) > 0
+                              : !skipVinculum && !item.vinculum_adj_key && Number(item.passed) > 0
                               ? "bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 placeholder:text-amber-400"
                               : "bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100"
                           }`}
