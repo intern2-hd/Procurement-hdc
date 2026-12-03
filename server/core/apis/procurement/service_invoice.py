@@ -950,7 +950,7 @@ def _resolve_cron_recipients(req_json):
             raise ValueError("Provide at least one valid email address in recipients")
         return recipients
 
-    env_recipients = os.getenv("SERVICE_INVOICE_SUMMARY_RECIPIENTS")
+    env_recipients = os.getenv("SERVICEINVOICESUMMARYRECIPIENTS") or os.getenv("SERVICE_INVOICE_SUMMARY_RECIPIENTS")
     if env_recipients and env_recipients.strip():
         recipients = normalize_recipient_emails(
             [part.strip() for part in env_recipients.split(",")]
