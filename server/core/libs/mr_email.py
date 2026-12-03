@@ -211,7 +211,7 @@ def send_accepted_terms_email(
     <p>The vendor has accepted the Quality &amp; Return Terms.
        The merged PO + accepted-terms document is attached.</p>
     """
-    recipients = list(filter(None, [os.getenv("MAIL_RECIPIENT")]))
+    recipients = list(filter(None, [os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT")]))
     cc_list = list(filter(None, [
         e.strip() for e in (os.getenv("CC") or "").split(",") if e.strip()
     ] + [mremail]))
@@ -756,7 +756,7 @@ def send_whatsapp_failure_alert(
         import os
         from flask_mail import Message
         mail = setup_mail()
-        recipient = os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")
+        recipient = os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")
         subject = f"⚠️ [ALERT] WhatsApp Delivery Failed — PO {po_number or mrid} (MR #{mrid})"
         body = f"""
         <div style="font-family: Arial, sans-serif; padding: 20px; color: #1e293b; background-color: #f8fafc; border-radius: 8px;">
@@ -870,7 +870,7 @@ def send_vendor_coordinator_assignment_email(
 
         recipients = [coordinator_email] if coordinator_email else []
         if not recipients:
-            recipients = [os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")]
+            recipients = [os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")]
 
         cc_list = []
         if os.getenv("CC"):
