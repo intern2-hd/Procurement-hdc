@@ -37,6 +37,7 @@ class NPDTicket(db.Model):
     remarks = db.Column(db.String(1000), nullable=True)
     collection = db.Column(db.String(255), nullable=True, default="Winter collection 2026-27")
     main_product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=True)
+    applied_template_ids = db.Column(db.JSON, nullable=True, default=list)
     
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
@@ -58,6 +59,7 @@ class NPDTicket(db.Model):
         backref="ticket",
         cascade="all, delete-orphan",
         lazy="dynamic",
+        foreign_keys="NPDTask.npd_ticket_id",
         order_by="NPDTask.stage_order.asc(), NPDTask.id.asc()",
     )
     products = db.relationship(
@@ -127,6 +129,28 @@ class NPDTask(db.Model):
     )
     stage_order = db.Column(db.Integer, default=1, nullable=True)
     is_standard = db.Column(db.Boolean, default=False, nullable=False)
+    channel = db.Column(db.String(100), nullable=True, index=True)
+    collection_part = db.Column(db.String(255), nullable=True)
+    template_id = db.Column(
+        db.Integer,
+        db.ForeignKey("npd_task_templates.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    linked_skus = db.Column(db.JSON, default=list, nullable=True)
+    linked_source_task_id = db.Column(
+        db.Integer,
+        db.ForeignKey("npd_tasks.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    linked_source_ticket_id = db.Column(
+        db.Integer,
+        db.ForeignKey("npd_tickets.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    sync_linked_status = db.Column(db.Boolean, default=False, nullable=False)
     reference_images = db.Column(db.JSON, default=list, nullable=True)
     
     completed_at = db.Column(db.DateTime(), nullable=True)
@@ -149,6 +173,8 @@ class NPDTask(db.Model):
     creator = db.relationship("User", foreign_keys=[created_by])
     updater = db.relationship("User", foreign_keys=[updated_by])
     completer = db.relationship("User", foreign_keys=[completed_by])
+    template = db.relationship("NPDTaskTemplate", foreign_keys=[template_id])
+    linked_source_ticket = db.relationship("NPDTicket", foreign_keys=[linked_source_ticket_id])
     remarks_list = db.relationship(
         "NPDTaskRemark",
         backref="task",
@@ -191,6 +217,17 @@ class NPDTask(db.Model):
             "is_overdue": is_overdue,
             "stage_order": self.stage_order,
             "is_standard": self.is_standard,
+            "channel": self.channel,
+            "collection_part": self.collection_part,
+            "template_id": self.template_id,
+            "template_name": self.template.name if self.template else None,
+            "linked_skus": self.linked_skus or [],
+            "linked_source_task_id": self.linked_source_task_id,
+            "linked_source_ticket_id": self.linked_source_ticket_id,
+            "linked_source_ticket_name": (
+                self.linked_source_ticket.project_name if self.linked_source_ticket else None
+            ),
+            "sync_linked_status": bool(self.sync_linked_status),
             "completed_at": self.completed_at.isoformat() if self.completed_at else None,
             "completed_by": self.completed_by,
             "completed_by_name": (
