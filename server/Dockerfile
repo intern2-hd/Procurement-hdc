@@ -27,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # ------------------------------
-# PostgreSQL client 17
+# PostgreSQL client 18
 # ------------------------------
 RUN curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | \
     gpg --dearmor -o /usr/share/keyrings/postgresql-archive-keyring.gpg && \
@@ -35,7 +35,7 @@ RUN curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | \
     https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
     > /etc/apt/sources.list.d/postgresql.list && \
     apt-get update && \
-    apt-get install -y postgresql-client-17 && \
+    apt-get install -y postgresql-client-18 && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
