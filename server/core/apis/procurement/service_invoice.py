@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pdfplumber
 import pytesseract
+from azure.core.exceptions import ResourceNotFoundError
 from flask import Blueprint, current_app, request, send_file
 from PIL import Image, UnidentifiedImageError
 from werkzeug.utils import secure_filename
@@ -860,6 +861,8 @@ def get_service_invoice_file(user_id, user_role, invoice_id):
                 as_attachment=False,
                 download_name=invoice.invoice_file_name,
             )
+        except ResourceNotFoundError:
+            return APIResponse.respond({"message": "Invoice file is missing"}, 404)
         except Exception as exc:
             app.logger.exception("Failed to download invoice file %s", invoice_id)
             return HDCoError.server_error(error=exc)
@@ -950,7 +953,9 @@ def _resolve_cron_recipients(req_json):
             raise ValueError("Provide at least one valid email address in recipients")
         return recipients
 
-    env_recipients = os.getenv("SERVICEINVOICESUMMARYRECIPIENTS") or os.getenv("SERVICE_INVOICE_SUMMARY_RECIPIENTS")
+    env_recipients = os.getenv("SERVICEINVOICESUMMARYRECIPIENTS") or os.getenv(
+        "SERVICE_INVOICE_SUMMARY_RECIPIENTS"
+    )
     if env_recipients and env_recipients.strip():
         recipients = normalize_recipient_emails(
             [part.strip() for part in env_recipients.split(",")]
