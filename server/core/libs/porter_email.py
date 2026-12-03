@@ -59,7 +59,7 @@ def _send_closed_email_for_claim(primary_expense, all_items, closer=None):
         if creator_email:
             recipients.append(creator_email.strip())
         else:
-            default_recipient = os.getenv("MAIL_RECIPIENT")
+            default_recipient = os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT")
             if default_recipient:
                 recipients.append(default_recipient.strip())
 
