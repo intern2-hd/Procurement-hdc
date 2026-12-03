@@ -110,8 +110,8 @@ MAILUSERNAME=mail_id_to_send_email
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/yourusername/hairdrama-internal.git
-   cd hairdrama-internal
+   git clone https://github.com/RCBPL/procure-hdc.git
+   cd procure-hdc
    ```
 
 2. Create a virtual environment:

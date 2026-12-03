@@ -54,6 +54,67 @@ def extract_json(text: str) -> dict:
     return result
 
 
+def chunk_diffs(diffs: list[dict], max_files: int = 10, max_bytes: int = 100_000) -> list[list[str]]:
+    """Group changed file paths into batches bounded by file count and diff size."""
+    batches: list[list[str]] = []
+    current_batch: list[str] = []
+    current_bytes = 0
+
+    for item in diffs:
+        path = item.get("path", "")
+        if not path:
+            continue
+        item_bytes = len(json.dumps(item).encode("utf-8"))
+        if current_batch and (
+            len(current_batch) >= max_files or current_bytes + item_bytes > max_bytes
+        ):
+            batches.append(current_batch)
+            current_batch = []
+            current_bytes = 0
+        current_batch.append(path)
+        current_bytes += item_bytes
+
+    if current_batch:
+        batches.append(current_batch)
+
+    return batches
+
+
+def send_and_wait(client: Anthropic, session_id: str, stream, text: str) -> tuple[str, str]:
+    """Send a user.message event and collect agent.message text until session.status_idle."""
+    response_parts: list[str] = []
+    final_stop_reason = ""
+
+    client.beta.sessions.events.send(
+        session_id,
+        events=[
+            {
+                "type": "user.message",
+                "content": [{"type": "text", "text": text}],
+            }
+        ],
+    )
+
+    for event in stream:
+        if event.type == "agent.message":
+            for block in event.content:
+                if getattr(block, "type", "") == "text":
+                    response_parts.append(block.text)
+        elif event.type == "session.error":
+            message = (
+                getattr(getattr(event, "error", None), "message", None)
+                or "Unknown Managed Agent error"
+            )
+            ERROR_LOG_FILE.write_text(f"Session Error: {message}\n", encoding="utf-8")
+            raise RuntimeError(f"Managed Agent session error: {message}")
+        elif event.type == "session.status_idle":
+            stop_reason = getattr(event, "stop_reason", None)
+            final_stop_reason = getattr(stop_reason, "type", "unknown")
+            break
+
+    return "\n".join(response_parts).strip(), final_stop_reason
+
+
 def main() -> None:
     dry_run = os.getenv("CLAUDE_DRY_RUN", "true").strip().lower()
     if dry_run == "true":
@@ -91,6 +152,15 @@ def main() -> None:
             f"PR context SHA does not match pipeline SHA: context={context_sha}, pipeline={head_sha}"
         )
 
+    diffs = context.get("diffs", [])
+    batches = chunk_diffs(diffs)
+    manifest_lines = [
+        f"- {d.get('path')} ({len(d.get('changed_new_lines', []))} changed lines)"
+        for d in diffs
+        if d.get("path")
+    ]
+    manifest_text = "\n".join(manifest_lines) if manifest_lines else "(no changed files)"
+
     prompt = f"""
 You are a strict, objective, and authoritative security and code reviewer for one GitHub pull request on the HairDrama Internal / Procure-HDC application (Flask/SQLAlchemy/Alembic/PostgreSQL/Redis/Azure Blob backend + Next.js/TypeScript frontend + Microsoft Entra ID SSO).
 Your task is to strictly enforce Resolute Corp Bharat Private Limited's Code Review Checklist v1.2 (Common rules S01-S19 and Procure-specific rules P01-P07) on the supplied PR changes.
@@ -106,69 +176,16 @@ REVIEW INPUTS & SCOPE:
 - NEVER claim or state that unrelated files outside the PR diff were reviewed.
 - Anchor EVERY finding to an exact changed file path (matching pr_context.json["diffs"]["path"]) and an exact changed line number in "changed_new_lines".
 
-INJECTION SINK ENFORCEMENT (S06 - ZERO TOLERANCE):
-- Any function, method, or helper accepting parameters that interpolates variables into raw SQL or SQLAlchemy text() strings (e.g. text(f"SELECT ... WHERE col = '{{var}}'")) without bind parameters is an IMMEDIATE, DIRECT, CONFIRMED CRITICAL [S06] VULNERABILITY.
-- Do NOT downgrade or dismiss raw SQL string interpolation due to "missing caller route in diff" or "variable origin not verified". A function parameter in a database query helper is an untrusted boundary; formatting it directly into raw SQL is an exploitable SQL injection sink.
-- Treat OS command injection (subprocess shell=True with variables), XSS in templates/dangerouslySetInnerHTML, and unvalidated URL fetches (SSRF) with the same strictness.
-
-CONFIDENCE & SEVERITY CLASSIFICATION:
-For each finding, provide:
-1. "confidence":
-   - "confirmed": Direct proof in changed lines (e.g. SQL string interpolation, hardcoded secret, missing auth decorator on sensitive endpoint, float money math).
-   - "likely_risk": High-probability concurrency/race condition or failure mode directly triggered by changed lines.
-   - "insufficient_evidence": DO NOT EMIT INLINE FINDINGS FOR INSUFFICIENT EVIDENCE. Mention any unverified external assumptions only in the PR summary.
-   - "informational": Defensive hardening suggestion (only for enhancement or suggestion severity).
-2. "severity":
-   - "critical": Direct exploitable vulnerability (SQL injection, auth bypass, IDOR/missing permission on sensitive data/action, hardcoded production secret, self-approval bypass).
-   - "high": Serious defect (duplicate record race condition, float currency calculation, partial DB commit without rollback, missing server-side role validation, unvalidated file upload/formula injection, CI gate bypass).
-   - "medium": Concrete functional correctness defect with localized impact (unbounded query, missing audit log, React hooks/double-submit issue, missing external timeout, broken test assertion).
-   - "enhancement": Defensive hardening that does not fix an active exploit (e.g. adding helper-level byte cap when framework cap exists, stricter typing).
-   - "suggestion": Non-breaking cosmetic improvement or minor style suggestion.
-
-CI AND TEST EVIDENCE INTEGRITY:
-- A passing CI run (JUnit tests passing) is NOT proof that security is safe. Review the code independently.
-- If static analysis (e.g. Ruff S608 SQL injection) flags an issue in a changed file, review and report it under its checklist rule (e.g. S06).
-
-MANDATORY HUMAN PROCESS RULES (S01 & S17):
-- S01 (Requirement / scope correctness) and S17 (Independent peer review of latest commit) are mandatory human process checks.
-- Do NOT create inline diff findings for S01 or S17.
-- In your "summary", include explicit evaluation notes for both:
-  1. Scope alignment note (S01): whether changes appear focused on the requested scope.
-  2. Peer review reminder (S17): "Independent human review of latest commit {head_sha} is required; this automated review is advisory only."
-
-REQUIRED JSON OUTPUT FORMAT:
-Return exactly one JSON object:
-{{
-  "summary": "Concise summary covering PR scope, checklist areas evaluated, CI status note, S01 requirement check, and mandatory S17 peer review reminder.",
-  "findings": [
-    {{
-      "rule_id": "S06",
-      "severity": "critical",
-      "confidence": "confirmed",
-      "file": "server/core/libs/sample_pr_review_check.py",
-      "line": 9,
-      "title": "SQL Injection in lookup_product_by_sku via string interpolation in text()",
-      "evidence": "query = text(f\"SELECT id, sku, name FROM products WHERE sku = '{{sku}}'\")",
-      "impact": "Direct SQL injection sink allowing arbitrary query manipulation via sku parameter.",
-      "recommendation": "Use bound parameter: text(\"SELECT id, sku, name FROM products WHERE sku = :sku\"), {{\"sku\": sku}}"
-    }}
-  ]
-}}
-If no actionable findings exist, return "findings": [].
-Return JSON only, without Markdown fences or surrounding commentary.
-
 Review key: {review_key}
 PR head SHA: {head_sha}
 
-Approved review rules:
---- REVIEW RULES START ---
-{rules_text}
---- REVIEW RULES END ---
+Changed files manifest ({len(manifest_lines)} files, {len(batches)} batches):
+{manifest_text}
 
-PR context and same-commit pipeline evidence:
---- PR CONTEXT START ---
-{json.dumps(context, indent=2)}
---- PR CONTEXT END ---
+EXECUTION PROTOCOL:
+- Read /mnt/session/uploads/review_rules.yml first.
+- Do NOT output the final JSON yet. I will send you {len(batches)} batch(es) of file paths to inspect from /mnt/session/uploads/pr_context.json.
+- Reply ONLY with "READY" now.
 """.strip()
 
     client = Anthropic(api_key=api_key, timeout=300.0)
@@ -200,47 +217,58 @@ PR context and same-commit pipeline evidence:
         ],
     )
 
-    response_parts = []
     final_stop_reason = ""
+    response_text = ""
 
     with client.beta.sessions.events.stream(session.id) as stream:
-        client.beta.sessions.events.send(
-            session.id,
-            events=[
-                {
-                    "type": "user.message",
-                    "content": [{"type": "text", "text": prompt}],
-                }
-            ],
-        )
+        # Turn 1: Send instructions and file manifest
+        _, final_stop_reason = send_and_wait(client, session.id, stream, prompt)
+        if final_stop_reason != "end_turn":
+            ERROR_LOG_FILE.write_text(
+                f"Stop reason on init turn: {final_stop_reason}\n",
+                encoding="utf-8",
+            )
+            raise RuntimeError(
+                f"Managed Agent did not finish init turn normally. Stop reason: {final_stop_reason}"
+            )
 
-        for event in stream:
-            if event.type == "agent.message":
-                for block in event.content:
-                    if getattr(block, "type", "") == "text":
-                        response_parts.append(block.text)
-            elif event.type == "session.error":
-                message = (
-                    getattr(getattr(event, "error", None), "message", None)
-                    or "Unknown Managed Agent error"
+        # Turns 2..N: Inspect changed files in batches from /mnt/session/uploads/pr_context.json
+        total_batches = len(batches)
+        for idx, batch_paths in enumerate(batches, start=1):
+            batch_list = "\n".join(f"- {p}" for p in batch_paths)
+            batch_msg = (
+                f"Batch {idx}/{total_batches}: Inspect ONLY these files from "
+                f"/mnt/session/uploads/pr_context.json against /mnt/session/uploads/review_rules.yml:\n"
+                f"{batch_list}\n\n"
+                f"Record any findings internally. Do NOT output final JSON yet. Reply ONLY with \"BATCH_{idx}_OK\"."
+            )
+            _, final_stop_reason = send_and_wait(client, session.id, stream, batch_msg)
+            if final_stop_reason != "end_turn":
+                ERROR_LOG_FILE.write_text(
+                    f"Stop reason on batch {idx}/{total_batches}: {final_stop_reason}\n",
+                    encoding="utf-8",
                 )
-                ERROR_LOG_FILE.write_text(f"Session Error: {message}\n", encoding="utf-8")
-                raise RuntimeError(f"Managed Agent session error: {message}")
-            elif event.type == "session.status_idle":
-                stop_reason = getattr(event, "stop_reason", None)
-                final_stop_reason = getattr(stop_reason, "type", "unknown")
-                break
+                raise RuntimeError(
+                    f"Managed Agent did not finish batch {idx}/{total_batches} normally. Stop reason: {final_stop_reason}"
+                )
+
+        # Final Turn: Request combined JSON output
+        final_msg = (
+            f"All {total_batches} batch(es) are complete. Also include CI/test evidence from "
+            f"/mnt/session/uploads/pr_context.json and the mandatory human-review reminder for commit {head_sha}.\n"
+            f"Now return ONLY the single final JSON object as specified in your instructions, without Markdown fences or surrounding text."
+        )
+        response_text, final_stop_reason = send_and_wait(client, session.id, stream, final_msg)
 
     if final_stop_reason != "end_turn":
         ERROR_LOG_FILE.write_text(
-            f"Stop reason: {final_stop_reason}\nParts collected: {len(response_parts)}\n",
+            f"Stop reason on final turn: {final_stop_reason}\n",
             encoding="utf-8",
         )
         raise RuntimeError(
             f"Managed Agent did not finish normally. Stop reason: {final_stop_reason}"
         )
 
-    response_text = "\n".join(response_parts).strip()
     if not response_text:
         ERROR_LOG_FILE.write_text("Managed Agent returned empty response text\n", encoding="utf-8")
         raise RuntimeError("Managed Agent returned no response text")
