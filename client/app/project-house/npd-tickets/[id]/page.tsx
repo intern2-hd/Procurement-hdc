@@ -46,16 +46,22 @@ import {
   ArrowUpDown,
   SlidersHorizontal,
   PlusCircle,
+  FileSpreadsheet,
+  Link2,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
+import { NpdTaskTemplateServices } from "@/middleware/services/project-house/NpdTaskTemplateServices";
 import { UsersService, ProductsService } from "@/middleware";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Combobox } from "@/components/ui/combobox";
 import NpdCostingTab from "@/components/project/NpdCostingTab";
 import NpdMarginCalculatorTab from "@/components/project/NpdMarginCalculatorTab";
-import NpdSkuSupplyChainTracker from "@/components/project/NpdSkuSupplyChainTracker";
+import NpdSkuSupplyChainTracker, { TaskSkuSelection } from "@/components/project/NpdSkuSupplyChainTracker";
+import ApplyTaskTemplateModal from "@/components/project/ApplyTaskTemplateModal";
+import NpdTaskExcelImportModal, { ParsedExcelTaskRow } from "@/components/project/NpdTaskExcelImportModal";
+import LinkTasksAcrossTicketsModal from "@/components/project/LinkTasksAcrossTicketsModal";
 
 const STANDARD_TASK_PRESETS = [
   { title: "Fabric & Trim Sourcing", type: "Procurement" },
@@ -170,6 +176,7 @@ export default function NpdTicketDetailPage() {
   // Task Filter state
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "in_progress" | "overdue" | "completed">("all");
   const [taskTypeFilter, setTaskTypeFilter] = useState<string>("all");
+  const [taskChannelFilter, setTaskChannelFilter] = useState<string>("all");
   const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
   const [taskDeadlineFilter, setTaskDeadlineFilter] = useState<
     "all" | "overdue" | "due_today" | "next_7_days" | "this_month" | "has_revised" | "custom"
@@ -179,6 +186,21 @@ export default function NpdTicketDetailPage() {
   const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
   const [taskSortBy, setTaskSortBy] = useState<"order" | "deadline_asc" | "deadline_desc">("order");
   const [taskHasImagesOnly, setTaskHasImagesOnly] = useState<boolean>(false);
+
+  // Task Templates & Excel Import Dialogs
+  const [isApplyTemplateOpen, setIsApplyTemplateOpen] = useState(false);
+  const [isApplyingTemplate, setIsApplyingTemplate] = useState(false);
+  const [isExcelImportOpen, setIsExcelImportOpen] = useState(false);
+  const [isExcelImporting, setIsExcelImporting] = useState(false);
+  const [pushToTemplateTask, setPushToTemplateTask] = useState<any>(null);
+  const [pushTargetTemplateId, setPushTargetTemplateId] = useState<string>("");
+  const [isPushingToTemplate, setIsPushingToTemplate] = useState(false);
+
+  // Cross-Ticket Task Linking & Task SKU Selection
+  const [isLinkFromTicketOpen, setIsLinkFromTicketOpen] = useState(false);
+  const [linkToTicketsTask, setLinkToTicketsTask] = useState<any>(null);
+  const [taskSkuSearch, setTaskSkuSearch] = useState("");
+  const [crossTicketSearch, setCrossTicketSearch] = useState("");
 
   // Reminder Dialog State
   const [isReminderDialogOpen, setIsReminderDialogOpen] = useState(false);
@@ -199,8 +221,15 @@ export default function NpdTicketDetailPage() {
     revised_deadline: string;
     status: string;
     task_type: string;
+    channel: string;
+    collection_part: string;
+    sync_to_template: boolean;
+    sync_template_id: string;
     stage_order: number;
     reference_images: Array<any>;
+    linked_skus: TaskSkuSelection[];
+    also_link_to_ticket_ids: number[];
+    sync_linked_status: boolean;
   }>({
     task_details: "",
     owner_id: "",
@@ -209,10 +238,18 @@ export default function NpdTicketDetailPage() {
     revised_deadline: "",
     status: "Pending",
     task_type: "General",
+    channel: "General",
+    collection_part: "",
+    sync_to_template: false,
+    sync_template_id: "",
     stage_order: 1,
     reference_images: [],
+    linked_skus: [],
+    also_link_to_ticket_ids: [],
+    sync_linked_status: false,
   });
   const [isUploadingTaskImages, setIsUploadingTaskImages] = useState(false);
+  const [isSavingTask, setIsSavingTask] = useState(false);
   const [activePreviewImage, setActivePreviewImage] = useState<{ url: string; name?: string } | null>(null);
 
   // Remarks Form State
@@ -238,6 +275,32 @@ export default function NpdTicketDetailPage() {
     staleTime: 1000 * 60 * 10,
   });
 
+  // Query: NPD Task Templates & Meta
+  const { data: taskTemplates = [] } = useQuery({
+    queryKey: ["npd-task-templates-published"],
+    queryFn: () => NpdTaskTemplateServices.getAllTemplates({ status: "Published" }),
+    staleTime: 1000 * 60 * 2,
+  });
+  const { data: templateMeta } = useQuery({
+    queryKey: ["npd-task-template-meta"],
+    queryFn: () => NpdTaskTemplateServices.getMeta(),
+    staleTime: 1000 * 60 * 5,
+  });
+  const templateChannels = templateMeta?.channels || [
+    "General",
+    "Blinkit",
+    "Swiggy",
+    "Amazon-Fba",
+    "Myntra-Sjit",
+    "Retails-Stores",
+    "Hamleys-Stores",
+    "Export-orders",
+    "Amazon-Exports",
+    "Broadway",
+    "Aza-Fashion",
+    "D2C",
+    "Other",
+  ];
   // Query: NPD Tasks
   const {
     data: tasks = [],
@@ -249,6 +312,16 @@ export default function NpdTicketDetailPage() {
     enabled: !!ticketId,
   });
 
+  const appliedTemplateIds: number[] = useMemo(() => {
+    const fromTicket = Array.isArray(ticket?.applied_template_ids)
+      ? ticket.applied_template_ids
+      : [];
+    const fromTasks = (tasks || [])
+      .map((t: any) => t.template_id)
+      .filter((id: any) => typeof id === "number");
+    return Array.from(new Set([...fromTicket, ...fromTasks]));
+  }, [ticket?.applied_template_ids, tasks]);
+
   // Query: Linked SKUs
   const {
     data: linkedProducts = [],
@@ -259,6 +332,79 @@ export default function NpdTicketDetailPage() {
     queryFn: () => NpdTicketServices.getTicketProducts(ticketId),
     enabled: !!ticketId,
   });
+
+  // Reuse supply chain status query so tasks can tag Main SKUs, BOM components, Raw Materials & Packaging SKUs
+  const { data: ticketSupplyChainData } = useQuery({
+    queryKey: ["npd-skus-supply-chain-status", ticketId],
+    queryFn: async () => {
+      const res = await NpdTicketServices.getNpdSkusSupplyChainStatus(ticketId);
+      return res?.data ?? res;
+    },
+    enabled: !!ticketId,
+    staleTime: 1000 * 30,
+  });
+
+  const ticketSkuOptions: TaskSkuSelection[] = useMemo(() => {
+    const map = new Map<string, TaskSkuSelection>();
+    const addItem = (item: any, fallbackType?: string) => {
+      const sku = String(item?.sku || "").trim();
+      if (!sku || map.has(sku)) return;
+      map.set(sku, {
+        product_id: item?.product_id ?? item?.id ?? null,
+        sku,
+        name: String(item?.name || "").trim(),
+        type: item?.type || fallbackType || null,
+      });
+    };
+
+    const items = Array.isArray(ticketSupplyChainData?.items) ? ticketSupplyChainData.items : [];
+    items.forEach((parent: any) => {
+      addItem(parent, parent?.type || "FG");
+      (parent?.bom_components || []).forEach((comp: any) => {
+        addItem(comp, comp?.type || "component");
+        (comp?.bom_components || []).forEach((sub: any) => addItem(sub, sub?.type || "raw_material"));
+        (comp?.packaging_materials || []).forEach((pk: any) => addItem(pk, pk?.type || "packaging"));
+      });
+      (parent?.packaging_materials || []).forEach((pk: any) => addItem(pk, pk?.type || "packaging"));
+    });
+
+    const packagingItems = Array.isArray(ticketSupplyChainData?.packaging_items)
+      ? ticketSupplyChainData.packaging_items
+      : [];
+    packagingItems.forEach((pk: any) => addItem(pk, pk?.type || "packaging"));
+
+    (Array.isArray(linkedProducts) ? linkedProducts : []).forEach((p: any) =>
+      addItem(p, p?.type || "FG")
+    );
+
+    return Array.from(map.values());
+  }, [ticketSupplyChainData, linkedProducts]);
+
+  // All NPD tickets for cross-ticket task linking inside Create Task modal
+  const { data: allTicketsForLinking = [] } = useQuery({
+    queryKey: ["npd-tickets-all-for-linking"],
+    queryFn: async () => {
+      const res = await NpdTicketServices.getAllNpdTickets();
+      return Array.isArray(res) ? res : [];
+    },
+    enabled: isCreateTaskOpen,
+    staleTime: 1000 * 60,
+  });
+
+  const otherTicketsForLinking = useMemo(() => {
+    const q = crossTicketSearch.trim().toLowerCase();
+    return (allTicketsForLinking || []).filter((t: any) => {
+      if (Number(t.id) === Number(ticketId)) return false;
+      if (!["In-Progress", "Pending Approval"].includes(t.status)) return false;
+      if (!q) return true;
+      return (
+        String(t.id).includes(q) ||
+        (t.project_name || "").toLowerCase().includes(q) ||
+        (t.main_sku || "").toLowerCase().includes(q) ||
+        (t.collection || "").toLowerCase().includes(q)
+      );
+    });
+  }, [allTicketsForLinking, ticketId, crossTicketSearch]);
 
   // Link Existing SKU Modal State
   const [isLinkSkuModalOpen, setIsLinkSkuModalOpen] = useState(false);
@@ -499,6 +645,12 @@ export default function NpdTicketDetailPage() {
       result = result.filter((t: any) => (t.task_type || "General").toLowerCase() === taskTypeFilter.toLowerCase());
     }
 
+    if (taskChannelFilter !== "all") {
+      result = result.filter(
+        (t: any) => (t.channel || "General").toLowerCase() === taskChannelFilter.toLowerCase()
+      );
+    }
+
     if (taskDeadlineFilter !== "all") {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
@@ -564,12 +716,24 @@ export default function NpdTicketDetailPage() {
         const ownerEmail = (t.owner_email || "").toLowerCase();
         const mgrName = (t.designated_manager_name || "").toLowerCase();
         const status = (t.status || "").toLowerCase();
+        const chName = (t.channel || "").toLowerCase();
+        const colPart = (t.collection_part || "").toLowerCase();
+        const tplName = (t.template_name || "").toLowerCase();
+        const linkedSkusStr = Array.isArray(t.linked_skus)
+          ? t.linked_skus.map((s: any) => `${s.sku || ""} ${s.name || ""}`).join(" ").toLowerCase()
+          : "";
+        const linkedSrcStr = (t.linked_source_ticket_name || "").toLowerCase();
         return (
           details.includes(q) ||
           ownerName.includes(q) ||
           ownerEmail.includes(q) ||
           mgrName.includes(q) ||
-          status.includes(q)
+          status.includes(q) ||
+          chName.includes(q) ||
+          colPart.includes(q) ||
+          tplName.includes(q) ||
+          linkedSkusStr.includes(q) ||
+          linkedSrcStr.includes(q)
         );
       });
     }
@@ -592,7 +756,7 @@ export default function NpdTicketDetailPage() {
     }
 
     return result;
-  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskDeadlineFilter, taskDeadlineFrom, taskDeadlineTo, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
+  }, [tasks, taskFilter, taskTypeFilter, taskChannelFilter, taskOwnerFilter, taskDeadlineFilter, taskDeadlineFrom, taskDeadlineTo, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
 
   // Authorization flags
   const isOwner = !!(user && ticket && user.id === ticket.owner_id);
@@ -932,23 +1096,148 @@ export default function NpdTicketDetailPage() {
     }
   };
 
+  const toggleLinkedSkuOnForm = (skuItem: TaskSkuSelection) => {
+    setTaskForm((prev) => {
+      const exists = prev.linked_skus.some((s) => s.sku === skuItem.sku);
+      return {
+        ...prev,
+        linked_skus: exists
+          ? prev.linked_skus.filter((s) => s.sku !== skuItem.sku)
+          : [...prev.linked_skus, skuItem],
+      };
+    });
+  };
+
+  const renderLinkedSkusPicker = () => {
+    const q = taskSkuSearch.trim().toLowerCase();
+    const visibleOptions = ticketSkuOptions.filter((opt) => {
+      if (!q) return true;
+      return (
+        opt.sku.toLowerCase().includes(q) ||
+        (opt.name || "").toLowerCase().includes(q) ||
+        (opt.type || "").toLowerCase().includes(q)
+      );
+    });
+
+    return (
+      <div className="bg-indigo-50/70 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-900 rounded-xl p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label className="text-xs font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider flex items-center gap-1.5">
+            <Tag size={13} className="text-indigo-600" /> Linked SKUs (BOM / Packaging / RM / FG)
+          </label>
+          <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 bg-white dark:bg-gray-900 px-2 py-0.5 rounded-full border border-indigo-200 dark:border-indigo-800">
+            {taskForm.linked_skus.length} selected
+          </span>
+        </div>
+
+        {taskForm.linked_skus.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {taskForm.linked_skus.map((s) => (
+              <span
+                key={s.sku}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-600 text-white shadow-2xs"
+              >
+                <span>{s.sku}</span>
+                {s.name && (
+                  <span className="opacity-85 font-normal max-w-[140px] truncate">• {s.name}</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => toggleLinkedSkuOnForm(s)}
+                  className="ml-0.5 hover:text-rose-200 cursor-pointer"
+                  title={`Remove ${s.sku}`}
+                >
+                  <XCircle size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {ticketSkuOptions.length > 0 ? (
+          <>
+            <div className="relative">
+              <Search size={12} className="absolute left-2.5 top-2.5 text-gray-400" />
+              <input
+                type="text"
+                value={taskSkuSearch}
+                onChange={(e) => setTaskSkuSearch(e.target.value)}
+                placeholder="Filter ticket SKUs, BOM components, raw materials, packaging..."
+                className="w-full bg-white dark:bg-gray-900 border border-indigo-200/80 dark:border-indigo-800 rounded-lg pl-7 pr-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pt-0.5">
+              {visibleOptions.map((opt) => {
+                const selected = taskForm.linked_skus.some((s) => s.sku === opt.sku);
+                return (
+                  <button
+                    key={opt.sku}
+                    type="button"
+                    onClick={() => toggleLinkedSkuOnForm(opt)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-all text-left cursor-pointer ${
+                      selected
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                        : "bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:border-indigo-400"
+                    }`}
+                    title={opt.name || opt.sku}
+                  >
+                    <span className="font-black">{opt.sku}</span>
+                    {opt.name && (
+                      <span className={`ml-1 ${selected ? "text-indigo-100" : "text-gray-400"}`}>
+                        — {opt.name.length > 26 ? `${opt.name.slice(0, 26)}…` : opt.name}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {visibleOptions.length === 0 && (
+                <span className="text-[11px] text-gray-400 italic">No matching SKUs in this ticket.</span>
+              )}
+            </div>
+          </>
+        ) : (
+          <p className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80">
+            No SKUs linked to this ticket yet. Link SKUs in the Supply Chain Tracker below to select them here.
+          </p>
+        )}
+      </div>
+    );
+  };
+
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingTask) return;
     if (!taskForm.task_details.trim() || !taskForm.owner_id || !taskForm.deadline) {
       return toast.error("Please fill in task details, owner, and deadline");
     }
+    const chosenSyncId =
+      taskForm.sync_to_template && taskForm.sync_template_id
+        ? Number(taskForm.sync_template_id)
+        : null;
+    if (taskForm.sync_to_template && !chosenSyncId) {
+      return toast.error("Please select which Template to add this task into");
+    }
 
+    setIsSavingTask(true);
     try {
-      await NpdTicketServices.createTask(ticketId, {
+      const res = await NpdTicketServices.createTask(ticketId, {
         task_details: taskForm.task_details,
         owner_id: Number(taskForm.owner_id),
         deadline: taskForm.deadline,
         task_type: taskForm.task_type || "General",
+        channel: taskForm.channel && taskForm.channel !== "General" ? taskForm.channel : null,
+        collection_part: taskForm.collection_part?.trim() || null,
+        sync_to_template_id: chosenSyncId,
+        linked_skus: taskForm.linked_skus || [],
+        also_link_to_ticket_ids: taskForm.also_link_to_ticket_ids || [],
+        sync_linked_status: taskForm.sync_linked_status,
         stage_order: Number(taskForm.stage_order) || tasks.length + 1,
         reference_images: taskForm.reference_images || [],
       });
-      toast.success("NPD Task created and assigned successfully!");
+      toast.success(res?.message || "NPD Task created and assigned successfully!");
       setIsCreateTaskOpen(false);
+      setTaskSkuSearch("");
+      setCrossTicketSearch("");
       setTaskForm({
         task_details: "",
         owner_id: "",
@@ -957,17 +1246,119 @@ export default function NpdTicketDetailPage() {
         revised_deadline: "",
         status: "Pending",
         task_type: "General",
+        channel: "General",
+        collection_part: ticket?.collection || "",
+        sync_to_template: false,
+        sync_template_id: "",
         stage_order: tasks.length + 2,
         reference_images: [],
+        linked_skus: [],
+        also_link_to_ticket_ids: [],
+        sync_linked_status: false,
       });
       refetchTasks();
+      if (chosenSyncId) {
+        refetch();
+        queryClient.invalidateQueries({ queryKey: ["npd-task-templates-published"] });
+      }
     } catch (err: any) {
       toast.error(err.message || "Failed to create task");
+    } finally {
+      setIsSavingTask(false);
+    }
+  };
+
+  const handleApplyTaskTemplate = async (payload: {
+    template_id: number;
+    selected_item_ids: string[];
+    deadline_mode: "offset_from_today" | "offset_before_ticket" | "use_excel_dates";
+    override_channel?: string | null;
+    send_notifications: boolean;
+  }) => {
+    setIsApplyingTemplate(true);
+    try {
+      const res = await NpdTicketServices.applyTaskTemplate(ticketId, {
+        ...payload,
+        skip_duplicates: true,
+      });
+      toast.success(res?.message || "Tasks added from template!");
+      setIsApplyTemplateOpen(false);
+      refetchTasks();
+      refetch();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to apply template");
+    } finally {
+      setIsApplyingTemplate(false);
+    }
+  };
+
+  const handleExcelImportTasks = async (
+    rows: ParsedExcelTaskRow[],
+    templateOptions?: {
+      saveMode: "none" | "existing" | "new";
+      templateId?: number;
+      newTemplateName?: string;
+      newTemplateChannel?: string;
+      newTemplateCollection?: string;
+    }
+  ) => {
+    setIsExcelImporting(true);
+    try {
+      const res = await NpdTicketServices.bulkCreateTasks(ticketId, {
+        tasks: rows.map((r, idx) => ({
+          task_details: r.task_details,
+          task_type: r.task_type,
+          owner_id: Number(r.owner_id || ticket?.owner_id),
+          deadline: r.deadline,
+          days_offset: r.days_offset,
+          channel: r.channel && r.channel !== "General" ? r.channel : null,
+          collection_part: r.collection_part || null,
+          stage_order: tasks.length + idx + 1,
+        })),
+        also_save_to_template_id:
+          templateOptions?.saveMode === "existing" ? templateOptions.templateId || null : null,
+        create_new_template_name:
+          templateOptions?.saveMode === "new" ? templateOptions.newTemplateName || null : null,
+        new_template_channel: templateOptions?.newTemplateChannel || "General",
+        new_template_collection: templateOptions?.newTemplateCollection || ticket?.collection || null,
+      });
+      toast.success(res?.message || "Tasks imported from Excel!");
+      setIsExcelImportOpen(false);
+      refetchTasks();
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ["npd-task-templates-published"] });
+      queryClient.invalidateQueries({ queryKey: ["npd-task-templates-all"] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to import Excel tasks");
+    } finally {
+      setIsExcelImporting(false);
+    }
+  };
+
+  const handleConfirmPushToTemplate = async () => {
+    if (!pushToTemplateTask || !pushTargetTemplateId) return;
+    setIsPushingToTemplate(true);
+    try {
+      const res = await NpdTicketServices.addTaskToTemplate(pushToTemplateTask.id, {
+        template_id: Number(pushTargetTemplateId),
+      });
+      toast.success(res?.message || "Task enabled in template!");
+      setPushToTemplateTask(null);
+      setPushTargetTemplateId("");
+      refetchTasks();
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ["npd-task-templates-published"] });
+      queryClient.invalidateQueries({ queryKey: ["npd-task-templates-all"] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to add task to template");
+    } finally {
+      setIsPushingToTemplate(false);
     }
   };
 
   const handleOpenEditTask = (tk: any) => {
     setSelectedTask(tk);
+    setTaskSkuSearch("");
     setTaskForm({
       task_details: tk.task_details,
       owner_id: String(tk.owner_id),
@@ -976,16 +1367,24 @@ export default function NpdTicketDetailPage() {
       revised_deadline: tk.revised_deadline || "",
       status: tk.status,
       task_type: tk.task_type || "General",
+      channel: tk.channel || "General",
+      collection_part: tk.collection_part || "",
+      sync_to_template: false,
+      sync_template_id: "",
       stage_order: tk.stage_order || 1,
       reference_images: tk.reference_images || [],
+      linked_skus: Array.isArray(tk.linked_skus) ? tk.linked_skus : [],
+      also_link_to_ticket_ids: [],
+      sync_linked_status: Boolean(tk.sync_linked_status),
     });
     setIsEditTaskOpen(true);
   };
 
   const handleSaveEditTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTask) return;
+    if (!selectedTask || isSavingTask) return;
 
+    setIsSavingTask(true);
     try {
       await NpdTicketServices.updateTask(selectedTask.id, {
         task_details: taskForm.task_details,
@@ -994,14 +1393,20 @@ export default function NpdTicketDetailPage() {
         revised_deadline: taskForm.revised_deadline || undefined,
         status: taskForm.status,
         task_type: taskForm.task_type || "General",
+        channel: taskForm.channel && taskForm.channel !== "General" ? taskForm.channel : null,
+        collection_part: taskForm.collection_part?.trim() || null,
         stage_order: Number(taskForm.stage_order),
         reference_images: taskForm.reference_images || [],
+        linked_skus: taskForm.linked_skus || [],
+        sync_linked_status: taskForm.sync_linked_status,
       });
       toast.success("Task updated successfully!");
       setIsEditTaskOpen(false);
       refetchTasks();
     } catch (err: any) {
       toast.error(err.message || "Failed to update task");
+    } finally {
+      setIsSavingTask(false);
     }
   };
 
@@ -1391,14 +1796,48 @@ export default function NpdTicketDetailPage() {
                   )}
                   <button
                     type="button"
-                    onClick={handlePrefillMilestones}
+                    onClick={() => setIsApplyTemplateOpen(true)}
                     className="px-3.5 py-2 border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300 rounded-xl text-xs font-bold hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-all flex items-center gap-1.5 active:scale-95 shadow-xs"
+                    title="Apply channel or collection NPD task templates"
+                  >
+                    <Layers size={14} className="text-purple-600 dark:text-purple-400" />
+                    <span>Apply Template</span>
+                    {appliedTemplateIds.length > 0 && (
+                      <span className="px-1.5 py-0.2 bg-purple-600 text-white rounded-full text-[10px]">
+                        {appliedTemplateIds.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsExcelImportOpen(true)}
+                    className="px-3.5 py-2 border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-all flex items-center gap-1.5 active:scale-95 shadow-xs"
+                    title="Bulk upload tasks from Excel / CSV"
+                  >
+                    <FileSpreadsheet size={14} className="text-emerald-600 dark:text-emerald-400" /> Upload Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsLinkFromTicketOpen(true)}
+                    className="px-3.5 py-2 border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-bold hover:bg-indigo-100 dark:hover:bg-indigo-900/40 transition-all flex items-center gap-1.5 active:scale-95 shadow-xs"
+                    title="Select and link existing task(s) from another NPD Ticket"
+                  >
+                    <Link2 size={14} className="text-indigo-600 dark:text-indigo-400" /> Link from Ticket
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrefillMilestones}
+                    className="px-3 py-2 border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-xl text-xs font-bold hover:bg-gray-100 dark:hover:bg-gray-700 transition-all flex items-center gap-1.5 active:scale-95 shadow-xs"
                     title="Add 9 Standard NPD milestone tasks assigned by department"
                   >
-                    <Sparkles size={14} className="text-purple-600 dark:text-purple-400" /> Add Standard Tasks
+                    <Sparkles size={13} className="text-purple-500" /> 9 Core Tasks
                   </button>
                   <button
                     onClick={() => {
+                      const defaultSyncTpl =
+                        appliedTemplateIds.length > 0 ? String(appliedTemplateIds[0]) : "";
+                      setTaskSkuSearch("");
+                      setCrossTicketSearch("");
                       setTaskForm({
                         task_details: "",
                         owner_id: String(ticket.owner_id),
@@ -1407,8 +1846,15 @@ export default function NpdTicketDetailPage() {
                         revised_deadline: "",
                         status: "Pending",
                         task_type: "General",
+                        channel: "General",
+                        collection_part: ticket.collection || "",
+                        sync_to_template: false,
+                        sync_template_id: defaultSyncTpl,
                         stage_order: tasks.length + 1,
                         reference_images: [],
+                        linked_skus: [],
+                        also_link_to_ticket_ids: [],
+                        sync_linked_status: false,
                       });
                       setIsCreateTaskOpen(true);
                     }}
@@ -2005,6 +2451,23 @@ export default function NpdTicketDetailPage() {
                       </select>
                     </div>
 
+                    {/* Channel Filter */}
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
+                      <Layers size={13} className="text-indigo-500 shrink-0" />
+                      <select
+                        value={taskChannelFilter}
+                        onChange={(e) => setTaskChannelFilter(e.target.value)}
+                        className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium cursor-pointer"
+                      >
+                        <option value="all">All Channels</option>
+                        {templateChannels.map((ch) => (
+                          <option key={ch} value={ch}>
+                            {ch}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     {/* Target Deadline Filter */}
                     <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
                       <Calendar size={13} className="text-gray-400 shrink-0" />
@@ -2074,7 +2537,7 @@ export default function NpdTicketDetailPage() {
                 </div>
 
                 {/* Filter Summary & Active Filter Chips */}
-                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskDeadlineFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
+                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskChannelFilter !== "all" || taskDeadlineFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex-wrap text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-bold text-gray-400 flex items-center gap-1 mr-1">
@@ -2092,6 +2555,13 @@ export default function NpdTicketDetailPage() {
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-pink-100 text-pink-800 dark:bg-pink-950/60 dark:text-pink-300">
                           Type: {taskTypeFilter}
                           <button onClick={() => setTaskTypeFilter("all")} className="hover:text-rose-600 ml-0.5">✕</button>
+                        </span>
+                      )}
+
+                      {taskChannelFilter !== "all" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                          Channel: {taskChannelFilter}
+                          <button onClick={() => setTaskChannelFilter("all")} className="hover:text-rose-600 ml-0.5">✕</button>
                         </span>
                       )}
 
@@ -2137,6 +2607,7 @@ export default function NpdTicketDetailPage() {
                       onClick={() => {
                         setTaskOwnerFilter("all");
                         setTaskTypeFilter("all");
+                        setTaskChannelFilter("all");
                         setTaskDeadlineFilter("all");
                         setTaskDeadlineFrom("");
                         setTaskDeadlineTo("");
@@ -2189,11 +2660,49 @@ export default function NpdTicketDetailPage() {
                               </td>
                               <td className="px-5 py-4">
                                 <p className="font-bold text-gray-900 dark:text-white">{tk.task_details}</p>
-                                {tk.is_standard && (
-                                  <span className="text-[9px] font-semibold uppercase text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 px-1.5 py-0.5 rounded">
-                                    Standard Milestone
-                                  </span>
-                                )}
+                                <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                                  {tk.is_standard && (
+                                    <span className="text-[9px] font-semibold uppercase text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 px-1.5 py-0.5 rounded">
+                                      Standard Milestone
+                                    </span>
+                                  )}
+                                  {tk.channel && (
+                                    <span className="text-[9px] font-black uppercase text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200/70 dark:border-indigo-800 px-1.5 py-0.5 rounded">
+                                      {tk.channel}
+                                    </span>
+                                  )}
+                                  {tk.collection_part && (
+                                    <span className="text-[9px] font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/40 px-1.5 py-0.5 rounded">
+                                      {tk.collection_part}
+                                    </span>
+                                  )}
+                                  {tk.template_name && (
+                                    <span className="text-[9px] font-semibold text-gray-500 dark:text-gray-400 bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded">
+                                      Tpl: {tk.template_name}
+                                    </span>
+                                  )}
+                                  {tk.linked_source_ticket_id && (
+                                    <Link
+                                      href={`/project-house/npd-tickets/${tk.linked_source_ticket_id}`}
+                                      className="inline-flex items-center gap-1 text-[9px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 px-1.5 py-0.5 rounded hover:underline"
+                                      title={`Linked from Ticket #${tk.linked_source_ticket_id}${tk.linked_source_ticket_name ? ` (${tk.linked_source_ticket_name})` : ""}`}
+                                    >
+                                      <Link2 size={10} />
+                                      {tk.sync_linked_status ? "Synced" : "From"} #{tk.linked_source_ticket_id}
+                                    </Link>
+                                  )}
+                                  {Array.isArray(tk.linked_skus) &&
+                                    tk.linked_skus.map((skuObj: any, sIdx: number) => (
+                                      <span
+                                        key={`${skuObj?.sku || sIdx}-${sIdx}`}
+                                        className="inline-flex items-center gap-1 text-[9px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 px-1.5 py-0.5 rounded"
+                                        title={skuObj?.name || skuObj?.sku}
+                                      >
+                                        <Tag size={9} />
+                                        {skuObj?.sku}
+                                      </span>
+                                    ))}
+                                </div>
                               </td>
 
                               {/* Task Type Column */}
@@ -2356,6 +2865,27 @@ export default function NpdTicketDetailPage() {
                               <td className="px-5 py-4 text-right">
                                 <div className="flex items-center justify-end gap-1.5">
                                   <button
+                                    onClick={() => setLinkToTicketsTask(tk)}
+                                    className="p-1.5 rounded-lg border border-gray-200 dark:border-gray-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 transition-all"
+                                    title="Link / Copy this task to another NPD Ticket"
+                                  >
+                                    <Link2 size={14} />
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setPushToTemplateTask(tk);
+                                      setPushTargetTemplateId(
+                                        appliedTemplateIds.length > 0
+                                          ? String(appliedTemplateIds[0])
+                                          : ""
+                                      );
+                                    }}
+                                    className="p-1.5 rounded-lg border border-gray-200 dark:border-gray-800 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-purple-600 dark:text-purple-400 transition-all"
+                                    title="Enable / Save this task in a Template"
+                                  >
+                                    <Layers size={14} />
+                                  </button>
+                                  <button
                                     onClick={() => handleOpenEditTask(tk)}
                                     className="p-1.5 rounded-lg border border-gray-200 dark:border-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 transition-all"
                                     title="Edit Task"
@@ -2396,6 +2926,33 @@ export default function NpdTicketDetailPage() {
               <NpdSkuSupplyChainTracker
                 ticketId={ticket.id}
                 ticketName={ticket.project_name}
+                ticketDeadline={ticket.deadline}
+                ticketOwnerId={ticket.owner_id}
+                onCreateTaskForSkus={(selectedSkus) => {
+                  const defaultSyncTpl =
+                    appliedTemplateIds.length > 0 ? String(appliedTemplateIds[0]) : "";
+                  setTaskSkuSearch("");
+                  setCrossTicketSearch("");
+                  setTaskForm({
+                    task_details: "",
+                    owner_id: String(ticket.owner_id || ""),
+                    designated_manager_id: "",
+                    deadline: ticket.deadline || "",
+                    revised_deadline: "",
+                    status: "Pending",
+                    task_type: "General",
+                    channel: "General",
+                    collection_part: ticket.collection || "",
+                    sync_to_template: false,
+                    sync_template_id: defaultSyncTpl,
+                    stage_order: tasks.length + 1,
+                    reference_images: [],
+                    linked_skus: selectedSkus,
+                    also_link_to_ticket_ids: [],
+                    sync_linked_status: false,
+                  });
+                  setIsCreateTaskOpen(true);
+                }}
               />
             </div>
           )}
@@ -2867,9 +3424,12 @@ export default function NpdTicketDetailPage() {
 
       {/* ── CREATE TASK MODAL ── */}
       <Dialog open={isCreateTaskOpen} onOpenChange={setIsCreateTaskOpen}>
-        <DialogContent className="sm:max-w-[620px] p-6 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl">
-          <DialogHeader className="pb-3 border-b border-gray-100 dark:border-gray-800">
-            <div className="flex items-center gap-3">
+        <DialogContent
+          style={{ display: "flex", flexDirection: "column", maxHeight: "88vh" }}
+          className="sm:max-w-[640px] max-h-[88vh] !flex !flex-col gap-0 p-0 overflow-hidden bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl"
+        >
+          <DialogHeader className="px-6 pt-5 pb-3 border-b border-gray-100 dark:border-gray-800 shrink-0">
+            <div className="flex items-center gap-3 pr-6">
               <div className="w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                 <PlusCircle size={22} />
               </div>
@@ -2884,30 +3444,33 @@ export default function NpdTicketDetailPage() {
             </div>
           </DialogHeader>
 
-          {/* Quick Option: Add All Standard Milestone Tasks */}
-          <div className="bg-gradient-to-r from-purple-50 via-indigo-50 to-blue-50 dark:from-purple-950/30 dark:via-indigo-950/30 dark:to-blue-950/30 border border-purple-200 dark:border-purple-800/60 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-3">
-            <div>
-              <div className="flex items-center gap-1.5 text-xs font-black text-purple-900 dark:text-purple-300">
-                <Sparkles size={14} className="text-purple-600 dark:text-purple-400" />
-                <span>Add Standard Tasks</span>
+          <form
+            id="create-npd-task-form"
+            onSubmit={handleCreateTask}
+            className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4"
+          >
+            {/* Quick Option: Add All Standard Milestone Tasks */}
+            <div className="bg-gradient-to-r from-purple-50 via-indigo-50 to-blue-50 dark:from-purple-950/30 dark:via-indigo-950/30 dark:to-blue-950/30 border border-purple-200 dark:border-purple-800/60 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-black text-purple-900 dark:text-purple-300">
+                  <Sparkles size={14} className="text-purple-600 dark:text-purple-400" />
+                  <span>Add Standard Tasks</span>
+                </div>
+                <p className="text-[11px] text-purple-700 dark:text-purple-300/80 mt-0.5">
+                  Auto-adds 9 standard milestones assigned to Sanket (Creative), Bhavin (Procurement), Kusum (Production), and Aarti (Marketing) with email alerts.
+                </p>
               </div>
-              <p className="text-[11px] text-purple-700 dark:text-purple-300/80 mt-0.5">
-                Auto-adds 9 standard milestones assigned to Sanket (Creative), Bhavin (Procurement), Kusum (Production), and Aarti (Marketing) with email alerts.
-              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  setIsCreateTaskOpen(false);
+                  await handlePrefillMilestones();
+                }}
+                className="shrink-0 px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles size={13} /> Add Standard Tasks
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                setIsCreateTaskOpen(false);
-                await handlePrefillMilestones();
-              }}
-              className="shrink-0 px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-            >
-              <Sparkles size={13} /> Add Standard Tasks
-            </button>
-          </div>
-
-          <form onSubmit={handleCreateTask} className="space-y-4 pt-3">
             {/* Task Details / Presets */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider flex items-center justify-between">
@@ -3026,6 +3589,150 @@ export default function NpdTicketDetailPage() {
               </div>
             </div>
 
+            {/* Channel & Collection Part */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Channel Type
+                </label>
+                <select
+                  value={taskForm.channel}
+                  onChange={(e) => setTaskForm({ ...taskForm, channel: e.target.value })}
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-bold"
+                >
+                  {templateChannels.map((ch) => (
+                    <option key={ch} value={ch}>
+                      {ch}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Collection / Part
+                </label>
+                <input
+                  type="text"
+                  value={taskForm.collection_part}
+                  onChange={(e) => setTaskForm({ ...taskForm, collection_part: e.target.value })}
+                  placeholder={ticket?.collection || "e.g. Winter collection - Packaging"}
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                />
+              </div>
+            </div>
+
+            {/* Linked SKUs Selector */}
+            {renderLinkedSkusPicker()}
+
+            {/* Also Link This Task to Other NPD Tickets */}
+            <div className="bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 rounded-xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-blue-900 dark:text-blue-200 uppercase tracking-wider flex items-center gap-1.5">
+                  <Link2 size={13} className="text-blue-600" /> Also Add / Link to Other NPD Ticket(s)
+                </label>
+                {taskForm.also_link_to_ticket_ids.length > 0 && (
+                  <span className="text-[10px] font-bold text-blue-700 bg-white dark:bg-gray-900 px-2 py-0.5 rounded-full border border-blue-200">
+                    +{taskForm.also_link_to_ticket_ids.length} ticket(s)
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <Search size={12} className="absolute left-2.5 top-2.5 text-gray-400" />
+                <input
+                  type="text"
+                  value={crossTicketSearch}
+                  onChange={(e) => setCrossTicketSearch(e.target.value)}
+                  placeholder="Search other NPD tickets by #id, name, collection, or SKU..."
+                  className="w-full bg-white dark:bg-gray-900 border border-blue-200 dark:border-blue-800 rounded-lg pl-7 pr-2.5 py-1.5 text-[11px] outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div className="max-h-28 overflow-y-auto space-y-1">
+                {otherTicketsForLinking.slice(0, 30).map((t: any) => {
+                  const checked = taskForm.also_link_to_ticket_ids.includes(Number(t.id));
+                  return (
+                    <label
+                      key={t.id}
+                      className={`flex items-center gap-2 px-2 py-1 rounded-lg text-[11px] cursor-pointer transition-colors ${
+                        checked
+                          ? "bg-blue-100/80 dark:bg-blue-900/40 font-bold text-blue-900 dark:text-blue-100"
+                          : "hover:bg-white dark:hover:bg-gray-900 text-gray-700 dark:text-gray-300"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setTaskForm((prev) => {
+                            const tid = Number(t.id);
+                            return {
+                              ...prev,
+                              also_link_to_ticket_ids: checked
+                                ? prev.also_link_to_ticket_ids.filter((id) => id !== tid)
+                                : [...prev.also_link_to_ticket_ids, tid],
+                            };
+                          })
+                        }
+                      />
+                      <span className="font-mono font-bold text-blue-700 dark:text-blue-300">#{t.id}</span>
+                      <span className="truncate flex-1">{t.project_name}</span>
+                      {t.main_sku && (
+                        <span className="text-[10px] text-gray-400 font-mono">{t.main_sku}</span>
+                      )}
+                    </label>
+                  );
+                })}
+                {otherTicketsForLinking.length === 0 && (
+                  <p className="text-[11px] text-gray-400 italic px-1">No matching other tickets found.</p>
+                )}
+              </div>
+              {taskForm.also_link_to_ticket_ids.length > 0 && (
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-blue-800 dark:text-blue-300 pt-1 border-t border-blue-200/70 dark:border-blue-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={taskForm.sync_linked_status}
+                    onChange={(e) =>
+                      setTaskForm((prev) => ({ ...prev, sync_linked_status: e.target.checked }))
+                    }
+                  />
+                  <span>Keep task Status &amp; Revised Deadline synced across linked tickets</span>
+                </label>
+              )}
+            </div>
+
+            {/* Two-Way Sync: Also Enable This Task in a Template */}
+            {taskTemplates.length > 0 && (
+              <div className="bg-purple-50/80 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900 rounded-xl p-3 space-y-2">
+                <label className="flex items-center gap-2 text-xs font-bold text-purple-900 dark:text-purple-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={taskForm.sync_to_template}
+                    onChange={(e) =>
+                      setTaskForm({ ...taskForm, sync_to_template: e.target.checked })
+                    }
+                  />
+                  <Layers size={14} className="text-purple-600" />
+                  <span>Also enable / save this new task into an NPD Task Template</span>
+                </label>
+                {taskForm.sync_to_template && (
+                  <select
+                    value={taskForm.sync_template_id}
+                    onChange={(e) =>
+                      setTaskForm({ ...taskForm, sync_template_id: e.target.value })
+                    }
+                    className="w-full bg-white dark:bg-gray-900 border border-purple-300 dark:border-purple-800 rounded-lg px-3 py-1.5 text-xs outline-none font-bold"
+                  >
+                    <option value="">Select Template to update...</option>
+                    {taskTemplates.map((tpl: any) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {appliedTemplateIds.includes(tpl.id) ? "★ [Applied] " : ""}
+                        {tpl.name} ({tpl.channel || "General"})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+
             {/* Reference Images Section */}
             <div className="space-y-2.5 pt-3 border-t border-gray-100 dark:border-gray-800">
               <div className="flex items-center justify-between">
@@ -3097,31 +3804,47 @@ export default function NpdTicketDetailPage() {
               )}
             </div>
 
-            <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsCreateTaskOpen(false)}
-                className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isUploadingTaskImages}
-                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
-              >
-                <Plus size={14} /> Save & Assign Task
-              </button>
-            </DialogFooter>
           </form>
+
+          <DialogFooter className="px-6 py-3.5 border-t border-gray-100 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-900/90 shrink-0 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={isSavingTask}
+              onClick={() => setIsCreateTaskOpen(false)}
+              className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="create-npd-task-form"
+              disabled={isUploadingTaskImages || isSavingTask}
+              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
+            >
+              {isSavingTask ? (
+                <>
+                  <RefreshCcw size={14} className="animate-spin" />
+                  <span>Saving & Assigning...</span>
+                </>
+              ) : (
+                <>
+                  <Plus size={14} />
+                  <span>Save & Assign Task</span>
+                </>
+              )}
+            </button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* ── EDIT TASK MODAL ── */}
       <Dialog open={isEditTaskOpen} onOpenChange={setIsEditTaskOpen}>
-        <DialogContent className="sm:max-w-[580px] p-0 overflow-hidden border-gray-200 dark:border-gray-800 shadow-2xl">
-          <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 px-6 py-4 text-white">
-            <div className="flex items-center gap-2.5">
+        <DialogContent
+          style={{ display: "flex", flexDirection: "column", maxHeight: "88vh" }}
+          className="sm:max-w-[600px] max-h-[88vh] !flex !flex-col gap-0 p-0 overflow-hidden border-gray-200 dark:border-gray-800 shadow-2xl"
+        >
+          <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 px-6 py-4 text-white shrink-0">
+            <div className="flex items-center gap-2.5 pr-6">
               <div className="w-9 h-9 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center border border-white/20">
                 <Edit3 size={18} className="text-white" />
               </div>
@@ -3132,7 +3855,11 @@ export default function NpdTicketDetailPage() {
             </div>
           </div>
 
-          <form onSubmit={handleSaveEditTask} className="p-6 space-y-4">
+          <form
+            id="edit-npd-task-form"
+            onSubmit={handleSaveEditTask}
+            className="flex-1 min-h-0 overflow-y-auto p-6 space-y-4"
+          >
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
                 Task Title / Description *
@@ -3214,6 +3941,37 @@ export default function NpdTicketDetailPage() {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Channel Type
+                </label>
+                <select
+                  value={taskForm.channel}
+                  onChange={(e) => setTaskForm({ ...taskForm, channel: e.target.value })}
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-bold"
+                >
+                  {templateChannels.map((ch) => (
+                    <option key={ch} value={ch}>
+                      {ch}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Collection / Part
+                </label>
+                <input
+                  type="text"
+                  value={taskForm.collection_part}
+                  onChange={(e) => setTaskForm({ ...taskForm, collection_part: e.target.value })}
+                  placeholder="Collection / Part"
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
                 Current Status
@@ -3230,6 +3988,9 @@ export default function NpdTicketDetailPage() {
                 <option value="On Hold">⏸️ On Hold</option>
               </select>
             </div>
+
+            {/* Linked SKUs Selector in Edit Modal */}
+            {renderLinkedSkusPicker()}
 
             {/* Reference Images in Edit Modal */}
             <div className="space-y-2.5 pt-3 border-t border-gray-100 dark:border-gray-800">
@@ -3300,23 +4061,36 @@ export default function NpdTicketDetailPage() {
               )}
             </div>
 
-            <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsEditTaskOpen(false)}
-                className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={isUploadingTaskImages}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all disabled:opacity-50"
-              >
-                Save Changes
-              </button>
-            </DialogFooter>
           </form>
+
+          <DialogFooter className="px-6 py-3.5 border-t border-gray-100 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-900/90 shrink-0 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={isSavingTask}
+              onClick={() => setIsEditTaskOpen(false)}
+              className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-npd-task-form"
+              disabled={isUploadingTaskImages || isSavingTask}
+              className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all disabled:opacity-60"
+            >
+              {isSavingTask ? (
+                <>
+                  <RefreshCcw size={14} className="animate-spin" />
+                  <span>Saving...</span>
+                </>
+              ) : (
+                <>
+                  <Save size={14} />
+                  <span>Save Changes</span>
+                </>
+              )}
+            </button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -3532,6 +4306,106 @@ export default function NpdTicketDetailPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {/* ── APPLY TASK TEMPLATE MODAL ── */}
+      <ApplyTaskTemplateModal
+        open={isApplyTemplateOpen}
+        onOpenChange={setIsApplyTemplateOpen}
+        templates={taskTemplates}
+        channels={templateChannels}
+        appliedTemplateIds={appliedTemplateIds}
+        ticketDeadline={ticket?.deadline}
+        isSubmitting={isApplyingTemplate}
+        onApply={handleApplyTaskTemplate}
+      />
+
+      {/* ── EXCEL BULK UPLOAD TASKS MODAL ── */}
+      <NpdTaskExcelImportModal
+        open={isExcelImportOpen}
+        onOpenChange={setIsExcelImportOpen}
+        mode="ticket"
+        users={(templateMeta?.users || []).length ? templateMeta!.users : usersList.map((u: any) => ({ id: Number(u.id), name: u.name || u.email, email: u.email || "" }))}
+        channels={templateChannels}
+        defaultCollection={ticket?.collection || "Winter collection 2026-27"}
+        defaultOwnerId={ticket?.owner_id}
+        availableTemplates={taskTemplates}
+        isSubmitting={isExcelImporting}
+        onConfirmImport={handleExcelImportTasks}
+      />
+
+      {/* ── ENABLE EXISTING TASK IN TEMPLATE MODAL ── */}
+      <Dialog
+        open={Boolean(pushToTemplateTask)}
+        onOpenChange={(val) => !val && setPushToTemplateTask(null)}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-black">
+              <Layers size={18} className="text-purple-600" />
+              Enable Task in NPD Template
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Add <b>"{pushToTemplateTask?.task_details}"</b> into a reusable template so future NPD tickets include it automatically.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <select
+              value={pushTargetTemplateId}
+              onChange={(e) => setPushTargetTemplateId(e.target.value)}
+              className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs font-bold outline-none"
+            >
+              <option value="">Select Template...</option>
+              {taskTemplates.map((tpl: any) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {appliedTemplateIds.includes(tpl.id) ? "★ [Applied] " : ""}
+                  {tpl.name} ({tpl.channel || "General"})
+                </option>
+              ))}
+            </select>
+          </div>
+          <DialogFooter className="gap-2">
+            <button
+              type="button"
+              onClick={() => setPushToTemplateTask(null)}
+              className="px-4 py-2 border border-gray-200 rounded-xl text-xs font-bold"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!pushTargetTemplateId || isPushingToTemplate}
+              onClick={handleConfirmPushToTemplate}
+              className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs font-bold disabled:opacity-40"
+            >
+              {isPushingToTemplate ? "Adding..." : "Add to Template"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── LINK TASKS FROM ANOTHER TICKET MODAL ── */}
+      <LinkTasksAcrossTicketsModal
+        open={isLinkFromTicketOpen}
+        onOpenChange={setIsLinkFromTicketOpen}
+        mode="from_ticket"
+        currentTicketId={ticketId}
+        currentTicketName={ticket?.project_name}
+        onCompleted={() => {
+          refetchTasks();
+        }}
+      />
+
+      {/* ── LINK EXISTING TASK TO OTHER TICKETS MODAL ── */}
+      <LinkTasksAcrossTicketsModal
+        open={Boolean(linkToTicketsTask)}
+        onOpenChange={(val) => !val && setLinkToTicketsTask(null)}
+        mode="to_tickets"
+        currentTicketId={ticketId}
+        currentTicketName={ticket?.project_name}
+        sourceTask={linkToTicketsTask}
+        onCompleted={() => {
+          refetchTasks();
+        }}
+      />
     </div>
   );
 }

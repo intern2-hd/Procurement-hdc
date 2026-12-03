@@ -528,6 +528,15 @@ export default function TicketPreview({
   const [editingStartId, setEditingStartId] = useState<number | null>(null);
   const [manualDate, setManualDate] = useState("");
 
+  // Inline editing for project_name & remarks
+  const [editingProjectNameId, setEditingProjectNameId] = useState<number | null>(null);
+  const [editingProjectNameValue, setEditingProjectNameValue] = useState("");
+  const [savingProjectNameId, setSavingProjectNameId] = useState<number | null>(null);
+
+  const [editingRemarksId, setEditingRemarksId] = useState<number | null>(null);
+  const [editingRemarksValue, setEditingRemarksValue] = useState("");
+  const [savingRemarksId, setSavingRemarksId] = useState<number | null>(null);
+
   const [sortConfig, setSortConfig] = useState<{
     field: SortField;
     order: SortOrder;
@@ -1206,6 +1215,63 @@ export default function TicketPreview({
 
       // DO NOT reset editingStartId
       // stay in edit mode so user can fix
+    }
+  };
+
+  const saveProjectName = async (ticketId: number) => {
+    const trimmed = editingProjectNameValue.trim();
+    if (!trimmed) {
+      toast.error("Project name cannot be empty.");
+      return;
+    }
+
+    setSavingProjectNameId(ticketId);
+    try {
+      const res = await TicketServices.updateTicketDetails(ticketId, {
+        project_name: trimmed,
+      });
+      const updatedName = res.data?.data?.project_name ?? trimmed;
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === ticketId ? { ...t, project_name: updatedName } : t,
+        ),
+      );
+      toast.success(`Project name updated for Ticket #${ticketId}`);
+      setEditingProjectNameId(null);
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Failed to update project name.",
+      );
+    } finally {
+      setSavingProjectNameId(null);
+    }
+  };
+
+  const saveRemarks = async (ticketId: number) => {
+    const trimmed = editingRemarksValue.trim();
+    setSavingRemarksId(ticketId);
+    try {
+      const res = await TicketServices.updateTicketDetails(ticketId, {
+        remarks: trimmed,
+      });
+      const updatedRemarks = res.data?.data?.remarks ?? trimmed;
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === ticketId ? { ...t, remarks: updatedRemarks } : t,
+        ),
+      );
+      toast.success(`Remarks updated for Ticket #${ticketId}`);
+      setEditingRemarksId(null);
+    } catch (err: any) {
+      toast.error(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Failed to update remarks.",
+      );
+    } finally {
+      setSavingRemarksId(null);
     }
   };
 
@@ -2049,8 +2115,61 @@ export default function TicketPreview({
                     </td>
 
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">
-                      <div className="flex items-center gap-2">
-                        <span>{ticket.project_name || "N/A"}</span>
+                      <div className="flex items-center gap-2 group">
+                        {editingProjectNameId === ticket.project_id ? (
+                          <div className="flex items-center gap-1.5 w-full min-w-[200px]">
+                            <input
+                              type="text"
+                              value={editingProjectNameValue}
+                              onChange={(e) =>
+                                setEditingProjectNameValue(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  saveProjectName(ticket.project_id);
+                                } else if (e.key === "Escape") {
+                                  setEditingProjectNameId(null);
+                                }
+                              }}
+                              disabled={savingProjectNameId === ticket.project_id}
+                              className="flex-1 px-2 py-1 text-sm rounded border border-blue-400 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={() => saveProjectName(ticket.project_id)}
+                              disabled={savingProjectNameId === ticket.project_id}
+                              className="text-xs font-semibold px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                              title="Save project name"
+                            >
+                              {savingProjectNameId === ticket.project_id ? "..." : "Save"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingProjectNameId(null)}
+                              disabled={savingProjectNameId === ticket.project_id}
+                              className="text-xs px-1.5 py-1 rounded text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                              title="Cancel"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <span>{ticket.project_name || "N/A"}</span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProjectNameId(ticket.project_id);
+                                setEditingProjectNameValue(ticket.project_name || "");
+                              }}
+                              className="p-1 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors flex-shrink-0"
+                              title="Edit project name"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                         {ticket.channel === "Myntra-Sjit" &&
                           ticket.myntra_status && (
                             <TooltipProvider>
@@ -2478,14 +2597,66 @@ export default function TicketPreview({
                     )}
 
                     {/* REMARKS COLUMN: Interactive and readable */}
-                    <td className="px-4 py-4 text-gray-800 dark:text-gray-400 max-w-[220px] align-top">
+                    <td className="px-4 py-4 text-gray-800 dark:text-gray-400 max-w-[240px] align-top">
                       <div className="flex flex-col gap-1">
-                        {/* Initial Remark Label */}
-                        <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">
-                          Remarks:
-                        </p>
+                        {/* Initial Remark Label + Edit Button */}
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">
+                            Remarks:
+                          </p>
+                          {editingRemarksId !== ticket.project_id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingRemarksId(ticket.project_id);
+                                setEditingRemarksValue(ticket.remarks || "");
+                              }}
+                              className="p-0.5 rounded text-gray-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 transition-colors"
+                              title="Edit remarks"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
 
-                        {ticket.remarks ? (
+                        {editingRemarksId === ticket.project_id ? (
+                          <div className="flex flex-col gap-1.5 mt-0.5">
+                            <textarea
+                              rows={3}
+                              value={editingRemarksValue}
+                              onChange={(e) => setEditingRemarksValue(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  setEditingRemarksId(null);
+                                } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                                  saveRemarks(ticket.project_id);
+                                }
+                              }}
+                              disabled={savingRemarksId === ticket.project_id}
+                              placeholder="Enter remarks..."
+                              className="w-full px-2 py-1.5 text-xs rounded border border-blue-400 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-y"
+                              autoFocus
+                            />
+                            <div className="flex items-center gap-1.5 justify-end">
+                              <button
+                                type="button"
+                                onClick={() => setEditingRemarksId(null)}
+                                disabled={savingRemarksId === ticket.project_id}
+                                className="text-[11px] px-2 py-0.5 rounded border border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => saveRemarks(ticket.project_id)}
+                                disabled={savingRemarksId === ticket.project_id}
+                                className="text-[11px] font-semibold px-2.5 py-0.5 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+                              >
+                                {savingRemarksId === ticket.project_id ? "Saving..." : "Save"}
+                              </button>
+                            </div>
+                          </div>
+                        ) : ticket.remarks ? (
                           <div
                             className="group cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800 p-1 rounded transition-colors"
                             onClick={() => {
