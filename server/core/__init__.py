@@ -124,9 +124,9 @@ except Exception as e:
     redis = None
     logging.error(f"Redis connection failed: {e}")
 
-task_queue = Queue("default", connection=redis) if redis is not None else None
+# task_queue = Queue("default", connection=redis)
 
-task_queue = Queue("default", connection=redis) if redis is not None else None
+# task_queue = Queue("default", connection=redis)
 
 # redis = redis.Redis.from_url(os.getenv("REDISURL"))
 # redis = redis.Redis(host='localhost', port=6379, decode_responses=True)
