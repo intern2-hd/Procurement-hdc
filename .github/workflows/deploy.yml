@@ -21,8 +21,43 @@ env:
   IMAGE_TAG: prod-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    name: Backup Production Database
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: prod
+    steps:
+      - name: Trigger Backup API
+        env:
+          API_URL: ${{ secrets.AZURE_API_BASE_URL }}
+          BACKUP_KEY: ${{ secrets.BACKUP_API_KEY }}
+        run: |
+          if [ -z "$API_URL" ] || [ -z "$BACKUP_KEY" ]; then
+            echo "::error::Missing AZURE_API_BASE_URL or BACKUP_API_KEY."
+            exit 1
+          fi
+          if [[ "$API_URL" != https://* ]]; then
+            echo "::error::AZURE_API_BASE_URL must use https:// before sending BACKUP_API_KEY."
+            exit 1
+          fi
+
+          echo "Calling Backup API..."
+          response=$(curl -s --proto '=https' --proto-redir '=https' -o /tmp/result.json -w "%{http_code}" \
+            -X POST "${API_URL%/}/api/backup/run" \
+            -H "X-API-KEY: $BACKUP_KEY")
+
+          echo "Backup API Status Code: $response"
+          cat /tmp/result.json
+
+          if [ "$response" -ne 200 ]; then
+            echo "::error::Backup failed with status $response. Stopping deployment."
+            exit 1
+          fi
+
   build:
     if: github.ref == 'refs/heads/main'
+    needs: backup
     name: Build ${{ matrix.component }}
     runs-on: ubuntu-latest
     timeout-minutes: 45

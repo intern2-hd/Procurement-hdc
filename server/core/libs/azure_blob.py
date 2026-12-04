@@ -1,62 +1,159 @@
-﻿import os
-from datetime import datetime, timedelta
-from azure.storage.blob import (
-    BlobServiceClient,
-    generate_blob_sas,
-    BlobSasPermissions,
-    ContentSettings,
-)
-import mimetypes
 import io
+import mimetypes
+import os
+import re
+import urllib.parse
+from datetime import datetime, timedelta
+from urllib.parse import urlparse
+
+from azure.storage.blob import (
+    BlobSasPermissions,
+    BlobServiceClient,
+    ContentSettings,
+    generate_blob_sas,
+)
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
-# Load settings from env (fallback for testing if env not loaded yet)
-CONN_STR = os.getenv("AZURESTORAGECONNECTIONSTRING")
-CONTAINER_NAME = os.getenv("AZURESTORAGECONTAINERNAME", "hairdrama")
-ACCOUNT_NAME = os.getenv("AZURESTORAGEACCOUNTNAME", "hairdramastorageaccount")
-# Note: To generate SAS without making network calls, we need the account key.
-# It is present in the connection string, we can parse it out.
-import re
+
+def _get_env(*names, default=None):
+    """Return the first non-empty environment variable value among names."""
+    for name in names:
+        val = os.getenv(name)
+        if val is not None and str(val).strip() != "":
+            return val.strip()
+    return default
 
 
-def _get_account_key():
-    if not CONN_STR:
+def _parse_conn_str_value(conn_str, key):
+    if not conn_str:
         return None
-    match = re.search(r"AccountKey=([^;]+)", CONN_STR)
-    if match:
-        return match.group(1)
-    return None
+    match = re.search(rf"{key}=([^;]+)", conn_str)
+    return match.group(1) if match else None
 
 
-ACCOUNT_KEY = _get_account_key()
+def _get_blob_settings():
+    """Resolve current Azure Blob configuration dynamically from environment variables."""
+    conn_str = _get_env(
+        "AZURESTORAGECONNECTIONSTRING", "AZURE_STORAGE_CONNECTION_STRING"
+    )
+    container_name = _get_env(
+        "AZURESTORAGECONTAINERNAME",
+        "AZURE_STORAGE_CONTAINER_NAME",
+        default="hairdrama",
+    )
+    account_name = _get_env(
+        "AZURESTORAGEACCOUNTNAME",
+        "AZURE_STORAGE_ACCOUNT_NAME",
+        default=_parse_conn_str_value(conn_str, "AccountName")
+        or "hairdramastorageaccount",
+    )
+    account_key = _parse_conn_str_value(conn_str, "AccountKey")
+    base_url = _get_env("AZUREBLOBBASEURL", "AZURE_BLOB_BASE_URL")
+    return {
+        "conn_str": conn_str,
+        "container_name": container_name,
+        "account_name": account_name,
+        "account_key": account_key,
+        "base_url": base_url,
+    }
+
+
+def _get_active_prefix(settings):
+    """Build the active base URL prefix ending with a trailing slash."""
+    base_url = settings["base_url"]
+    if base_url:
+        return base_url if base_url.endswith("/") else f"{base_url}/"
+    conn_str = settings["conn_str"] or ""
+    if "127.0.0.1" in conn_str or "UseDevelopmentStorage" in conn_str:
+        return f"http://127.0.0.1:10000/{settings['account_name']}/{settings['container_name']}/"
+    return f"https://{settings['account_name']}.blob.core.windows.net/{settings['container_name']}/"
+
+
+def _guess_content_type(blob_name):
+    """Guess a sensible MIME content type from a blob name or file path."""
+    guessed_type, _ = mimetypes.guess_type(blob_name)
+    if guessed_type:
+        return guessed_type
+    lower_name = blob_name.lower()
+    if lower_name.endswith(".pdf"):
+        return "application/pdf"
+    if lower_name.endswith(".xlsx"):
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if lower_name.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        ext = lower_name.rsplit(".", 1)[-1]
+        return "image/jpeg" if ext == "jpg" else f"image/{ext}"
+    return "application/octet-stream"
+
+
+def _extract_blob_name(raw_name, active_prefix, account_name, unquote_raw=True):
+    """Extract relative blob path if raw_name is a URL for this storage account/Azurite."""
+    name = raw_name.strip()
+    if not name:
+        return ""
+
+    if name.startswith(active_prefix):
+        rel = name[len(active_prefix) :]
+        return urllib.parse.unquote(rel.split("?", 1)[0])
+
+    if name.startswith(("http://", "https://")):
+        parsed = urlparse(name)
+        host = (parsed.hostname or "").lower()
+        path = parsed.path.lstrip("/")
+        known_hosts = {
+            f"{account_name.lower()}.blob.core.windows.net",
+            "hairdramastorageaccount.blob.core.windows.net",
+        }
+        if host in known_hosts and "/" in path:
+            # Strip "<container>/" regardless of whether container was hairdrama or hairdrama-uat
+            _, rel = path.split("/", 1)
+            return urllib.parse.unquote(rel)
+        if host in {"127.0.0.1", "localhost"} and parsed.port == 10000:
+            parts = path.split("/", 2)
+            if len(parts) == 3:
+                return urllib.parse.unquote(parts[2])
+        return None
+
+    raw_path = name.split("?", 1)[0]
+    return urllib.parse.unquote(raw_path) if unquote_raw else raw_path
+
+
+# Legacy module-level attributes preserved for callers inspecting them directly.
+_initial = _get_blob_settings()
+CONN_STR = _initial["conn_str"]
+CONTAINER_NAME = _initial["container_name"]
+ACCOUNT_NAME = _initial["account_name"]
+ACCOUNT_KEY = _initial["account_key"]
 
 _blob_service_client = None
+_blob_service_conn_str = None
 
 
 def get_blob_service_client():
-    global _blob_service_client
-    if not _blob_service_client:
-        if not CONN_STR:
-            raise ValueError(
-                "AZURESTORAGECONNECTIONSTRING is not set in environment."
-            )
-        kwargs = {}
-        if "127.0.0.1" in CONN_STR or "UseDevelopmentStorage" in CONN_STR:
-            kwargs["api_version"] = "2023-11-03"
+    global _blob_service_client, _blob_service_conn_str
+    settings = _get_blob_settings()
+    conn_str = settings["conn_str"]
+    if not conn_str:
+        raise ValueError("AZURESTORAGECONNECTIONSTRING is not set in environment.")
 
+    if not _blob_service_client or _blob_service_conn_str != conn_str:
+        kwargs = {}
+        if "127.0.0.1" in conn_str or "UseDevelopmentStorage" in conn_str:
+            kwargs["api_version"] = "2023-11-03"
         _blob_service_client = BlobServiceClient.from_connection_string(
-            CONN_STR, **kwargs
+            conn_str, **kwargs
         )
+        _blob_service_conn_str = conn_str
     return _blob_service_client
 
 
 def get_container_client():
+    settings = _get_blob_settings()
     client = get_blob_service_client()
-    container_client = client.get_container_client(CONTAINER_NAME)
+    container_client = client.get_container_client(settings["container_name"])
 
-    # Auto-create the container in local dev if it doesn't exist
-    if "127.0.0.1" in CONN_STR or "UseDevelopmentStorage" in CONN_STR:
+    conn_str = settings["conn_str"] or ""
+    if "127.0.0.1" in conn_str or "UseDevelopmentStorage" in conn_str:
         try:
             container_client.create_container()
         except Exception:
@@ -68,20 +165,12 @@ def get_container_client():
 def upload_file(
     blob_name, file_path, cache_control="public, max-age=31536000, immutable"
 ):
-    """
-    Uploads a local file to Azure Blob Storage.
-    Returns the blob_name on success.
-    """
+    """Upload a local file to Azure Blob Storage and return blob_name."""
     container_client = get_container_client()
     blob_client = container_client.get_blob_client(blob_name)
-
-    # Guess content type
-    content_type, _ = mimetypes.guess_type(file_path)
-    if not content_type:
-        content_type = "application/octet-stream"
+    content_type = _guess_content_type(file_path)
 
     with open(file_path, "rb") as data:
-        # Overwrite=True so we can replace blobs if needed
         settings = ContentSettings(
             content_type=content_type,
             cache_control=cache_control,
@@ -97,56 +186,28 @@ def upload_file_bytes(
     content_type=None,
     cache_control="public, max-age=31536000, immutable",
 ):
-    """
-    Uploads raw bytes to Azure Blob Storage.
-    """
+    """Upload raw bytes to Azure Blob Storage."""
     container_client = get_container_client()
     blob_client = container_client.get_blob_client(blob_name)
-
-    if not content_type:
-        import mimetypes
-
-        content_type, _ = mimetypes.guess_type(blob_name)
-        if not content_type:
-            if blob_name.lower().endswith(".pdf"):
-                content_type = "application/pdf"
-            elif blob_name.lower().endswith(".xlsx"):
-                content_type = (
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                )
-            elif blob_name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                content_type = f"image/{blob_name.split('.')[-1].lower()}"
-                if content_type == "image/jpg":
-                    content_type = "image/jpeg"
-            else:
-                content_type = "application/octet-stream"
-
-    settings = ContentSettings(content_type=content_type, cache_control=cache_control)
+    resolved_type = content_type or _guess_content_type(blob_name)
+    settings = ContentSettings(content_type=resolved_type, cache_control=cache_control)
     blob_client.upload_blob(file_bytes, overwrite=True, content_settings=settings)
     return blob_name
 
 
 def optimize_and_upload(blob_name, file_path, cache_control="public, max-age=36000"):
-    """
-    Optimizes the file (if applicable) and uploads to Azure.
-    Default cache is 10 hours for documents.
-    """
+    """Optimize image/PDF files when applicable and upload to Azure Blob Storage."""
     ext = os.path.splitext(file_path)[1].lower()
 
     if ext in [".jpg", ".jpeg", ".png"]:
         try:
             with Image.open(file_path) as img:
-                # Convert to RGB if it has transparency (to save as webp or jpeg properly)
                 if img.mode in ("RGBA", "P"):
                     img = img.convert("RGB")
-
-                # Resize if extremely large
                 if img.width > 1920 or img.height > 1080:
                     img.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
 
                 out_io = io.BytesIO()
-                # Use WebP for better compression, but we keep original extension in blob name if desired,
-                # or just save as JPEG with 85 quality
                 img.save(out_io, format="JPEG", quality=85, optimize=True)
                 out_io.seek(0)
 
@@ -165,7 +226,7 @@ def optimize_and_upload(blob_name, file_path, cache_control="public, max-age=360
             reader = PdfReader(file_path)
             writer = PdfWriter()
             for page in reader.pages:
-                page.compress_content_streams()  # Lossless compression
+                page.compress_content_streams()
                 writer.add_page(page)
 
             out_io = io.BytesIO()
@@ -182,21 +243,16 @@ def optimize_and_upload(blob_name, file_path, cache_control="public, max-age=360
             print(f"PDF optimization failed: {e}. Uploading raw.")
             return upload_file(blob_name, file_path, cache_control=cache_control)
 
-    else:
-        # Excel sheets (.xlsx, .csv) and others get uploaded directly
-        return upload_file(blob_name, file_path, cache_control=cache_control)
+    return upload_file(blob_name, file_path, cache_control=cache_control)
 
 
 def delete_blob(blob_name):
-    """
-    Deletes a single blob from Azure Blob Storage.
-    """
+    """Delete a single blob from Azure Blob Storage."""
     if not blob_name:
         return False
 
     container_client = get_container_client()
     blob_client = container_client.get_blob_client(blob_name)
-
     try:
         blob_client.delete_blob()
         return True
@@ -206,119 +262,61 @@ def delete_blob(blob_name):
 
 
 def delete_folder(prefix):
-    """
-    Deletes all blobs matching a certain prefix (simulating a folder delete).
-    """
+    """Delete all blobs matching a prefix."""
     container_client = get_container_client()
     blobs_to_delete = container_client.list_blobs(name_starts_with=prefix)
-
-    deleted_count = 0
     for blob in blobs_to_delete:
         container_client.delete_blob(blob.name)
-        deleted_count += 1
 
 
 def download_blob_bytes(blob_name):
-    """
-    Downloads blob bytes directly from Azure Blob Storage using SDK.
-    Extracts the relative blob name if a full URL or SAS URL is passed.
-    """
+    """Download blob bytes directly from Azure Blob Storage using SDK."""
     if not blob_name:
         raise ValueError("blob_name is required for download.")
 
-    name = blob_name.strip()
-    prod_prefix = "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/"
-    base_url = os.getenv("AZURE_BLOB_BASE_URL") or os.getenv("AZUREBLOBBASEURL")
-    active_prefix = (
-        (base_url if base_url.endswith("/") else base_url + "/")
-        if base_url
-        else f"https://{ACCOUNT_NAME}.blob.core.windows.net/{CONTAINER_NAME}/"
-    )
-
-    if name.startswith(prod_prefix):
-        name = name[len(prod_prefix) :]
-    if name.startswith(active_prefix):
-        name = name[len(active_prefix) :]
-    if "?" in name:
-        name = name.split("?")[0]
-    import urllib.parse
-
-    name = urllib.parse.unquote(name)
+    settings = _get_blob_settings()
+    active_prefix = _get_active_prefix(settings)
+    extracted = _extract_blob_name(blob_name, active_prefix, settings["account_name"])
+    name = extracted if extracted is not None else blob_name.strip()
 
     container_client = get_container_client()
     blob_client = container_client.get_blob_client(name)
-    download_stream = blob_client.download_blob()
-    return download_stream.readall()
+    return blob_client.download_blob().readall()
 
 
 def get_sas_url(blob_name, expiry_hours=10, is_image=False, as_attachment=False):
-    """
-    Generates a SAS URL for a specific blob.
-    If blob_name contains comma-separated URLs, it processes each and returns a comma-separated string.
-    If blob_name is an absolute Azure URL, it extracts the blob path.
-    """
+    """Generate a SAS URL for a blob (or comma-separated list of blobs)."""
     if not blob_name:
         return None
 
-    if not ACCOUNT_NAME or not ACCOUNT_KEY:
+    settings = _get_blob_settings()
+    account_name = settings["account_name"]
+    account_key = settings["account_key"]
+    container_name = settings["container_name"]
+
+    if not account_name or not account_key:
         raise ValueError("Azure Account Name or Key is missing. Cannot generate SAS.")
 
     if is_image:
         now = datetime.utcnow()
-        # Truncate to start of month so the SAS token string is constant for the whole month, maximizing caching
         fixed_now = datetime(now.year, now.month, 1)
         expiry_time = fixed_now + timedelta(days=365 * 10)
     else:
         expiry_time = datetime.utcnow() + timedelta(hours=expiry_hours)
 
-    def process_single(name):
-        name = name.strip()
-        if not name:
+    active_prefix = _get_active_prefix(settings)
+
+    def process_single(raw):
+        raw = raw.strip()
+        if not raw:
             return ""
-        # Extract blob path if it's a full Azure URL
-        prod_prefix = "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/"
-        base_url = os.getenv("AZUREBLOBBASEURL")
-        active_prefix = (
-            (base_url if base_url.endswith("/") else base_url + "/")
-            if base_url
-            else f"https://{ACCOUNT_NAME}.blob.core.windows.net/{CONTAINER_NAME}/"
-        )
 
-        # Strip production prefix (crucial when restoring prod DB locally)
-        if name.startswith(prod_prefix):
-            name = name[len(prod_prefix) :]
+        name = _extract_blob_name(raw, active_prefix, account_name, unquote_raw=False)
+        if name is None:
+            # Truly external URL (e.g. SharePoint, OneDrive)
+            return raw
 
-        # Strip active prefix if it matches
-        if name.startswith(active_prefix):
-            name = name[len(active_prefix) :]
-            # Some URLs might have a query string (e.g. old SAS token), strip it
-            if "?" in name:
-                name = name.split("?")[0]
-            import urllib.parse
-
-            name = urllib.parse.unquote(name)
-        elif name.startswith("http://") or name.startswith("https://"):
-            # If it doesn't start with the Azure prefix but IS an external URL
-            # (like SharePoint, OneDrive link), return it as-is without trying to generate a SAS token.
-            return name
-        # Otherwise, assume it is a raw blob name (e.g. product-images/SKU/img.webp) stored directly in the DB
-        if "?" in name:
-            name = name.split("?")[0]
-
-        import mimetypes
-
-        guessed_type, _ = mimetypes.guess_type(name)
-        if not guessed_type:
-            # Fallback based on common extensions if mimetypes fails
-            if name.lower().endswith(".pdf"):
-                guessed_type = "application/pdf"
-            elif name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                guessed_type = f"image/{name.split('.')[-1].lower()}"
-                if guessed_type == "image/jpg":
-                    guessed_type = "image/jpeg"
-            else:
-                guessed_type = "application/octet-stream"
-
+        guessed_type = _guess_content_type(name)
         filename = os.path.basename(name)
         disposition_type = "attachment" if as_attachment else "inline"
         content_disposition = (
@@ -328,10 +326,10 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False, as_attachment=False)
         )
 
         sas_token = generate_blob_sas(
-            account_name=ACCOUNT_NAME,
-            container_name=CONTAINER_NAME,
+            account_name=account_name,
+            container_name=container_name,
             blob_name=name,
-            account_key=ACCOUNT_KEY,
+            account_key=account_key,
             permission=BlobSasPermissions(read=True),
             expiry=expiry_time,
             content_disposition=content_disposition,
@@ -339,13 +337,8 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False, as_attachment=False)
         )
 
         raw_sas_url = f"{active_prefix}{name}?{sas_token}"
-
-        # If it's an Office document and we want to view it, wrap in Microsoft Office Web Viewer
         if name.lower().endswith((".xlsx", ".xls", ".doc", ".docx", ".ppt", ".pptx")):
-            import urllib.parse
-
             return f"https://view.officeapps.live.com/op/view.aspx?src={urllib.parse.quote(raw_sas_url)}"
-
         return raw_sas_url
 
     if "," in blob_name:
