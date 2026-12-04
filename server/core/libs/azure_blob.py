@@ -86,8 +86,15 @@ def _guess_content_type(blob_name):
     return "application/octet-stream"
 
 
-def _extract_blob_name(raw_name, active_prefix, account_name, unquote_raw=True):
-    """Extract relative blob path if raw_name is a URL for this storage account/Azurite."""
+def _extract_blob_name(
+    raw_name,
+    active_prefix,
+    account_name,
+    container_name,
+    unquote_raw=True,
+    allow_legacy_prod=False,
+):
+    """Extract relative blob path if raw_name is a URL for the configured container."""
     name = raw_name.strip()
     if not name:
         return ""
@@ -100,18 +107,25 @@ def _extract_blob_name(raw_name, active_prefix, account_name, unquote_raw=True):
         parsed = urlparse(name)
         host = (parsed.hostname or "").lower()
         path = parsed.path.lstrip("/")
+        allowed_containers = {container_name}
+        if allow_legacy_prod:
+            allowed_containers.add("hairdrama")
         known_hosts = {
             f"{account_name.lower()}.blob.core.windows.net",
             "hairdramastorageaccount.blob.core.windows.net",
         }
         if host in known_hosts and "/" in path:
-            # Strip "<container>/" regardless of whether container was hairdrama or hairdrama-uat
-            _, rel = path.split("/", 1)
-            return urllib.parse.unquote(rel)
+            url_container, rel = path.split("/", 1)
+            if url_container in allowed_containers:
+                return urllib.parse.unquote(rel.split("?", 1)[0])
+            return None
         if host in {"127.0.0.1", "localhost"} and parsed.port == 10000:
             parts = path.split("/", 2)
             if len(parts) == 3:
-                return urllib.parse.unquote(parts[2])
+                url_account, url_container, rel = parts
+                if url_account == account_name and url_container in allowed_containers:
+                    return urllib.parse.unquote(rel.split("?", 1)[0])
+            return None
         return None
 
     raw_path = name.split("?", 1)[0]
@@ -254,7 +268,12 @@ def delete_blob(blob_name):
     settings = _get_blob_settings()
     active_prefix = _get_active_prefix(settings)
     extracted = _extract_blob_name(
-        blob_name, active_prefix, settings["account_name"], unquote_raw=False
+        blob_name,
+        active_prefix,
+        settings["account_name"],
+        settings["container_name"],
+        unquote_raw=False,
+        allow_legacy_prod=False,
     )
     if not extracted:
         return False
@@ -288,9 +307,16 @@ def download_blob_bytes(blob_name):
     settings = _get_blob_settings()
     active_prefix = _get_active_prefix(settings)
     extracted = _extract_blob_name(
-        blob_name, active_prefix, settings["account_name"], unquote_raw=False
+        blob_name,
+        active_prefix,
+        settings["account_name"],
+        settings["container_name"],
+        unquote_raw=True,
+        allow_legacy_prod=True,
     )
-    name = extracted if extracted is not None else blob_name.strip()
+    if not extracted:
+        raise ValueError("Blob URL does not match configured container.")
+    name = extracted
 
     container_client = get_container_client()
     blob_client = container_client.get_blob_client(name)
@@ -307,9 +333,6 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False, as_attachment=False)
     account_key = settings["account_key"]
     container_name = settings["container_name"]
 
-    if not account_name or not account_key:
-        raise ValueError("Azure Account Name or Key is missing. Cannot generate SAS.")
-
     if is_image:
         now = datetime.utcnow()
         fixed_now = datetime(now.year, now.month, 1)
@@ -324,10 +347,22 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False, as_attachment=False)
         if not raw:
             return ""
 
-        name = _extract_blob_name(raw, active_prefix, account_name, unquote_raw=False)
+        name = _extract_blob_name(
+            raw,
+            active_prefix,
+            account_name,
+            container_name,
+            unquote_raw=False,
+            allow_legacy_prod=True,
+        )
         if name is None:
-            # Truly external URL (e.g. SharePoint, OneDrive)
+            # External URL or unrelated container URL
             return raw
+
+        if not account_name or not account_key:
+            raise ValueError(
+                "Azure Account Name or Key is missing. Cannot generate SAS."
+            )
 
         guessed_type = _guess_content_type(name)
         filename = os.path.basename(name)
