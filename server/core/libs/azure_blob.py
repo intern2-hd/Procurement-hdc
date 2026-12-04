@@ -1,4 +1,4 @@
-﻿import io
+import io
 import mimetypes
 import os
 import re
@@ -86,7 +86,7 @@ def _guess_content_type(blob_name):
     return "application/octet-stream"
 
 
-def _extract_blob_name(raw_name, active_prefix, account_name):
+def _extract_blob_name(raw_name, active_prefix, account_name, unquote_raw=True):
     """Extract relative blob path if raw_name is a URL for this storage account/Azurite."""
     name = raw_name.strip()
     if not name:
@@ -114,7 +114,8 @@ def _extract_blob_name(raw_name, active_prefix, account_name):
                 return urllib.parse.unquote(parts[2])
         return None
 
-    return urllib.parse.unquote(name.split("?", 1)[0])
+    raw_path = name.split("?", 1)[0]
+    return urllib.parse.unquote(raw_path) if unquote_raw else raw_path
 
 
 # Legacy module-level attributes preserved for callers inspecting them directly.
@@ -310,7 +311,7 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False, as_attachment=False)
         if not raw:
             return ""
 
-        name = _extract_blob_name(raw, active_prefix, account_name)
+        name = _extract_blob_name(raw, active_prefix, account_name, unquote_raw=False)
         if name is None:
             # Truly external URL (e.g. SharePoint, OneDrive)
             return raw
