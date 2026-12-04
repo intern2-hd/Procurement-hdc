@@ -5,14 +5,45 @@ from io import BytesIO
 import pandas as pd
 
 
+def _get_env(*names, default=None):
+    """Return the first non-empty environment variable value among names."""
+    for name in names:
+        val = os.getenv(name)
+        if val is not None and str(val).strip() != "":
+            return val
+    return default
+
+
+def _get_portal_base_url(portal_url=None):
+    base_url = (
+        portal_url
+        or _get_env(
+            "PORTAL_URL",
+            "FRONTENDURL",
+            "FRONTEND_URL",
+            "APPBASEURL",
+            "APP_BASE_URL",
+            default="https://procure.hairdrama.in",
+        )
+    ).rstrip("/")
+    if not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
+        return "https://procure.hairdrama.in"
+    return base_url
+
+
 def setup_mail():
+    mail_port = _get_env("MAILPORT", "MAIL_PORT")
     current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
-    current_app.config["MAIL_PORT"] = os.getenv("MAILPORT")
+    current_app.config["MAIL_PORT"] = (
+        int(mail_port) if mail_port and str(mail_port).isdigit() else mail_port
+    )
     current_app.config["MAIL_USE_TLS"] = False
     current_app.config["MAIL_USE_SSL"] = True
-    current_app.config["MAIL_USERNAME"] = os.getenv("MAILUSERNAME")
-    current_app.config["MAIL_PASSWORD"] = os.getenv("MAILPASSWORD")
-    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAILDEFAULTSENDER")
+    current_app.config["MAIL_USERNAME"] = _get_env("MAILUSERNAME", "MAIL_USERNAME")
+    current_app.config["MAIL_PASSWORD"] = _get_env("MAILPASSWORD", "MAIL_PASSWORD")
+    current_app.config["MAIL_DEFAULT_SENDER"] = _get_env(
+        "MAILDEFAULTSENDER", "MAIL_DEFAULT_SENDER"
+    )
     current_app.config["MAIL_DEBUG"] = False
     mail = Mail(current_app)
     return mail
@@ -26,11 +57,15 @@ def po_approval_mail(mrid, po_number, mremail, vendor_code):
     """
 
     cc_emails = os.getenv("CC")
-    cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
-    cc_list.append(mremail)
-    msg = Message(
-        "Done", recipients=[os.getenv("MAILRECIPIENT")], html=mail_body, cc=cc_list
+    cc_list = (
+        [email.strip() for email in cc_emails.split(",") if email.strip()]
+        if cc_emails
+        else []
     )
+    if mremail:
+        cc_list.append(mremail)
+    recipients = list(filter(None, [_get_env("MAILRECIPIENT", "MAIL_RECIPIENT")]))
+    msg = Message("Done", recipients=recipients, html=mail_body, cc=cc_list)
     msg.subject = f"#MR - {mrid} - {po_number} - Approved!!!"
     mail.send(msg)
     print(f"{mrid} - Approval Email Sent!!!")
@@ -80,7 +115,7 @@ def po_release_mail(
         """
 
     # --- recipients ---
-    recipients = [os.getenv("MAILRECIPIENT")]
+    recipients = [_get_env("MAILRECIPIENT", "MAIL_RECIPIENT")]
     # recipients = ["shiva@hairdramacompany.com"]
 
     cc_list = []
@@ -109,7 +144,9 @@ def po_release_mail(
 
     # --- Send official email to vendor if email exists ---
     if vendor_email:
-        print(f"[PO Release Email] 📤 Dispatching official vendor PO email to {vendor_email} (Quality Terms: {'INCLUDED' if quality_terms_link else 'NONE'})...")
+        print(
+            f"[PO Release Email] 📤 Dispatching official vendor PO email to {vendor_email} (Quality Terms: {'INCLUDED' if quality_terms_link else 'NONE'})..."
+        )
         vendor_mail_body = f"""
         <p>Dear {vendor_code},</p>
         <p>We are pleased to share the newly released Purchase Order <b>{po_number}</b> with you.</p>
@@ -176,9 +213,13 @@ def po_release_mail(
                 f"[PO Release Email] ✅ Official Vendor PO Release mail sent for MR {mrid} to {vendor_email}"
             )
         except Exception as e:
-            print(f"[PO Release Email] ❌ Failed to send Official Vendor PO Release mail: {e}")
+            print(
+                f"[PO Release Email] ❌ Failed to send Official Vendor PO Release mail: {e}"
+            )
     else:
-        print(f"[PO Release Email] ⚠️ Vendor email SKIPPED for MR {mrid}: No vendor_email address on record for '{vendor_code}'!")
+        print(
+            f"[PO Release Email] ⚠️ Vendor email SKIPPED for MR {mrid}: No vendor_email address on record for '{vendor_code}'!"
+        )
 
 
 def send_accepted_terms_email(
@@ -211,10 +252,16 @@ def send_accepted_terms_email(
     <p>The vendor has accepted the Quality &amp; Return Terms.
        The merged PO + accepted-terms document is attached.</p>
     """
-    recipients = list(filter(None, [os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT")]))
-    cc_list = list(filter(None, [
-        e.strip() for e in (os.getenv("CC") or "").split(",") if e.strip()
-    ] + [mremail]))
+    recipients = list(
+        filter(None, [os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT")])
+    )
+    cc_list = list(
+        filter(
+            None,
+            [e.strip() for e in (os.getenv("CC") or "").split(",") if e.strip()]
+            + [mremail],
+        )
+    )
 
     internal_msg = Message(
         subject=f"#MR-{mrid} | PO-{po_number} — Vendor Accepted Terms",
@@ -235,7 +282,9 @@ def send_accepted_terms_email(
 
     # --- Vendor email ---
     if not vendor_email:
-        print(f"[AcceptedTermsEmail] [WARN] No vendor email for MR {mrid} - skipping vendor send")
+        print(
+            f"[AcceptedTermsEmail] [WARN] No vendor email for MR {mrid} - skipping vendor send"
+        )
         return
 
     vendor_body = f"""
@@ -726,11 +775,15 @@ def mrsendMail(
     output.seek(0)
 
     cc_emails = os.getenv("CC")
-    cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
-    cc_list.append(mremail)
-    msg = Message(
-        "Done", recipients=[os.getenv("MAILRECIPIENT")], html=mail_body, cc=cc_list
+    cc_list = (
+        [email.strip() for email in cc_emails.split(",") if email.strip()]
+        if cc_emails
+        else []
     )
+    if mremail:
+        cc_list.append(mremail)
+    recipients = list(filter(None, [_get_env("MAILRECIPIENT", "MAIL_RECIPIENT")]))
+    msg = Message("Done", recipients=recipients, html=mail_body, cc=cc_list)
     msg.attach(
         filename=f"{mrid}.xlsx",
         content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -755,9 +808,14 @@ def send_whatsapp_failure_alert(
     try:
         import os
         from flask_mail import Message
+
         mail = setup_mail()
-        recipient = os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")
-        subject = f"⚠️ [ALERT] WhatsApp Delivery Failed — PO {po_number or mrid} (MR #{mrid})"
+        recipient = os.getenv("MAILRECIPIENT") or os.getenv(
+            "MAIL_RECIPIENT", "utsav@hairdramacompany.com"
+        )
+        subject = (
+            f"⚠️ [ALERT] WhatsApp Delivery Failed — PO {po_number or mrid} (MR #{mrid})"
+        )
         body = f"""
         <div style="font-family: Arial, sans-serif; padding: 20px; color: #1e293b; background-color: #f8fafc; border-radius: 8px;">
             <h2 style="color: #dc2626; margin-top: 0;">⚠️ WhatsApp Delivery Failed</h2>
@@ -774,7 +832,9 @@ def send_whatsapp_failure_alert(
         """
         msg = Message(subject=subject, recipients=[recipient], html=body)
         mail.send(msg)
-        print(f"[AlertEmail] WhatsApp failure alert sent to {recipient} for MR {mrid} (Reason: {error_reason})")
+        print(
+            f"[AlertEmail] WhatsApp failure alert sent to {recipient} for MR {mrid} (Reason: {error_reason})"
+        )
     except Exception as e:
         print(f"[AlertEmail] Failed to send alert email: {e}")
 
@@ -796,21 +856,14 @@ def send_vendor_coordinator_assignment_email(
     try:
         import os
         from flask_mail import Message
+
         mail = setup_mail()
 
-        subject = f"Action Required: Add Terms & Timelines for MR #{mrid} ({vendor_name})"
+        subject = (
+            f"Action Required: Add Terms & Timelines for MR #{mrid} ({vendor_name})"
+        )
 
-        base_url = (
-            portal_url
-            or os.getenv("PORTAL_URL")
-            or os.getenv("FRONTEND_URL")
-            or os.getenv("APP_BASE_URL")
-            or "https://procure.hairdrama.in"
-        ).rstrip("/")
-
-        # Ensure emails never contain localhost or 127.0.0.1
-        if not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
-            base_url = "https://procure.hairdrama.in"
+        base_url = _get_portal_base_url(portal_url)
 
         mr_url = f"{base_url}/procurement/mrs/{mrid}"
 
@@ -822,11 +875,11 @@ def send_vendor_coordinator_assignment_email(
                     <h2 style="color: #be185d; margin: 0; font-size: 20px;">Hair Drama Co. — Vendor Coordinator Action Required</h2>
                     <p style="color: #64748b; font-size: 13px; margin: 4px 0 0 0;">PO Requisition #{mrid} Assigned to You</p>
                 </div>
-                
+
                 <p>Hello <b>{coordinator_name}</b>,</p>
-                
+
                 <p>A new PO Requisition has been created and requires your review to finalize timelines and quality terms:</p>
-                
+
                 <table style="border-collapse: collapse; width: 100%; margin: 16px 0; background-color: #fdf2f8; border-radius: 6px; overflow: hidden; border: 1px solid #fbcfe8;">
                     <tr>
                         <td style="padding: 10px 14px; font-weight: bold; width: 35%; color: #831843; border-bottom: 1px solid #fbcfe8;">MR ID:</td>
@@ -845,7 +898,7 @@ def send_vendor_coordinator_assignment_email(
                         <td style="padding: 10px 14px; color: #1e293b; font-weight: bold;">₹{amt:,.2f}</td>
                     </tr>
                 </table>
-                
+
                 <div style="background-color: #fff1f2; border-left: 4px solid #e11d48; padding: 12px 16px; border-radius: 4px; margin: 20px 0;">
                     <p style="margin: 0; font-weight: bold; color: #9f1239; font-size: 14px;">Next Steps for Vendor Coordinator:</p>
                     <ul style="margin: 8px 0 0 0; padding-left: 20px; color: #4c0519; font-size: 13px;">
@@ -854,13 +907,13 @@ def send_vendor_coordinator_assignment_email(
                         <li>Add the Payment Timeline (milestones, credit terms).</li>
                     </ul>
                 </div>
-                
+
                 <p style="text-align: center; margin: 24px 0;">
                     <a href="{mr_url}" style="display: inline-block; background-color: #be185d; color: #ffffff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 14px;">
                         Review MR #{mrid} & Fill Timelines
                     </a>
                 </p>
-                
+
                 <p style="color: #64748b; font-size: 12px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 12px;">
                     This is an automated notification. PO creation will remain pending until your review is completed.
                 </p>
@@ -870,7 +923,10 @@ def send_vendor_coordinator_assignment_email(
 
         recipients = [coordinator_email] if coordinator_email else []
         if not recipients:
-            recipients = [os.getenv("MAILRECIPIENT") or os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")]
+            recipients = [
+                os.getenv("MAILRECIPIENT")
+                or os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")
+            ]
 
         cc_list = []
         if os.getenv("CC"):
@@ -883,7 +939,9 @@ def send_vendor_coordinator_assignment_email(
 
         msg = Message(subject=subject, recipients=recipients, cc=cc_list, html=body)
         mail.send(msg)
-        print(f"[CoordinatorEmail] ✅ Sent assignment email to {coordinator_email} for MR #{mrid}")
+        print(
+            f"[CoordinatorEmail] ✅ Sent assignment email to {coordinator_email} for MR #{mrid}"
+        )
     except Exception as e:
         print(f"[CoordinatorEmail] ❌ Failed to send assignment email: {e}")
 
@@ -931,7 +989,9 @@ def send_jobwork_material_issue_reminder_email(
             ]
 
         recipients = custom_recipients if custom_recipients else default_recipients
-        recipients = list(dict.fromkeys([r.strip() for r in recipients if r and "@" in r]))
+        recipients = list(
+            dict.fromkeys([r.strip() for r in recipients if r and "@" in r])
+        )
 
         cc_list = ["utsav@hairdramacompany.com"]
         if os.getenv("CC"):
@@ -942,23 +1002,21 @@ def send_jobwork_material_issue_reminder_email(
             cc_list.append(owner_email)
         if custom_cc:
             cc_list.extend(custom_cc)
-        cc_list = list(dict.fromkeys([c.strip() for c in cc_list if c and "@" in c and c not in recipients]))
+        cc_list = list(
+            dict.fromkeys(
+                [c.strip() for c in cc_list if c and "@" in c and c not in recipients]
+            )
+        )
 
-        base_url = (
-            portal_url
-            or os.getenv("PORTAL_URL")
-            or os.getenv("FRONTEND_URL")
-            or os.getenv("APP_BASE_URL")
-            or "https://procure.hairdrama.in"
-        ).rstrip("/")
-        if not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
-            base_url = "https://procure.hairdrama.in"
+        base_url = _get_portal_base_url(portal_url)
 
         mr_url = f"{base_url}/procurement/mrs/{mrid}"
 
         # Build plan names string
         if plans_data:
-            plan_names_str = ", ".join([f"#{p['id']} ({p.get('plan_name') or 'Plan'})" for p in plans_data])
+            plan_names_str = ", ".join(
+                [f"#{p['id']} ({p.get('plan_name') or 'Plan'})" for p in plans_data]
+            )
             first_plan_id = plans_data[0]["id"]
             plan_action_url = f"{base_url}/worker-task-master/job-work-plan/{first_plan_id}?tab=raw-material"
             plan_btn_text = f"Open Job Work Plan #{first_plan_id} & Issue Materials"
@@ -984,7 +1042,8 @@ def send_jobwork_material_issue_reminder_email(
                     else:
                         badge = '<span style="background-color: #fee2e2; color: #991b1b; padding: 2px 8px; border-radius: 9999px; font-weight: 600; font-size: 11px;">Pending Issue ⚠️</span>'
 
-                    item_rows.append(f"""
+                    item_rows.append(
+                        f"""
                     <tr>
                         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #64748b;">{p_name}</td>
                         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-weight: 600; color: #0f172a;">{it.get('sku') or '-'}</td>
@@ -992,8 +1051,13 @@ def send_jobwork_material_issue_reminder_email(
                         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: right; color: #0f172a; font-weight: 600;">{it.get('qty', 0)}</td>
                         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: center;">{badge}</td>
                     </tr>
-                    """)
-        item_rows_html = "".join(item_rows) if item_rows else '<tr><td colspan="5" style="padding: 12px; text-align: center; color: #64748b;">No items loaded</td></tr>'
+                    """
+                    )
+        item_rows_html = (
+            "".join(item_rows)
+            if item_rows
+            else '<tr><td colspan="5" style="padding: 12px; text-align: center; color: #64748b;">No items loaded</td></tr>'
+        )
 
         custom_note_html = ""
         if custom_note and custom_note.strip():
@@ -1013,7 +1077,7 @@ def send_jobwork_material_issue_reminder_email(
         html_body = f"""
         <div style="font-family: Arial, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; color: #1e293b; background-color: #f1f5f9; line-height: 1.6;">
             <div style="background-color: #ffffff; padding: 28px; border-radius: 10px; border: 1px solid #cbd5e1; max-width: 650px; margin: 0 auto; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.07);">
-                
+
                 <div style="border-bottom: 2px solid #f59e0b; padding-bottom: 14px; margin-bottom: 20px;">
                     <div style="display: inline-block; background-color: #fef3c7; color: #b45309; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 8px;">
                         Action Required • PO Release Blocker
@@ -1029,7 +1093,7 @@ def send_jobwork_material_issue_reminder_email(
                 <p style="font-size: 14px; color: #334155;">
                     Hello <b>{materials_person} (Inventory)</b> &amp; <b>{production_person} (Production)</b>,
                 </p>
-                
+
                 <p style="font-size: 14px; color: #334155;">
                     The Purchase Order for <b>MR #{mrid}</b> ({po_number or 'Draft PO'}) with vendor <b>{vendor_name}</b> cannot be released because raw materials have not yet been marked as <b>Final Issued</b> for the linked Job Work Plan.
                 </p>
@@ -1106,12 +1170,18 @@ def send_jobwork_material_issue_reminder_email(
         </div>
         """
 
-        msg = Message(subject=subject, recipients=recipients, cc=cc_list, html=html_body)
+        msg = Message(
+            subject=subject, recipients=recipients, cc=cc_list, html=html_body
+        )
         mail.send(msg)
-        print(f"[JobWorkMaterialEmail] [SUCCESS] Sent material issue reminder email to {recipients} for MR #{mrid} (CC: {cc_list})")
+        print(
+            f"[JobWorkMaterialEmail] [SUCCESS] Sent material issue reminder email to {recipients} for MR #{mrid} (CC: {cc_list})"
+        )
         return {"success": True, "recipients": recipients, "cc": cc_list}
     except Exception as e:
-        print(f"[JobWorkMaterialEmail] [ERROR] Failed to send material issue reminder email: {e}")
+        print(
+            f"[JobWorkMaterialEmail] [ERROR] Failed to send material issue reminder email: {e}"
+        )
         raise e
 
 
@@ -1155,15 +1225,21 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
         checker_email = checker_user.email if checker_user else None
 
         # Resolve verified timestamp
-        inward_time = entry.physical_invoice_checked_at or entry.updated_at or entry.in_time
-        inward_time_str = inward_time.strftime("%d %b %Y, %I:%M %p") if inward_time else "Just now"
+        inward_time = (
+            entry.physical_invoice_checked_at or entry.updated_at or entry.in_time
+        )
+        inward_time_str = (
+            inward_time.strftime("%d %b %Y, %I:%M %p") if inward_time else "Just now"
+        )
 
         # Resolve candidate Job Work Plans
         candidate_plans = []
         receipts = JobWorkGateReceipt.query.filter_by(gate_entry_id=entry.id).all()
         plan_ids = list({r.plan_id for r in receipts if r.plan_id})
         if plan_ids:
-            candidate_plans = JobWorkPlan.query.filter(JobWorkPlan.id.in_(plan_ids)).all()
+            candidate_plans = JobWorkPlan.query.filter(
+                JobWorkPlan.id.in_(plan_ids)
+            ).all()
 
         if not candidate_plans and entry.po_number:
             po_str = str(entry.po_number).strip()
@@ -1188,7 +1264,9 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
                 bifs = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
                 pr_ids = [b.prid for b in bifs if b.prid]
                 if pr_ids:
-                    matching = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+                    matching = JobWorkPlan.query.filter(
+                        JobWorkPlan.pr_id.in_(pr_ids)
+                    ).all()
                     for mp in matching:
                         if mp not in candidate_plans:
                             candidate_plans.append(mp)
@@ -1197,12 +1275,15 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
         raw_items = entry.identified_items or []
         if isinstance(raw_items, str):
             import json
+
             try:
                 raw_items = json.loads(raw_items)
             except Exception:
                 raw_items = []
 
-        identified = [i for i in raw_items if isinstance(i, dict) and not i.get("__snapshot__")]
+        identified = [
+            i for i in raw_items if isinstance(i, dict) and not i.get("__snapshot__")
+        ]
 
         # Map plan items by SKU for fast matching
         plan_item_map = {}
@@ -1221,7 +1302,11 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             sku_key = sku_code.upper()
             skuid_key = str(it.get("skuid") or "").strip()
 
-            p_match, pi_match = plan_item_map.get(sku_key) or plan_item_map.get(skuid_key) or (None, None)
+            p_match, pi_match = (
+                plan_item_map.get(sku_key)
+                or plan_item_map.get(skuid_key)
+                or (None, None)
+            )
 
             p_name = it.get("product_name")
             if not p_name and pi_match and pi_match.product:
@@ -1239,18 +1324,29 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             total_parcel_qty += rec_qty
             uom = it.get("uom") or (pi_match.uom if pi_match else "PCS")
 
-            target_qty_str = f"{float(pi_match.qty):g} {uom}" if pi_match and pi_match.qty is not None else "-"
-            cum_qty_str = f"{float(pi_match.completed_qty):g} {uom}" if pi_match and pi_match.completed_qty is not None else f"{rec_qty:g} {uom}"
+            target_qty_str = (
+                f"{float(pi_match.qty):g} {uom}"
+                if pi_match and pi_match.qty is not None
+                else "-"
+            )
+            cum_qty_str = (
+                f"{float(pi_match.completed_qty):g} {uom}"
+                if pi_match and pi_match.completed_qty is not None
+                else f"{rec_qty:g} {uom}"
+            )
 
             bal_str = "-"
             if pi_match and pi_match.qty is not None:
-                bal = max(0.0, float(pi_match.qty) - float(pi_match.completed_qty or 0.0))
+                bal = max(
+                    0.0, float(pi_match.qty) - float(pi_match.completed_qty or 0.0)
+                )
                 if bal == 0:
                     bal_str = '<span style="color: #059669; font-weight: 700;">Fulfilled &#10003;</span>'
                 else:
                     bal_str = f'<span style="color: #d97706; font-weight: 600;">{bal:g} {uom}</span>'
 
-            item_rows.append(f"""
+            item_rows.append(
+                f"""
             <tr>
                 <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; font-weight: 700; color: #0f172a; font-family: monospace;">{sku_code or '-'}</td>
                 <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; color: #334155;">{p_name}</td>
@@ -1259,9 +1355,14 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
                 <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; color: #0f172a; font-weight: 600;">{cum_qty_str}</td>
                 <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: center;">{bal_str}</td>
             </tr>
-            """)
+            """
+            )
 
-        item_rows_html = "".join(item_rows) if item_rows else '<tr><td colspan="6" style="padding: 14px; text-align: center; color: #64748b;">No identified items found</td></tr>'
+        item_rows_html = (
+            "".join(item_rows)
+            if item_rows
+            else '<tr><td colspan="6" style="padding: 14px; text-align: center; color: #64748b;">No identified items found</td></tr>'
+        )
 
         base_url = (
             os.getenv("FRONTEND_URL")
@@ -1272,8 +1373,16 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             base_url = "https://procure.hairdrama.in"
 
         first_plan = candidate_plans[0] if candidate_plans else None
-        plan_names_str = ", ".join([f"#{p.id} ({p.plan_name or 'Plan'})" for p in candidate_plans]) if candidate_plans else "Unlinked Plan"
-        plan_url = f"{base_url}/worker-task-master/job-work-plan/{first_plan.id}" if first_plan else f"{base_url}/worker-task-master/job-work-plan"
+        plan_names_str = (
+            ", ".join([f"#{p.id} ({p.plan_name or 'Plan'})" for p in candidate_plans])
+            if candidate_plans
+            else "Unlinked Plan"
+        )
+        plan_url = (
+            f"{base_url}/worker-task-master/job-work-plan/{first_plan.id}"
+            if first_plan
+            else f"{base_url}/worker-task-master/job-work-plan"
+        )
         gate_entry_url = f"{base_url}/procurement/process"
 
         # Action Required / Status banner for Bhuvi, Preksha & Inventory Team
@@ -1321,7 +1430,9 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             """
 
         # Determine location (from GateEntry or candidate plan)
-        entry_location = (entry.location or (first_plan.location if first_plan else "") or "Ahmedabad").strip()
+        entry_location = (
+            entry.location or (first_plan.location if first_plan else "") or "Ahmedabad"
+        ).strip()
         is_delhi = "delhi" in entry_location.lower()
 
         if is_delhi:
@@ -1353,7 +1464,7 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
         html_body = f"""
         <div style="font-family: Arial, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; color: #1e293b; background-color: #f8fafc; line-height: 1.6;">
             <div style="background-color: #ffffff; padding: 28px; border-radius: 12px; border: 1px solid #e2e8f0; max-width: 700px; margin: 0 auto; box-shadow: 0 4px 10px -2px rgba(0,0,0,0.06);">
-                
+
                 <!-- Header Banner -->
                 <div style="border-bottom: 2px solid #6366f1; padding-bottom: 16px; margin-bottom: 20px;">
                     <div style="margin-bottom: 8px;">
@@ -1450,10 +1561,12 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
         </div>
         """
 
-        default_sender = (
-            os.getenv("MAIL_DEFAULT_SENDER")
-            or os.getenv("MAIL_USERNAME")
-            or "procurement@hairdramacompany.com"
+        default_sender = _get_env(
+            "MAILDEFAULTSENDER",
+            "MAIL_DEFAULT_SENDER",
+            "MAILUSERNAME",
+            "MAIL_USERNAME",
+            default="procurement@hairdramacompany.com",
         )
         msg = Message(
             subject=subject,
@@ -1463,7 +1576,9 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             html=html_body,
         )
         mail.send(msg)
-        print(f"[JobWorkParcelEmail] [SUCCESS] Sent parcel inward email to {recipients} for GE #{gate_entry_no} (Plan: {plan_names_str})")
+        print(
+            f"[JobWorkParcelEmail] [SUCCESS] Sent parcel inward email to {recipients} for GE #{gate_entry_no} (Plan: {plan_names_str})"
+        )
         return {
             "success": True,
             "recipients": recipients,
@@ -1472,7 +1587,7 @@ def send_jobwork_parcel_inward_email(gate_entry_id, user_id=None, custom_note=No
             "plan_names": plan_names_str,
         }
     except Exception as e:
-        print(f"[JobWorkParcelEmail] [ERROR] Failed to send parcel inward email for GE #{gate_entry_id}: {e}")
+        print(
+            f"[JobWorkParcelEmail] [ERROR] Failed to send parcel inward email for GE #{gate_entry_id}: {e}"
+        )
         raise e
-
-

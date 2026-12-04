@@ -1,4 +1,5 @@
-﻿import logging
+
+import logging
 import os
 import sys
 import urllib
@@ -75,8 +76,8 @@ if db_variant == "mssql":
 
 elif db_variant == "postgres":
     # PostgreSQL config
-    pg_user = os.getenv("PGUSER")
-    pg_pass = os.getenv("PGPASSWORD")
+    pg_user = urllib.parse.quote_plus(os.getenv("PGUSER") or "")
+    pg_pass = urllib.parse.quote_plus(os.getenv("PGPASSWORD") or "")
     pg_host = os.getenv("PGHOST")
     pg_db = os.getenv("PGDATABASE")
     pg_port = os.getenv("PGPORT", "5432")
