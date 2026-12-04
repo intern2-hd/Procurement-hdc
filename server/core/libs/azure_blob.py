@@ -24,6 +24,13 @@ def _get_env(*names, default=None):
             return val.strip()
     return default
 
+def _get_env(*names, default=None):
+    """Return the first non-empty environment variable value among names."""
+    for name in names:
+        val = os.getenv(name)
+        if val is not None and str(val).strip() != "":
+            return val.strip()
+    return default
 
 def _parse_conn_str_value(conn_str, key):
     if not conn_str:
