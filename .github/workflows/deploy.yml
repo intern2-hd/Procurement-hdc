@@ -21,8 +21,31 @@ env:
   IMAGE_TAG: prod-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
+  backup:
+    if: github.ref == 'refs/heads/main'
+    name: Backup Production Database
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: prod
+    steps:
+      - name: Trigger Backup API
+        run: |
+          echo "Calling Backup API..."
+          response=$(curl -s -o /tmp/result.json -w "%{http_code}" \
+            -X POST "https://procure.hairdrama.in/api/backup/run" \
+            -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}")
+
+          echo "Backup API Status Code: $response"
+          cat /tmp/result.json
+
+          if [ "$response" -ne 200 ]; then
+            echo "::error::Backup failed with status $response. Stopping deployment."
+            exit 1
+          fi
+
   build:
     if: github.ref == 'refs/heads/main'
+    needs: backup
     name: Build ${{ matrix.component }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
