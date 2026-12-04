@@ -31,6 +31,8 @@ def normalize_task_type(val):
 
 from sqlalchemy.orm.attributes import flag_modified
 from core.models.Project.NPD_costing import NPDCosting
+from core.models.Project.NPD_task_template import NPDTaskTemplate
+from core.apis.project.NPD_task_template import append_task_to_template, normalize_template_tasks
 from core.models.Project.NPD_margin_calculator import (
     NPDMarginCalculator,
     compute_aggregate_margin_status,
@@ -321,6 +323,7 @@ def get_npd_ticket_details(user_id, user_role, ticket_id):
             "main_product_id": t.main_product_id,
             "main_sku": t.main_product.sku if t.main_product else None,
             "main_product_name": t.main_product.name if t.main_product else None,
+            "applied_template_ids": t.applied_template_ids or [],
             "created_at": t.created_at.isoformat() if t.created_at else None,
             "attachments": [
                 {
@@ -481,9 +484,6 @@ def approve_moodboard_npd_ticket(user_id, user_role, ticket_id):
         t.status = "In-Progress"
         t.moodboard_approved_by = user_id
         t.moodboard_approved_at = helpers.get_ist_now()
-
-        # Auto-prefill standard milestone tasks for Stage 3
-        _create_default_tasks_if_empty(t, user_id)
 
         db.session.commit()
 
@@ -962,6 +962,82 @@ def get_npd_ticket_tasks(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+ACTIVE_TASK_LINK_STATUSES = ("In-Progress", "Pending Approval")
+
+
+def _normalize_linked_skus(raw_skus):
+    if not isinstance(raw_skus, list):
+        return []
+    cleaned = []
+    seen = set()
+    for item in raw_skus:
+        if not isinstance(item, dict):
+            continue
+        sku_code = (item.get("sku") or "").strip()
+        prod_id = item.get("product_id") or item.get("id")
+        try:
+            prod_id = int(prod_id) if prod_id is not None else None
+        except (TypeError, ValueError):
+            prod_id = None
+        if not sku_code and not prod_id:
+            continue
+        key = prod_id if prod_id is not None else sku_code.upper()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append({
+            "product_id": prod_id,
+            "sku": sku_code,
+            "name": (item.get("name") or "").strip(),
+            "type": (item.get("type") or "").strip() or None,
+        })
+    return cleaned
+
+
+def _clone_task_to_ticket(src_task, target_ticket, user_id, link_mode="sync"):
+    """Copy or link an existing NPDTask onto target_ticket."""
+    is_sync = link_mode == "sync"
+    root_task_id = src_task.linked_source_task_id or src_task.id
+    root_ticket_id = src_task.linked_source_ticket_id or src_task.npd_ticket_id
+
+    if is_sync and not src_task.sync_linked_status:
+        src_task.sync_linked_status = True
+
+    next_order = (
+        db.session.query(db.func.max(NPDTask.stage_order))
+        .filter_by(npd_ticket_id=target_ticket.id)
+        .scalar()
+        or 0
+    ) + 1
+
+    cloned = NPDTask(
+        npd_ticket_id=target_ticket.id,
+        task_details=src_task.task_details,
+        owner_id=src_task.owner_id,
+        designated_manager_id=src_task.designated_manager_id or target_ticket.owner_id,
+        deadline=src_task.deadline or target_ticket.deadline,
+        revised_deadline=src_task.revised_deadline,
+        status=src_task.status if is_sync else "Pending",
+        task_type=src_task.task_type or NPDTaskTypeEnum.GENERAL.value,
+        stage_order=next_order,
+        is_standard=bool(src_task.is_standard),
+        channel=src_task.channel,
+        collection_part=src_task.collection_part or target_ticket.collection,
+        template_id=src_task.template_id,
+        linked_skus=list(src_task.linked_skus or []),
+        linked_source_task_id=root_task_id if is_sync else None,
+        linked_source_ticket_id=root_ticket_id if is_sync else src_task.npd_ticket_id,
+        sync_linked_status=is_sync,
+        reference_images=list(src_task.reference_images or []),
+        created_by=user_id,
+    )
+    if is_sync and src_task.status == "Completed":
+        cloned.completed_at = src_task.completed_at
+        cloned.completed_by = src_task.completed_by
+    db.session.add(cloned)
+    return cloned
+
+
 @npd_ticket_resources.route("/tasks/<int:ticket_id>/create", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -974,6 +1050,13 @@ def create_npd_task(user_id, user_role, ticket_id):
     stage_order = data.get("stage_order")
     task_type = normalize_task_type(data.get("task_type"))
     reference_images = data.get("reference_images") or []
+    channel = (data.get("channel") or "").strip() or None
+    collection_part = (data.get("collection_part") or "").strip() or None
+    template_id = data.get("template_id")
+    sync_to_template_id = data.get("sync_to_template_id")
+    linked_skus = _normalize_linked_skus(data.get("linked_skus"))
+    also_link_to_ticket_ids = data.get("also_link_to_ticket_ids") or []
+    sync_linked_status = bool(data.get("sync_linked_status", True))
 
     if not task_details or not str(task_details).strip():
         return APIResponse.respond({"message": "Task details are required"}, 400)
@@ -992,6 +1075,19 @@ def create_npd_task(user_id, user_role, ticket_id):
         if not t:
             return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
 
+        linked_tpl_id = None
+        if sync_to_template_id:
+            try:
+                linked_tpl_id = int(sync_to_template_id)
+            except (TypeError, ValueError):
+                linked_tpl_id = None
+        elif template_id:
+            try:
+                linked_tpl_id = int(template_id)
+            except (TypeError, ValueError):
+                linked_tpl_id = None
+
+        has_cross_links = bool(also_link_to_ticket_ids)
         new_task = NPDTask(
             npd_ticket_id=ticket_id,
             task_details=str(task_details).strip(),
@@ -1002,10 +1098,67 @@ def create_npd_task(user_id, user_role, ticket_id):
             status="Pending",
             stage_order=int(stage_order) if stage_order else (t.tasks.count() + 1),
             is_standard=False,
+            channel=channel,
+            collection_part=collection_part,
+            template_id=linked_tpl_id,
+            linked_skus=linked_skus,
+            sync_linked_status=sync_linked_status if has_cross_links else False,
             reference_images=reference_images if isinstance(reference_images, list) else [],
             created_by=user_id,
         )
         db.session.add(new_task)
+        db.session.flush()
+
+        linked_tickets_count = 0
+        if isinstance(also_link_to_ticket_ids, list) and also_link_to_ticket_ids:
+            clean_target_ids = []
+            for tid in also_link_to_ticket_ids:
+                try:
+                    tid_int = int(tid)
+                    if tid_int != ticket_id and tid_int not in clean_target_ids:
+                        clean_target_ids.append(tid_int)
+                except (TypeError, ValueError):
+                    pass
+            if clean_target_ids:
+                target_tickets = NPDTicket.query.filter(
+                    NPDTicket.id.in_(clean_target_ids),
+                    NPDTicket.status.in_(ACTIVE_TASK_LINK_STATUSES),
+                ).all()
+                for target_t in target_tickets:
+                    _clone_task_to_ticket(
+                        new_task,
+                        target_t,
+                        user_id=user_id,
+                        link_mode="sync" if sync_linked_status else "copy",
+                    )
+                    linked_tickets_count += 1
+
+        synced_template_name = None
+        if linked_tpl_id and sync_to_template_id:
+            tpl = NPDTaskTemplate.query.filter_by(id=linked_tpl_id, is_active=True).first()
+            if tpl:
+                from datetime import date as _date
+                days_off = max(0, (deadline - _date.today()).days)
+                append_task_to_template(
+                    tpl,
+                    {
+                        "task_details": str(task_details).strip(),
+                        "task_type": task_type,
+                        "default_owner_id": int(owner_id),
+                        "channel": channel or tpl.channel,
+                        "collection_part": collection_part or tpl.collection,
+                        "days_offset": days_off,
+                        "default_target_deadline": deadline.strftime("%Y-%m-%d"),
+                    },
+                    user_id=user_id,
+                )
+                applied = list(t.applied_template_ids or [])
+                if tpl.id not in applied:
+                    applied.append(tpl.id)
+                    t.applied_template_ids = applied
+                    flag_modified(t, "applied_template_ids")
+                synced_template_name = tpl.name
+
         db.session.commit()
 
         try:
@@ -1014,8 +1167,19 @@ def create_npd_task(user_id, user_role, ticket_id):
         except Exception as notify_err:
             logging.error(f"[NPD Notification] Task assigned notification failed: {notify_err}")
 
+        msg_parts = ["Task created successfully"]
+        if synced_template_name:
+            msg_parts.append(f"synced to template '{synced_template_name}'")
+        if linked_tickets_count:
+            msg_parts.append(f"linked to {linked_tickets_count} other ticket(s)")
+
         return APIResponse.respond(
-            {"message": "Task created successfully", "task": new_task.to_dict()},
+            {
+                "message": " & ".join(msg_parts) if len(msg_parts) > 1 else msg_parts[0],
+                "task": new_task.to_dict(),
+                "synced_template_name": synced_template_name,
+                "linked_tickets_count": linked_tickets_count,
+            },
             201,
         )
 
@@ -1061,9 +1225,25 @@ def update_npd_task(user_id, user_role, task_id):
         if "task_type" in data and data["task_type"]:
             task.task_type = normalize_task_type(data["task_type"])
 
+        if "channel" in data:
+            task.channel = (data["channel"] or "").strip() or None
+
+        if "collection_part" in data:
+            task.collection_part = (data["collection_part"] or "").strip() or None
+
+        if "linked_skus" in data:
+            task.linked_skus = _normalize_linked_skus(data.get("linked_skus"))
+            flag_modified(task, "linked_skus")
+
+        if "sync_linked_status" in data:
+            task.sync_linked_status = bool(data.get("sync_linked_status"))
+
         if "reference_images" in data:
             ref_imgs = data["reference_images"]
             task.reference_images = ref_imgs if isinstance(ref_imgs, list) else []
+
+        status_changed = "status" in data and data["status"] != old_status
+        rev_changed = "revised_deadline" in data
 
         if "status" in data:
             new_status = data["status"]
@@ -1077,6 +1257,27 @@ def update_npd_task(user_id, user_role, task_id):
 
         task.updated_by = user_id
         task.updated_at = helpers.get_ist_now()
+
+        # Propagate synced status/revised deadline across cross-ticket linked peers
+        if task.sync_linked_status and (status_changed or rev_changed):
+            root_id = task.linked_source_task_id or task.id
+            peers = (
+                NPDTask.query.filter(
+                    NPDTask.sync_linked_status.is_(True),
+                    NPDTask.id != task.id,
+                    db.or_(NPDTask.id == root_id, NPDTask.linked_source_task_id == root_id),
+                ).all()
+            )
+            for peer in peers:
+                if status_changed:
+                    peer.status = task.status
+                    peer.completed_at = task.completed_at
+                    peer.completed_by = task.completed_by
+                if rev_changed:
+                    peer.revised_deadline = task.revised_deadline
+                peer.updated_by = user_id
+                peer.updated_at = helpers.get_ist_now()
+
         db.session.commit()
 
         updater = User.query.get(user_id)
@@ -1182,6 +1383,521 @@ def escalate_npd_task(user_id, user_role, task_id):
 
         return APIResponse.respond(
             {"message": "Task escalated successfully to management", "task": task.to_dict()},
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:ticket_id>/apply-template", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def apply_task_template_to_ticket(user_id, user_role, ticket_id):
+    """
+    Apply selected (or all active) tasks from an NPDTaskTemplate onto an NPD Ticket.
+    Supports offset_from_today, offset_before_ticket, and use_excel_dates deadline modes.
+    """
+    data = request.json or {}
+    template_id = data.get("template_id")
+    if not template_id:
+        return APIResponse.respond({"message": "template_id is required"}, 400)
+
+    selected_ids = data.get("selected_item_ids")
+    deadline_mode = data.get("deadline_mode", "offset_from_today")
+    override_channel = (data.get("override_channel") or "").strip() or None
+    skip_duplicates = bool(data.get("skip_duplicates", True))
+    send_notifications = bool(data.get("send_notifications", False))
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        tpl = NPDTaskTemplate.query.filter_by(id=int(template_id), is_active=True).first()
+        if not tpl:
+            return APIResponse.respond({"message": "NPD Task Template not found"}, 404)
+
+        mgr = User.query.filter(User.email.in_(ALLOWED_APPROVERS)).first()
+        mgr_id = mgr.id if mgr else t.owner_id
+
+        sanket_user = User.query.filter(User.email.ilike("%sanket%hairdrama%")).first()
+        bhavin_user = User.query.filter(User.email.ilike("%bhavin%hairdrama%")).first()
+        kusum_user = User.query.filter(User.email.ilike("%kusum%hairdrama%")).first()
+        aarti_user = User.query.filter(User.email.ilike("%aarti%hairdrama%")).first()
+
+        def fallback_owner_for_type(t_type):
+            if t_type == NPDTaskTypeEnum.CREATIVE.value and sanket_user:
+                return sanket_user.id
+            if t_type == NPDTaskTypeEnum.PROCUREMENT.value and bhavin_user:
+                return bhavin_user.id
+            if t_type == NPDTaskTypeEnum.PRODUCTION.value and kusum_user:
+                return kusum_user.id
+            if t_type == NPDTaskTypeEnum.MARKETING.value and aarti_user:
+                return aarti_user.id
+            return t.owner_id
+
+        existing_keys = {
+            (
+                (tk.task_details or "").strip().lower(),
+                (tk.channel or "").strip().lower(),
+            )
+            for tk in t.tasks.all()
+        }
+        max_order = (
+            db.session.query(db.func.max(NPDTask.stage_order))
+            .filter_by(npd_ticket_id=ticket_id)
+            .scalar()
+            or 0
+        )
+
+        from datetime import date, timedelta
+        today = date.today()
+        created_tasks = []
+        skipped_count = 0
+
+        tpl_items = [
+            item
+            for item in (tpl.tasks or [])
+            if item.get("is_active", True)
+            and (selected_ids is None or item.get("id") in selected_ids)
+        ]
+
+        for idx, item in enumerate(tpl_items, start=1):
+            title = (item.get("task_details") or "").strip()
+            if not title:
+                continue
+
+            t_type = normalize_task_type(item.get("task_type"))
+            t_channel = override_channel or (item.get("channel") or "").strip() or tpl.channel
+            t_col_part = (item.get("collection_part") or "").strip() or tpl.collection or t.collection
+
+            if skip_duplicates and (title.lower(), (t_channel or "").lower()) in existing_keys:
+                skipped_count += 1
+                continue
+
+            days_off = int(item.get("days_offset") if item.get("days_offset") is not None else idx * 2)
+            t_deadline = None
+            if deadline_mode == "use_excel_dates" and item.get("default_target_deadline"):
+                try:
+                    t_deadline = datetime.strptime(str(item["default_target_deadline"])[:10], "%Y-%m-%d").date()
+                except ValueError:
+                    t_deadline = None
+            elif deadline_mode == "offset_before_ticket" and t.deadline:
+                t_deadline = t.deadline - timedelta(days=days_off)
+                if t_deadline < today:
+                    t_deadline = today
+
+            if not t_deadline:
+                t_deadline = today + timedelta(days=days_off)
+
+            owner_id = item.get("default_owner_id") or fallback_owner_for_type(t_type)
+            max_order += 1
+
+            task_obj = NPDTask(
+                npd_ticket_id=ticket_id,
+                task_details=title,
+                owner_id=int(owner_id),
+                designated_manager_id=mgr_id,
+                deadline=t_deadline,
+                task_type=t_type,
+                status="Pending",
+                stage_order=max_order,
+                is_standard=False,
+                channel=t_channel,
+                collection_part=t_col_part,
+                template_id=tpl.id,
+                created_by=user_id,
+            )
+            db.session.add(task_obj)
+            created_tasks.append(task_obj)
+            existing_keys.add((title.lower(), (t_channel or "").lower()))
+
+        applied = list(t.applied_template_ids or [])
+        if tpl.id not in applied:
+            applied.append(tpl.id)
+            t.applied_template_ids = applied
+            flag_modified(t, "applied_template_ids")
+
+        db.session.commit()
+
+        if send_notifications and created_tasks:
+            assigner = User.query.get(user_id)
+            for tk in created_tasks:
+                try:
+                    notify_task_assigned(tk, assigner)
+                except Exception as notify_err:
+                    logging.error(f"[NPD Notification] Template task notify failed: {notify_err}")
+
+        return APIResponse.respond(
+            {
+                "message": f"Added {len(created_tasks)} task(s) from template '{tpl.name}'"
+                + (f" ({skipped_count} duplicate skipped)" if skipped_count else ""),
+                "created_count": len(created_tasks),
+                "skipped_count": skipped_count,
+                "tasks": [tk.to_dict() for tk in created_tasks],
+                "applied_template_ids": t.applied_template_ids or [],
+            },
+            201,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:ticket_id>/bulk-create", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def bulk_create_npd_tasks(user_id, user_role, ticket_id):
+    """
+    Bulk creates NPD tasks from Excel import on a ticket, and optionally saves/appends
+    the imported tasks into an existing or newly created NPDTaskTemplate.
+    """
+    data = request.json or {}
+    rows = data.get("tasks") or []
+    if not isinstance(rows, list) or len(rows) == 0:
+        return APIResponse.respond({"message": "At least one task row is required"}, 400)
+
+    also_save_to_template_id = data.get("also_save_to_template_id")
+    create_new_template_name = (data.get("create_new_template_name") or "").strip() or None
+    new_template_channel = (data.get("new_template_channel") or "").strip() or "General"
+    new_template_collection = (data.get("new_template_collection") or "").strip() or None
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        mgr = User.query.filter(User.email.in_(ALLOWED_APPROVERS)).first()
+        mgr_id = mgr.id if mgr else t.owner_id
+        max_order = (
+            db.session.query(db.func.max(NPDTask.stage_order))
+            .filter_by(npd_ticket_id=ticket_id)
+            .scalar()
+            or 0
+        )
+
+        from datetime import date, timedelta
+        today = date.today()
+        target_tpl = None
+
+        if create_new_template_name:
+            target_tpl = NPDTaskTemplate(
+                name=create_new_template_name,
+                channel=new_template_channel,
+                collection=new_template_collection or t.collection,
+                status="Published",
+                tasks=[],
+                is_active=True,
+                created_by=user_id,
+                updated_by=user_id,
+            )
+            db.session.add(target_tpl)
+            db.session.flush()
+        elif also_save_to_template_id:
+            target_tpl = NPDTaskTemplate.query.filter_by(
+                id=int(also_save_to_template_id), is_active=True
+            ).first()
+
+        created_tasks = []
+        for idx, row in enumerate(rows, start=1):
+            if not isinstance(row, dict):
+                continue
+            title = (row.get("task_details") or "").strip()
+            if not title:
+                continue
+
+            owner_id = int(row.get("owner_id") or t.owner_id)
+            t_type = normalize_task_type(row.get("task_type"))
+            channel = (row.get("channel") or "").strip() or None
+            col_part = (row.get("collection_part") or "").strip() or t.collection
+
+            raw_dl = row.get("deadline")
+            deadline_date = None
+            if raw_dl:
+                try:
+                    deadline_date = datetime.strptime(str(raw_dl).strip()[:10], "%Y-%m-%d").date()
+                except ValueError:
+                    deadline_date = None
+            if not deadline_date:
+                days_off = int(row.get("days_offset") or idx * 2)
+                deadline_date = today + timedelta(days=days_off)
+
+            max_order += 1
+            stage_ord = int(row["stage_order"]) if row.get("stage_order") else max_order
+
+            task_obj = NPDTask(
+                npd_ticket_id=ticket_id,
+                task_details=title,
+                owner_id=owner_id,
+                designated_manager_id=mgr_id,
+                deadline=deadline_date,
+                task_type=t_type,
+                status="Pending",
+                stage_order=stage_ord,
+                is_standard=False,
+                channel=channel,
+                collection_part=col_part,
+                template_id=target_tpl.id if target_tpl else None,
+                created_by=user_id,
+            )
+            db.session.add(task_obj)
+            created_tasks.append(task_obj)
+
+            if target_tpl:
+                days_off_tpl = max(0, (deadline_date - today).days)
+                append_task_to_template(
+                    target_tpl,
+                    {
+                        "task_details": title,
+                        "task_type": t_type,
+                        "default_owner_id": owner_id,
+                        "channel": channel or target_tpl.channel,
+                        "collection_part": col_part or target_tpl.collection,
+                        "days_offset": days_off_tpl,
+                        "default_target_deadline": deadline_date.strftime("%Y-%m-%d"),
+                    },
+                    user_id=user_id,
+                )
+
+        if target_tpl:
+            applied = list(t.applied_template_ids or [])
+            if target_tpl.id not in applied:
+                applied.append(target_tpl.id)
+                t.applied_template_ids = applied
+                flag_modified(t, "applied_template_ids")
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": f"Imported {len(created_tasks)} task(s) successfully"
+                + (f" and saved to template '{target_tpl.name}'" if target_tpl else ""),
+                "created_count": len(created_tasks),
+                "tasks": [tk.to_dict() for tk in created_tasks],
+                "template_id": target_tpl.id if target_tpl else None,
+            },
+            201,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:task_id>/add-to-template", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def add_existing_task_to_template(user_id, user_role, task_id):
+    """Enables/adds an existing ticket task into a reusable NPD Task Template."""
+    data = request.json or {}
+    template_id = data.get("template_id")
+    if not template_id:
+        return APIResponse.respond({"message": "template_id is required"}, 400)
+
+    try:
+        task = NPDTask.query.get(task_id)
+        if not task:
+            return APIResponse.respond({"message": "Task not found"}, 404)
+
+        tpl = NPDTaskTemplate.query.filter_by(id=int(template_id), is_active=True).first()
+        if not tpl:
+            return APIResponse.respond({"message": "Template not found"}, 404)
+
+        from datetime import date
+        days_off = (
+            int(data["days_offset"])
+            if data.get("days_offset") is not None
+            else (max(0, (task.deadline - date.today()).days) if task.deadline else 3)
+        )
+
+        added, item = append_task_to_template(
+            tpl,
+            {
+                "task_details": task.task_details,
+                "task_type": task.task_type,
+                "default_owner_id": task.owner_id,
+                "channel": task.channel or tpl.channel,
+                "collection_part": task.collection_part or tpl.collection,
+                "days_offset": days_off,
+                "default_target_deadline": task.deadline.strftime("%Y-%m-%d") if task.deadline else None,
+            },
+            user_id=user_id,
+        )
+
+        if not task.template_id:
+            task.template_id = tpl.id
+
+        if task.ticket:
+            applied = list(task.ticket.applied_template_ids or [])
+            if tpl.id not in applied:
+                applied.append(tpl.id)
+                task.ticket.applied_template_ids = applied
+                flag_modified(task.ticket, "applied_template_ids")
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": (
+                    f"Enabled task in template '{tpl.name}'"
+                    if added
+                    else f"Task is already in template '{tpl.name}'"
+                ),
+                "added": added,
+                "task": task.to_dict(),
+                "template": tpl.to_dict(),
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:ticket_id>/link-from-ticket", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def link_tasks_from_ticket(user_id, user_role, ticket_id):
+    """
+    Imports or links existing tasks from another NPD Ticket onto this ticket.
+    Supports link_mode='sync' (keeps status synced across both tickets) or 'copy'.
+    """
+    data = request.json or {}
+    source_ticket_id = data.get("source_ticket_id")
+    source_task_ids = data.get("source_task_ids") or []
+    link_mode = data.get("link_mode", "sync")
+    skip_duplicates = bool(data.get("skip_duplicates", True))
+
+    if not source_ticket_id or not source_task_ids:
+        return APIResponse.respond({"message": "source_ticket_id and source_task_ids are required"}, 400)
+
+    try:
+        target_ticket = NPDTicket.query.get(ticket_id)
+        if not target_ticket:
+            return APIResponse.respond({"message": "Target NPD Ticket not found"}, 404)
+
+        src_ticket = NPDTicket.query.get(int(source_ticket_id))
+        if not src_ticket:
+            return APIResponse.respond({"message": "Source NPD Ticket not found"}, 404)
+        if src_ticket.status not in ACTIVE_TASK_LINK_STATUSES:
+            return APIResponse.respond(
+                {
+                    "message": "Only In-Progress or Pending Approval NPD tickets can be selected for task linking"
+                },
+                400,
+            )
+
+        src_tasks = (
+            NPDTask.query.filter(
+                NPDTask.npd_ticket_id == int(source_ticket_id),
+                NPDTask.id.in_([int(tid) for tid in source_task_ids]),
+            )
+            .order_by(NPDTask.stage_order.asc(), NPDTask.id.asc())
+            .all()
+        )
+        if not src_tasks:
+            return APIResponse.respond({"message": "No matching source tasks found"}, 404)
+
+        existing_linked_ids = {
+            tk.linked_source_task_id
+            for tk in target_ticket.tasks.all()
+            if tk.linked_source_task_id
+        }
+        existing_titles = {
+            (tk.task_details or "").strip().lower()
+            for tk in target_ticket.tasks.all()
+        }
+
+        created = []
+        skipped = 0
+        for st in src_tasks:
+            root_id = st.linked_source_task_id or st.id
+            if skip_duplicates and (
+                root_id in existing_linked_ids
+                or (st.task_details or "").strip().lower() in existing_titles
+            ):
+                skipped += 1
+                continue
+            cloned = _clone_task_to_ticket(st, target_ticket, user_id=user_id, link_mode=link_mode)
+            created.append(cloned)
+            existing_linked_ids.add(root_id)
+            existing_titles.add((st.task_details or "").strip().lower())
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": f"{'Linked' if link_mode == 'sync' else 'Copied'} {len(created)} task(s) from Ticket #{source_ticket_id}"
+                + (f" ({skipped} skipped)" if skipped else ""),
+                "created_count": len(created),
+                "skipped_count": skipped,
+                "tasks": [tk.to_dict() for tk in created],
+            },
+            201,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:task_id>/link-to-tickets", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def link_task_to_other_tickets(user_id, user_role, task_id):
+    """Links or copies an existing NPDTask onto one or more other NPD Tickets."""
+    data = request.json or {}
+    target_ticket_ids = data.get("target_ticket_ids") or []
+    link_mode = "sync" if bool(data.get("sync_status", True)) else "copy"
+
+    if not isinstance(target_ticket_ids, list) or not target_ticket_ids:
+        return APIResponse.respond({"message": "At least one target ticket is required"}, 400)
+
+    try:
+        src_task = NPDTask.query.get(task_id)
+        if not src_task:
+            return APIResponse.respond({"message": "Task not found"}, 404)
+
+        clean_ids = []
+        for tid in target_ticket_ids:
+            try:
+                tid_int = int(tid)
+                if tid_int != src_task.npd_ticket_id and tid_int not in clean_ids:
+                    clean_ids.append(tid_int)
+            except (TypeError, ValueError):
+                pass
+
+        targets = NPDTicket.query.filter(
+            NPDTicket.id.in_(clean_ids),
+            NPDTicket.status.in_(ACTIVE_TASK_LINK_STATUSES),
+        ).all()
+        if not targets:
+            return APIResponse.respond(
+                {"message": "No eligible In-Progress or Pending Approval target tickets found"},
+                404,
+            )
+
+        root_id = src_task.linked_source_task_id or src_task.id
+        linked_count = 0
+        skipped_count = 0
+
+        for target_t in targets:
+            already_has = any(
+                (tk.linked_source_task_id == root_id or tk.id == root_id)
+                or ((tk.task_details or "").strip().lower() == (src_task.task_details or "").strip().lower())
+                for tk in target_t.tasks.all()
+            )
+            if already_has:
+                skipped_count += 1
+                continue
+            _clone_task_to_ticket(src_task, target_t, user_id=user_id, link_mode=link_mode)
+            linked_count += 1
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": f"Task {'linked' if link_mode == 'sync' else 'copied'} to {linked_count} ticket(s)"
+                + (f" ({skipped_count} already had this task)" if skipped_count else ""),
+                "linked_count": linked_count,
+                "skipped_count": skipped_count,
+                "task": src_task.to_dict(),
+            },
             200,
         )
 
@@ -2828,6 +3544,354 @@ def unlink_sku_from_npd_ticket(user_id, user_role, ticket_id):
             "message": f"Successfully unlinked {prod.sku} from NPD Ticket #{ticket_id}",
             "unlinked_count": unlinked_count,
         }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route(
+    "/active-production-tickets", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def list_active_production_tickets_for_npd(user_id, user_role):
+    """
+    Lists active (non-Completed / non-Cancelled) Production & Inventory tickets so
+    NPD linked SKUs can be appended with quantity directly.
+    """
+    try:
+        from sqlalchemy import or_
+        from sqlalchemy.orm import selectinload
+        from core.models.Project.Ticket import Ticket
+        from core.models.Project.Ticket_sku import TicketSku
+
+        search_q = (request.args.get("search") or "").strip().lower()
+        include_all_depts = request.args.get("all_active") in ("1", "true", "yes")
+
+        stmt = (
+            db.select(Ticket)
+            .options(
+                selectinload(Ticket.skus).selectinload(TicketSku.sku),
+                selectinload(Ticket.owner),
+            )
+            .filter(Ticket.parent_id.is_(None))
+            .filter(
+                or_(
+                    Ticket.status.notin_(["Completed", "Cancelled"]),
+                    Ticket.status.is_(None),
+                )
+            )
+            .order_by(Ticket.project_id.desc())
+        )
+
+        if not include_all_depts:
+            stmt = stmt.filter(
+                or_(
+                    Ticket.assigned_department.ilike("production"),
+                    Ticket.assigned_department.ilike("wh-inventory"),
+                    Ticket.assigned_department.ilike("wh-packaging"),
+                    Ticket.ticket_type.in_(["Inventory", "Bulk", "Pendency", "NPD", "Assembling"]),
+                )
+            )
+
+        tickets = db.session.execute(stmt).scalars().all()
+        result = []
+        for tk in tickets:
+            if search_q:
+                hay = f"{tk.project_id} {tk.project_name or ''} {tk.ticket_type or ''} {tk.assigned_department or ''} {tk.status or ''}".lower()
+                if search_q not in hay:
+                    continue
+
+            skus_map = {}
+            for ts in tk.skus or []:
+                skus_map[str(ts.sku_id)] = {
+                    "qty": ts.qty or 0,
+                    "completion_qty": ts.completion_qty or 0,
+                    "uom": ts.uom or (ts.sku.unit_of_measure if ts.sku else "PCS"),
+                }
+
+            result.append(
+                {
+                    "ticket_id": tk.project_id,
+                    "project_name": tk.project_name or f"Ticket #{tk.project_id}",
+                    "ticket_type": tk.ticket_type or "General",
+                    "assigned_department": tk.assigned_department or "Production",
+                    "status": tk.status or "Raised",
+                    "deadline_date": (
+                        tk.deadline_date.strftime("%Y-%m-%d")
+                        if tk.deadline_date
+                        else None
+                    ),
+                    "location": tk.location or "Ahmedabad",
+                    "owner_id": tk.owner_id,
+                    "owner_name": (
+                        (tk.owner.name or tk.owner.email) if tk.owner else None
+                    ),
+                    "owner_email": tk.owner.email if tk.owner else None,
+                    "sku_count": len(tk.skus or []),
+                    "skus_map": skus_map,
+                }
+            )
+
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@npd_ticket_resources.route(
+    "/<int:ticket_id>/push-skus-to-ticket", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def push_npd_skus_to_ticket(user_id, user_role, ticket_id):
+    """
+    Adds NPD linked SKUs + quantities into an existing active Production/Inventory ticket
+    OR creates a new Production / Inventory ticket containing those SKUs.
+    """
+    try:
+        from datetime import date, timedelta
+        from core.models.Project.Ticket import Ticket
+        from core.models.Project.Ticket_sku import TicketSku
+        from core.models.Project.Notification_ticket import TicketNotification
+        from core.libs.helpers import send_ticket_email_async, ticket_created_email
+
+        npd_ticket = NPDTicket.query.get(ticket_id)
+        if not npd_ticket:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        data = request.get_json() or {}
+        mode = (data.get("mode") or "add_to_existing").strip()
+        raw_skus = data.get("skus") or []
+
+        if not isinstance(raw_skus, list) or len(raw_skus) == 0:
+            return APIResponse.respond(
+                {"message": "Please select at least one SKU with quantity"}, 400
+            )
+
+        cleaned_items = []
+        seen_sku_ids = set()
+        for item in raw_skus:
+            if not isinstance(item, dict):
+                continue
+            raw_id = item.get("sku_id") or item.get("product_id")
+            try:
+                sku_id = int(raw_id)
+                qty = int(float(item.get("qty") or 0))
+            except (TypeError, ValueError):
+                continue
+            if sku_id <= 0 or qty <= 0:
+                continue
+            if sku_id in seen_sku_ids:
+                continue
+            prod = Product.query.get(sku_id)
+            if not prod:
+                return APIResponse.respond(
+                    {"message": f"Product SKU (ID: {sku_id}) not found in Product Master"},
+                    404,
+                )
+            seen_sku_ids.add(sku_id)
+            cleaned_items.append(
+                {
+                    "product": prod,
+                    "sku_id": sku_id,
+                    "qty": qty,
+                    "uom": (item.get("uom") or prod.unit_of_measure or "PCS").strip(),
+                }
+            )
+
+        if not cleaned_items:
+            return APIResponse.respond(
+                {"message": "Every selected SKU must have a valid Product ID and qty > 0"},
+                400,
+            )
+
+        actor = User.query.get(user_id)
+        actor_email = actor.email if actor else "System"
+
+        if mode == "add_to_existing":
+            target_ticket_id = data.get("target_ticket_id")
+            qty_mode = (data.get("qty_mode") or "increment").strip()
+            if not target_ticket_id:
+                return APIResponse.respond(
+                    {"message": "target_ticket_id is required"}, 400
+                )
+
+            target_ticket = db.session.get(Ticket, int(target_ticket_id))
+            if not target_ticket:
+                return APIResponse.respond(
+                    {"message": f"Ticket #{target_ticket_id} not found"}, 404
+                )
+            if target_ticket.status in ("Completed", "Cancelled"):
+                return APIResponse.respond(
+                    {
+                        "message": f"Ticket #{target_ticket_id} is {target_ticket.status} and cannot accept new SKUs"
+                    },
+                    400,
+                )
+
+            existing_map = {
+                ts.sku_id: ts
+                for ts in TicketSku.query.filter_by(
+                    ticket_id=target_ticket.project_id
+                ).all()
+            }
+
+            added_count = 0
+            updated_count = 0
+            summary_parts = []
+            for item in cleaned_items:
+                sid = item["sku_id"]
+                qty = item["qty"]
+                uom = item["uom"]
+                sku_code = item["product"].sku or f"#{sid}"
+
+                if sid in existing_map:
+                    ts_obj = existing_map[sid]
+                    ts_obj.qty = qty if qty_mode == "set" else ((ts_obj.qty or 0) + qty)
+                    if uom:
+                        ts_obj.uom = uom
+                    updated_count += 1
+                    summary_parts.append(f"{sku_code} (qty->{ts_obj.qty})")
+                else:
+                    new_ts = TicketSku(
+                        ticket_id=target_ticket.project_id,
+                        sku_id=sid,
+                        qty=qty,
+                        uom=uom,
+                    )
+                    db.session.add(new_ts)
+                    added_count += 1
+                    summary_parts.append(f"{sku_code} x{qty}")
+
+            target_ticket.updated_by = user_id
+            target_ticket.updated_at = helpers.get_ist_now()
+            target_ticket.add_log(
+                f"Added/updated SKU(s) from NPD Ticket #{ticket_id}: {', '.join(summary_parts)}",
+                actor_email,
+            )
+            db.session.commit()
+
+            return APIResponse.respond(
+                {
+                    "message": (
+                        f"Added {len(cleaned_items)} SKU(s) to Active Ticket #{target_ticket.project_id}"
+                    ),
+                    "ticket_id": target_ticket.project_id,
+                    "project_name": target_ticket.project_name,
+                    "ticket_type": target_ticket.ticket_type,
+                    "assigned_department": target_ticket.assigned_department,
+                    "status": target_ticket.status,
+                    "added_count": added_count,
+                    "updated_count": updated_count,
+                },
+                200,
+            )
+
+        elif mode == "create_new":
+            ticket_type = (data.get("ticket_type") or "Inventory").strip() or "Inventory"
+            assigned_department = (
+                (data.get("assigned_department") or "Production").strip() or "Production"
+            )
+            owner_id = int(data.get("owner_id") or npd_ticket.owner_id or user_id)
+            location = (data.get("location") or "Ahmedabad").strip() or "Ahmedabad"
+
+            sku_preview = ", ".join(it["product"].sku or "" for it in cleaned_items[:2])
+            if len(cleaned_items) > 2:
+                sku_preview += f" +{len(cleaned_items) - 2}"
+            default_proj_name = f"{npd_ticket.project_name} ({sku_preview})".strip()
+            project_name = (data.get("project_name") or default_proj_name).strip()
+
+            deadline_str = (data.get("deadline_date") or "").strip()
+            if deadline_str:
+                try:
+                    deadline_val = datetime.strptime(deadline_str, "%Y-%m-%d").date()
+                except ValueError:
+                    return APIResponse.respond(
+                        {"message": "Invalid deadline_date format (YYYY-MM-DD)"}, 400
+                    )
+            else:
+                deadline_val = npd_ticket.deadline or (date.today() + timedelta(days=7))
+
+            user_remarks = (data.get("remarks") or "").strip()
+            ref_tag = f"[Created from NPD Ticket #{ticket_id} • {npd_ticket.project_name}]"
+            full_remarks = f"{user_remarks}\n{ref_tag}".strip() if user_remarks else ref_tag
+            if len(full_remarks) > 990:
+                full_remarks = full_remarks[:990]
+
+            new_ticket = Ticket(
+                requester_id=user_id,
+                created_by=user_id,
+                updated_by=user_id,
+                project_name=project_name[:500],
+                owner_id=owner_id,
+                sku_id=cleaned_items[0]["sku_id"] if len(cleaned_items) == 1 else None,
+                qty=cleaned_items[0]["qty"] if len(cleaned_items) == 1 else None,
+                uom=cleaned_items[0]["uom"] if len(cleaned_items) == 1 else None,
+                ticket_type=ticket_type,
+                assigned_department=assigned_department,
+                deadline_date=deadline_val,
+                location=location,
+                remarks=full_remarks,
+                status="Raised",
+                state="raised",
+            )
+            db.session.add(new_ticket)
+            db.session.flush()
+
+            for item in cleaned_items:
+                db.session.add(
+                    TicketSku(
+                        ticket_id=new_ticket.project_id,
+                        sku_id=item["sku_id"],
+                        qty=item["qty"],
+                        uom=item["uom"],
+                    )
+                )
+
+            db.session.add(
+                TicketNotification(
+                    ticket_id=new_ticket.project_id,
+                    recipient_id=owner_id,
+                    sender_id=user_id,
+                    event_type="TICKET_ASSIGNED",
+                    title=f"New Ticket Assigned: {new_ticket.project_name}",
+                    message=f"Ticket #{new_ticket.project_id} ({ticket_type} • {assigned_department}) created from NPD Ticket #{ticket_id}.",
+                )
+            )
+            new_ticket.add_log(
+                f"Created from NPD Ticket #{ticket_id} — Type: {ticket_type}, Dept: {assigned_department}, SKUs: {len(cleaned_items)}",
+                actor_email,
+            )
+            db.session.commit()
+
+            try:
+                owner_user = User.query.get(owner_id)
+                if owner_user and owner_user.email:
+                    html = ticket_created_email(new_ticket, actor_email)
+                    send_ticket_email_async(
+                        subject=f"New Ticket Assigned | #{new_ticket.project_id}",
+                        recipients=[owner_user.email, actor_email],
+                        html=html,
+                    )
+            except Exception as mail_err:
+                logging.error(f"[NPD->Ticket Email] Failed: {mail_err}")
+
+            return APIResponse.respond(
+                {
+                    "message": f"Created {ticket_type} Ticket #{new_ticket.project_id} ({assigned_department}) with {len(cleaned_items)} SKU(s)!",
+                    "ticket_id": new_ticket.project_id,
+                    "project_name": new_ticket.project_name,
+                    "ticket_type": new_ticket.ticket_type,
+                    "assigned_department": new_ticket.assigned_department,
+                    "status": new_ticket.status,
+                    "sku_count": len(cleaned_items),
+                },
+                201,
+            )
+
+        else:
+            return APIResponse.respond({"message": "Invalid mode"}, 400)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

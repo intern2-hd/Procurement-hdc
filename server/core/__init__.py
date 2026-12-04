@@ -24,13 +24,27 @@ from rq import Queue
 
 load_dotenv(override=True)
 
-cache = Cache(
-    config={
-        "CACHE_TYPE": "RedisCache",
-        "CACHE_REDIS_URL": os.getenv("REDISURL"),
-        "CACHE_DEFAULT_TIMEOUT": 300,  # Default cache timeout in seconds (e.g., 5 minutes)
-    }
-)
+def _build_cache_config():
+    redis_url = os.getenv("REDIS_URL") or os.getenv("REDISURL")
+    try:
+        ping_client = (
+            redis_lib.from_url(redis_url, socket_connect_timeout=0.5, socket_timeout=0.5)
+            if redis_url
+            else redis_lib.Redis(host="localhost", port=6379, socket_connect_timeout=0.5, socket_timeout=0.5)
+        )
+        ping_client.ping()
+        cfg = {"CACHE_TYPE": "RedisCache", "CACHE_DEFAULT_TIMEOUT": 300}
+        if redis_url:
+            cfg["CACHE_REDIS_URL"] = redis_url
+        return cfg
+    except Exception as cache_err:
+        logging.warning(
+            f"Redis unreachable ({cache_err}); using in-memory SimpleCache fallback for Flask-Caching"
+        )
+        return {"CACHE_TYPE": "SimpleCache", "CACHE_DEFAULT_TIMEOUT": 300}
+
+
+cache = Cache(config=_build_cache_config())
 
 app = Flask(__name__)
 
@@ -156,7 +170,7 @@ def serve_upload(filename):
 #     email_address = data.get("userId")
 
 #     if email_address:
-#         # 🌟 CRITICAL FIX: The room name IS the email address.
+#         # ðŸŒŸ CRITICAL FIX: The room name IS the email address.
 #         room = email_address
 #         join_room(room)
 #         logging.info(f"Socket: Client {request.sid} joined email room: {room}")
@@ -167,3 +181,4 @@ def serve_upload(filename):
 # @socketio.on("disconnect")
 # def test_disconnect():
 #     logging.info("Client disconnected")
+

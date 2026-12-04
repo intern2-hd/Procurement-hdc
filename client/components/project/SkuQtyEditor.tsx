@@ -199,11 +199,19 @@ export default function SkuQtyEditor({
   }, [open, initialValues]);
 
   const addRow = () => {
-    const defaultSkuId = allSkus.length > 0 ? allSkus[0].id : 0;
-    setItems([...items, { sku_id: defaultSkuId || 0, qty: 1 }]);
+    setItems([...items, { sku_id: 0, qty: 1 }]);
   };
 
   const updateRow = (index: number, field: keyof SkuQty, value: any) => {
+    if (
+      field === "sku_id" &&
+      value > 0 &&
+      items.some((it, idx) => idx !== index && it.sku_id === value)
+    ) {
+      const dup = allSkus.find((s) => s.id === value);
+      toast.error(`SKU "${dup?.sku || value}" is already added.`);
+      return;
+    }
     const updated = [...items];
     updated[index] = { ...updated[index], [field]: value };
     setItems(updated);
@@ -217,6 +225,23 @@ export default function SkuQtyEditor({
 
     if (validItems.length === 0) {
       toast.error("No valid SKUs to save.");
+      return;
+    }
+
+    const seenIds = new Set<number>();
+    const dupNames: string[] = [];
+    for (const it of validItems) {
+      if (seenIds.has(it.sku_id)) {
+        const prod = allSkus.find((s) => s.id === it.sku_id);
+        dupNames.push(prod?.sku || `SKU#${it.sku_id}`);
+      } else {
+        seenIds.add(it.sku_id);
+      }
+    }
+    if (dupNames.length > 0) {
+      toast.error(
+        `Duplicate SKUs found (${Array.from(new Set(dupNames)).join(", ")}). Please remove duplicates before saving.`,
+      );
       return;
     }
 
@@ -273,6 +298,11 @@ export default function SkuQtyEditor({
 
       let addedCount = 0;
       const skippedRows: number[] = [];
+      const duplicateSkus: string[] = [];
+      const existingSkuIds = new Set(
+        items.filter((it) => it.sku_id > 0).map((it) => it.sku_id),
+      );
+      const newRows: SkuQty[] = [];
 
       for (let i = 0; i < rawJson.length; i++) {
         const row = rawJson[i];
@@ -309,21 +339,34 @@ export default function SkuQtyEditor({
         }
 
         const product = allSkus.find(
-          (p) => p.sku.trim().toLowerCase() === skuText.toLowerCase(),
+          (p) => (p.sku || "").trim().toLowerCase() === skuText.toLowerCase(),
         );
-        if (!product) {
+        if (!product || product.id === undefined) {
           skippedRows.push(i + 2);
           continue;
         }
 
+        if (existingSkuIds.has(product.id)) {
+          duplicateSkus.push(product.sku || skuText);
+          continue;
+        }
+
+        existingSkuIds.add(product.id);
         addedCount++;
-        setItems((prev) => [
-          ...prev,
-          { sku_id: product.id, qty: Math.floor(qtyNum) },
-        ]);
+        newRows.push({ sku_id: product.id, qty: Math.floor(qtyNum) });
+      }
+
+      if (newRows.length > 0) {
+        setItems((prev) => [...prev, ...newRows]);
       }
 
       if (addedCount > 0) toast.success(`${addedCount} rows added.`);
+
+      if (duplicateSkus.length > 0) {
+        toast.warning(
+          `${duplicateSkus.length} duplicate SKU(s) skipped: ${duplicateSkus.slice(0, 5).join(", ")}${duplicateSkus.length > 5 ? "..." : ""}`,
+        );
+      }
 
       if (skippedRows.length > 0) {
         toast.warning(
@@ -448,6 +491,9 @@ export default function SkuQtyEditor({
                       >
                         {rowVirtualizer.getVirtualItems().map((v) => {
                           const sku = filteredSkus[v.index]; // IMPORTANT: create filteredSkus from search and allSkus
+                          const isAlreadyAdded =
+                            sku.id !== item.sku_id &&
+                            items.some((it, idx) => idx !== index && it.sku_id === sku.id);
                           return (
                             <div
                               key={sku.id}
@@ -461,7 +507,15 @@ export default function SkuQtyEditor({
                             >
                               <CommandItem
                                 value={sku.sku}
+                                disabled={isAlreadyAdded}
+                                className={cn(
+                                  isAlreadyAdded && "opacity-50 cursor-not-allowed",
+                                )}
                                 onSelect={() => {
+                                  if (isAlreadyAdded) {
+                                    toast.error(`SKU "${sku.sku}" is already added.`);
+                                    return;
+                                  }
                                   updateRow(index, "sku_id", sku.id);
                                   setOpenRow(null);
                                 }}
@@ -474,7 +528,12 @@ export default function SkuQtyEditor({
                                       : "opacity-0",
                                   )}
                                 />
-                                {sku.sku}
+                                <span className="flex-1 truncate">{sku.sku}</span>
+                                {isAlreadyAdded && (
+                                  <span className="ml-2 text-[10px] text-gray-400">
+                                    (Added)
+                                  </span>
+                                )}
                               </CommandItem>
                             </div>
                           );
