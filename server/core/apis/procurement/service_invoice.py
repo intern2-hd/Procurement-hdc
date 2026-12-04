@@ -1,6 +1,7 @@
 import hmac
 import io
 import ipaddress
+import mimetypes
 import os
 import re
 import socket
@@ -11,13 +12,18 @@ from uuid import uuid4
 
 import pdfplumber
 import pytesseract
-from flask import Blueprint, current_app, redirect, request, send_file
+from azure.core.exceptions import ResourceNotFoundError
+from flask import Blueprint, current_app, request, send_file
 from PIL import Image, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 
 from core import app, db
 from core.libs import helpers
-from core.libs.azure_blob import delete_blob, get_sas_url, upload_file_bytes
+from core.libs.azure_blob import (
+    delete_blob,
+    download_blob_bytes,
+    upload_file_bytes,
+)
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
@@ -130,7 +136,13 @@ def _parse_invoice_text(text):
     def parse_amount():
         value = _extract_labeled_value(
             compact_text,
-            ["Invoice Value", "Grand Total", "Total Amount", "Amount Payable", "Invoice Total"],
+            [
+                "Invoice Value",
+                "Grand Total",
+                "Total Amount",
+                "Amount Payable",
+                "Invoice Total",
+            ],
         )
         if not value:
             return None
@@ -160,13 +172,20 @@ def _parse_invoice_text(text):
         ),
         "payment_transaction_id": _extract_labeled_value(
             compact_text,
-            ["Payment Transaction ID", "Transaction ID", "UPI Transaction ID", "Payment ID", "Txn ID"],
+            [
+                "Payment Transaction ID",
+                "Transaction ID",
+                "UPI Transaction ID",
+                "Payment ID",
+                "Txn ID",
+            ],
         ),
         "invoice_date": parse_date(["Invoice Date", "Date of Invoice", "Bill Date"]),
         "invoice_time": parse_time(),
         "invoice_value": parse_amount(),
         "payment_mode": _extract_labeled_value(
-            compact_text, ["Mode of Payment", "Payment Mode", "Payment Method", "Paid Via"]
+            compact_text,
+            ["Mode of Payment", "Payment Mode", "Payment Method", "Paid Via"],
         ),
     }
 
@@ -177,9 +196,7 @@ def _extract_invoice_fields(file_bytes, extension):
     try:
         if extension == ".pdf":
             with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-                text = "\n".join(
-                    page.extract_text() or "" for page in pdf.pages[:10]
-                )
+                text = "\n".join(page.extract_text() or "" for page in pdf.pages[:10])
             if not text.strip():
                 try:
                     import pypdfium2 as pdfium
@@ -221,9 +238,7 @@ def _extract_invoice_fields(file_bytes, extension):
 
     fields = _parse_invoice_text(text)
     if not extraction_message and not any(fields.values()):
-        extraction_message = (
-            "No invoice fields were confidently detected. Review and enter them manually."
-        )
+        extraction_message = "No invoice fields were confidently detected. Review and enter them manually."
     return fields, extraction_message
 
 
@@ -233,13 +248,15 @@ def _store_invoice_file(file_bytes, filename, content_type, invoice_id):
     blob_name = f"service_invoices/{invoice_id}/{unique_name}"
     storage_message = None
 
-    connection_string = os.getenv("AZURE_STORAGE_CONNECTION_STRING", "")
+    connection_string = (
+        os.getenv("AZURE_STORAGE_CONNECTION_STRING")
+        or os.getenv("AZURESTORAGECONNECTIONSTRING")
+        or ""
+    )
     if connection_string:
         local_endpoint = None
         connection_values = dict(
-            part.split("=", 1)
-            for part in connection_string.split(";")
-            if "=" in part
+            part.split("=", 1) for part in connection_string.split(";") if "=" in part
         )
         blob_endpoint = connection_values.get("BlobEndpoint")
         if connection_values.get("UseDevelopmentStorage", "").lower() == "true":
@@ -255,7 +272,8 @@ def _store_invoice_file(file_bytes, filename, content_type, invoice_id):
                 if is_loopback:
                     local_endpoint = (
                         endpoint_host,
-                        parsed_endpoint.port or (443 if parsed_endpoint.scheme == "https" else 80),
+                        parsed_endpoint.port
+                        or (443 if parsed_endpoint.scheme == "https" else 80),
                     )
 
         if local_endpoint:
@@ -330,7 +348,10 @@ def get_service_invoice_users(user_id, user_role):
         .all()
     )
     return APIResponse.respond(
-        [{"id": user.id, "name": service_invoice_user_display_name(user)} for user in users],
+        [
+            {"id": user.id, "name": service_invoice_user_display_name(user)}
+            for user in users
+        ],
         200,
     )
 
@@ -350,11 +371,7 @@ def get_service_invoice_vendors(user_id, user_role):
     if search:
         query = query.filter(OpenPurchaseOrder.party_name.ilike(f"%{search}%"))
 
-    vendors = (
-        query.distinct()
-        .order_by(OpenPurchaseOrder.party_name.asc())
-        .all()
-    )
+    vendors = query.distinct().order_by(OpenPurchaseOrder.party_name.asc()).all()
     return APIResponse.respond([vendor[0] for vendor in vendors], 200)
 
 
@@ -382,7 +399,9 @@ def get_service_invoice_purchase_orders(user_id, user_role):
                 f"%{vendor_name.lower()}%"
             ),
         )
-        .order_by(OpenPurchaseOrder.order_number.asc(), OpenPurchaseOrder.item_name.asc())
+        .order_by(
+            OpenPurchaseOrder.order_number.asc(), OpenPurchaseOrder.item_name.asc()
+        )
         .all()
     )
 
@@ -425,12 +444,12 @@ def create_service_invoice(user_id, user_role):
             User.id == assigned_to, User.role.notin_([6, 13])
         ).first()
         if not assignee:
-            return APIResponse.respond(
-                {"message": "Assigned user does not exist"}, 400
-            )
+            return APIResponse.respond({"message": "Assigned user does not exist"}, 400)
 
     if not uploaded_file or not uploaded_file.filename:
-        return APIResponse.respond({"message": "An invoice PDF or PNG is required"}, 400)
+        return APIResponse.respond(
+            {"message": "An invoice PDF or PNG is required"}, 400
+        )
     if not vendor_name or not purchase_order_number:
         return APIResponse.respond(
             {"message": "A vendor and purchase order are required"}, 400
@@ -453,7 +472,9 @@ def create_service_invoice(user_id, user_role):
         ).first()
         if closed_po and not closed_po.is_open:
             return APIResponse.respond(
-                {"message": f"Purchase order {purchase_order_number} is closed. Invoices can only be uploaded for open purchase orders."},
+                {
+                    "message": f"Purchase order {purchase_order_number} is closed. Invoices can only be uploaded for open purchase orders."
+                },
                 400,
             )
         return APIResponse.respond(
@@ -467,7 +488,9 @@ def create_service_invoice(user_id, user_role):
     filename = secure_filename(uploaded_file.filename)
     extension = os.path.splitext(filename)[1].lower()
     if extension not in ALLOWED_EXTENSIONS:
-        return APIResponse.respond({"message": "Only PDF and PNG invoices are supported"}, 400)
+        return APIResponse.respond(
+            {"message": "Only PDF and PNG invoices are supported"}, 400
+        )
 
     try:
         due_date = date.fromisoformat(due_date_raw)
@@ -480,13 +503,19 @@ def create_service_invoice(user_id, user_role):
     if not file_bytes:
         return APIResponse.respond({"message": "The invoice file is empty"}, 400)
     if len(file_bytes) > MAX_INVOICE_BYTES:
-        return APIResponse.respond({"message": "Invoice files must be 25 MB or smaller"}, 413)
+        return APIResponse.respond(
+            {"message": "Invoice files must be 25 MB or smaller"}, 413
+        )
 
     mime_type = "application/pdf" if extension == ".pdf" else "image/png"
     if extension == ".pdf" and not file_bytes.startswith(b"%PDF"):
-        return APIResponse.respond({"message": "The uploaded file is not a valid PDF"}, 400)
+        return APIResponse.respond(
+            {"message": "The uploaded file is not a valid PDF"}, 400
+        )
     if extension == ".png" and not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        return APIResponse.respond({"message": "The uploaded file is not a valid PNG"}, 400)
+        return APIResponse.respond(
+            {"message": "The uploaded file is not a valid PNG"}, 400
+        )
 
     try:
         extracted_fields, extraction_message = _extract_invoice_fields(
@@ -541,7 +570,9 @@ def get_service_invoices(user_id, user_role):
     return APIResponse.respond([invoice.to_dict() for invoice in invoices], 200)
 
 
-@service_invoice_resources.route("/<int:invoice_id>", methods=["PATCH"], strict_slashes=False)
+@service_invoice_resources.route(
+    "/<int:invoice_id>", methods=["PATCH"], strict_slashes=False
+)
 @check_jwt
 def update_service_invoice(user_id, user_role, invoice_id):
     if not _authorized_role(user_role):
@@ -555,7 +586,9 @@ def update_service_invoice(user_id, user_role, invoice_id):
     if data is None:
         data = {}
     if not isinstance(data, dict):
-        return APIResponse.respond({"message": "Invoice updates must be a JSON object"}, 400)
+        return APIResponse.respond(
+            {"message": "Invoice updates must be a JSON object"}, 400
+        )
     editable_fields = {
         "assigned_to",
         "status",
@@ -575,9 +608,7 @@ def update_service_invoice(user_id, user_role, invoice_id):
             400,
         )
     if not data:
-        return APIResponse.respond(
-            {"message": "An invoice update is required"}, 400
-        )
+        return APIResponse.respond({"message": "An invoice update is required"}, 400)
 
     try:
         if "assigned_to" in data:
@@ -602,9 +633,7 @@ def update_service_invoice(user_id, user_role, invoice_id):
                 or data["status"] not in SERVICE_INVOICE_STATUSES
             ):
                 db.session.rollback()
-                return APIResponse.respond(
-                    {"message": "Invalid invoice status"}, 400
-                )
+                return APIResponse.respond({"message": "Invalid invoice status"}, 400)
             invoice.status = data["status"]
             if (
                 data["status"] == "Purchase Booking Complete"
@@ -697,9 +726,13 @@ def get_service_invoice_messages(user_id, user_role, invoice_id):
     if not invoice:
         return APIResponse.respond({"message": "Service invoice not found"}, 404)
 
-    messages = ServiceInvoiceMessage.query.filter_by(invoice_id=invoice_id).order_by(
-        ServiceInvoiceMessage.created_at.asc(), ServiceInvoiceMessage.id.asc()
-    ).all()
+    messages = (
+        ServiceInvoiceMessage.query.filter_by(invoice_id=invoice_id)
+        .order_by(
+            ServiceInvoiceMessage.created_at.asc(), ServiceInvoiceMessage.id.asc()
+        )
+        .all()
+    )
     return APIResponse.respond([message.to_dict() for message in messages], 200)
 
 
@@ -747,9 +780,7 @@ def add_service_invoice_message(user_id, user_role, invoice_id):
             User.id == assigned_to, User.role.notin_([6, 13])
         ).first()
         if not assignee:
-            return APIResponse.respond(
-                {"message": "Assigned user does not exist"}, 400
-            )
+            return APIResponse.respond({"message": "Assigned user does not exist"}, 400)
 
     try:
         if "assigned_to" in data:
@@ -772,11 +803,15 @@ def add_service_invoice_message(user_id, user_role, invoice_id):
         )
     except Exception as exc:
         db.session.rollback()
-        app.logger.exception("Failed to add a message to service invoice %s", invoice_id)
+        app.logger.exception(
+            "Failed to add a message to service invoice %s", invoice_id
+        )
         return HDCoError.server_error(error=exc)
 
 
-@service_invoice_resources.route("/<int:invoice_id>", methods=["DELETE"], strict_slashes=False)
+@service_invoice_resources.route(
+    "/<int:invoice_id>", methods=["DELETE"], strict_slashes=False
+)
 @check_jwt
 def delete_service_invoice(user_id, user_role, invoice_id):
     if not _authorized_role(user_role):
@@ -797,7 +832,9 @@ def delete_service_invoice(user_id, user_role, invoice_id):
         return HDCoError.server_error(error=exc)
 
 
-@service_invoice_resources.route("/<int:invoice_id>/file", methods=["GET"], strict_slashes=False)
+@service_invoice_resources.route(
+    "/<int:invoice_id>/file", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 def get_service_invoice_file(user_id, user_role, invoice_id):
     if not _authorized_role(user_role):
@@ -807,24 +844,34 @@ def get_service_invoice_file(user_id, user_role, invoice_id):
     if not invoice:
         return APIResponse.respond({"message": "Service invoice not found"}, 404)
 
+    mimetype, _ = mimetypes.guess_type(invoice.invoice_file_name or "")
+    if not mimetype:
+        mimetype = (
+            "application/pdf"
+            if (invoice.invoice_file_name or "").lower().endswith(".pdf")
+            else "image/png"
+        )
+
     if invoice.invoice_file_storage == "azure":
         try:
-            return redirect(
-                get_sas_url(
-                    invoice.invoice_file_path,
-                    expiry_hours=1,
-                    as_attachment=False,
-                )
+            file_bytes = download_blob_bytes(invoice.invoice_file_path)
+            return send_file(
+                io.BytesIO(file_bytes),
+                mimetype=mimetype,
+                as_attachment=False,
+                download_name=invoice.invoice_file_name,
             )
+        except ResourceNotFoundError:
+            return APIResponse.respond({"message": "Invoice file is missing"}, 404)
         except Exception as exc:
-            app.logger.exception("Failed to generate invoice file link %s", invoice_id)
+            app.logger.exception("Failed to download invoice file %s", invoice_id)
             return HDCoError.server_error(error=exc)
 
     if not os.path.isfile(invoice.invoice_file_path):
         return APIResponse.respond({"message": "Invoice file is missing"}, 404)
     return send_file(
         invoice.invoice_file_path,
-        mimetype="application/pdf" if invoice.invoice_file_name.lower().endswith(".pdf") else "image/png",
+        mimetype=mimetype,
         as_attachment=False,
         download_name=invoice.invoice_file_name,
     )
@@ -906,7 +953,9 @@ def _resolve_cron_recipients(req_json):
             raise ValueError("Provide at least one valid email address in recipients")
         return recipients
 
-    env_recipients = os.getenv("SERVICE_INVOICE_SUMMARY_RECIPIENTS")
+    env_recipients = os.getenv("SERVICEINVOICESUMMARYRECIPIENTS") or os.getenv(
+        "SERVICE_INVOICE_SUMMARY_RECIPIENTS"
+    )
     if env_recipients and env_recipients.strip():
         recipients = normalize_recipient_emails(
             [part.strip() for part in env_recipients.split(",")]
@@ -1023,11 +1072,7 @@ def cron_service_invoice_weekly_summary():
             days=days,
         )
 
-        if (
-            report_data["invoices_included"] == 0
-            and not send_if_empty
-            and not dry_run
-        ):
+        if report_data["invoices_included"] == 0 and not send_if_empty and not dry_run:
             return APIResponse.respond(
                 {
                     "status": "skipped",
