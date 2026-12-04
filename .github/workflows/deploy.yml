@@ -32,7 +32,7 @@ jobs:
         run: |
           echo "Calling Backup API..."
           response=$(curl -s -o /tmp/result.json -w "%{http_code}" \
-            -X POST "https://procure.hairdrama.in/api/backup/run" \
+            -X POST "${{ secrets.AZURE_API_BASE_URL }}/api/backup/run" \
             -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}")
 
           echo "Backup API Status Code: $response"
