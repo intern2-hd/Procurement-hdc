@@ -155,8 +155,6 @@ class ProductSchema(ma.SQLAlchemySchema):
     def get_image_url(self, obj):
         if not obj.image_url:
             return obj.image_url
-        if obj.image_url.startswith("http"):
-            return obj.image_url
         from core.libs.azure_blob import get_sas_url
 
         return get_sas_url(obj.image_url, is_image=True)
@@ -166,16 +164,7 @@ class ProductSchema(ma.SQLAlchemySchema):
             return obj.final_image_url
         from core.libs.azure_blob import get_sas_url
 
-        urls = []
-        for url in obj.final_image_url.split(","):
-            url = url.strip()
-            if not url:
-                continue
-            if url.startswith("http"):
-                urls.append(url)
-            else:
-                urls.append(get_sas_url(url, is_image=True))
-        return ",".join(urls) if urls else None
+        return get_sas_url(obj.final_image_url, is_image=True)
 
 
 # import these for creating db dumps
