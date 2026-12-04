@@ -3,7 +3,6 @@ name: PR Validation & Claude Code Review
 on:
   pull_request:
     branches:
-      - dev
       - staging
       - main
 
@@ -259,7 +258,7 @@ jobs:
           PGUSER: "ci_user"
           PGPASSWORD: "ci_password"
           REDISURL: "redis://127.0.0.1:6379/0"
-          AZURESTORAGECONNECTIONSTRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
+          AZURESTORAGECONNECTIONSTRING: ${{ vars.CI_AZURITE_CONNECTION_STRING }}
           AZURESTORAGEACCOUNTNAME: "devstoreaccount1"
           AZURESTORAGECONTAINERNAME: "hairdrama"
           AZUREBLOBBASEURL: "http://127.0.0.1:10000/devstoreaccount1/hairdrama"
@@ -300,7 +299,7 @@ jobs:
           PGUSER: "ci_user"
           PGPASSWORD: "ci_password"
           REDISURL: "redis://127.0.0.1:6379/0"
-          AZURESTORAGECONNECTIONSTRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
+          AZURESTORAGECONNECTIONSTRING: ${{ vars.CI_AZURITE_CONNECTION_STRING }}
           AZURESTORAGEACCOUNTNAME: "devstoreaccount1"
           AZURESTORAGECONTAINERNAME: "hairdrama"
           AZUREBLOBBASEURL: "http://127.0.0.1:10000/devstoreaccount1/hairdrama"
