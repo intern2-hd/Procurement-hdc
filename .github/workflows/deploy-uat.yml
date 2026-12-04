@@ -3,10 +3,6 @@ name: Build and Deploy UAT
 on:
   push:
     branches: [staging]
-    paths:
-      - "client/**"
-      - "server/**"
-      - ".github/workflows/deploy-uat.yml"
   workflow_dispatch:
 
 permissions:
