@@ -1,8 +1,10 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useState, useMemo } from "react";
+import { toast } from "sonner";
 import {
   Plus,
   RefreshCcw,
@@ -24,6 +26,8 @@ import {
   Flame,
 } from "lucide-react";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
+import { NpdTaskTemplateServices } from "@/middleware/services/project-house/NpdTaskTemplateServices";
+import ApplyTaskTemplateModal from "@/components/project/ApplyTaskTemplateModal";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 
 const NpdTicketsSkeleton = () => (
@@ -47,6 +51,7 @@ const NpdTicketsSkeleton = () => (
 
 export default function NpdTicketsPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   // Tab & Filter States
   const [activeTab, setActiveTab] = useState("Pending Approval");
@@ -58,6 +63,12 @@ export default function NpdTicketsPage() {
   const [sortBy, setSortBy] = useState<"deadline_asc" | "deadline_desc" | "id_desc" | "id_asc" | "name_asc">("id_desc");
   const [showAdvancedDate, setShowAdvancedDate] = useState(false);
 
+  // Direct Template Application States (single row or bulk selected rows)
+  const [selectedTicketIds, setSelectedTicketIds] = useState<number[]>([]);
+  const [applyModalTicket, setApplyModalTicket] = useState<any | null>(null);
+  const [isBulkApplyOpen, setIsBulkApplyOpen] = useState(false);
+  const [isApplyingTemplate, setIsApplyingTemplate] = useState(false);
+
   const {
     data: npdTicketsRes,
     isLoading,
@@ -67,6 +78,34 @@ export default function NpdTicketsPage() {
     queryFn: () => NpdTicketServices.getAllNpdTickets(),
     staleTime: 1000 * 60 * 2, // 2 minutes cache
   });
+
+  const { data: taskTemplates = [] } = useQuery({
+    queryKey: ["npd-task-templates-published"],
+    queryFn: () => NpdTaskTemplateServices.getAllTemplates({ status: "Published" }),
+    staleTime: 1000 * 60 * 2,
+  });
+
+  const { data: templateMeta } = useQuery({
+    queryKey: ["npd-task-template-meta"],
+    queryFn: () => NpdTaskTemplateServices.getMeta(),
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const templateChannels = templateMeta?.channels || [
+    "General",
+    "Blinkit",
+    "Swiggy",
+    "Amazon-Fba",
+    "Myntra-Sjit",
+    "Retails-Stores",
+    "Hamleys-Stores",
+    "Export-orders",
+    "Amazon-Exports",
+    "Broadway",
+    "Aza-Fashion",
+    "D2C",
+    "Other",
+  ];
 
   const tickets: any[] = useMemo(() => {
     const raw = npdTicketsRes?.data || npdTicketsRes;
@@ -454,6 +493,83 @@ export default function NpdTicketsPage() {
     setSortBy("id_desc");
   };
 
+  const eligibleFilteredTicketIds = useMemo(
+    () =>
+      filteredTickets
+        .filter((t) => ["In-Progress", "Pending Approval"].includes(t.status))
+        .map((t) => Number(t.id)),
+    [filteredTickets]
+  );
+
+  const allEligibleSelected =
+    eligibleFilteredTicketIds.length > 0 &&
+    eligibleFilteredTicketIds.every((id) => selectedTicketIds.includes(id));
+
+  const toggleSelectTicket = (id: number) => {
+    setSelectedTicketIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const toggleSelectAllEligible = () => {
+    if (allEligibleSelected) {
+      setSelectedTicketIds((prev) =>
+        prev.filter((id) => !eligibleFilteredTicketIds.includes(id))
+      );
+    } else {
+      setSelectedTicketIds((prev) =>
+        Array.from(new Set([...prev, ...eligibleFilteredTicketIds]))
+      );
+    }
+  };
+
+  const handleApplyTemplateToTickets = async (payload: {
+    template_id: number;
+    selected_item_ids: string[];
+    deadline_mode: "offset_from_today" | "offset_before_ticket" | "use_excel_dates";
+    override_channel?: string | null;
+    send_notifications: boolean;
+  }) => {
+    const targetIds = applyModalTicket
+      ? [Number(applyModalTicket.id)]
+      : selectedTicketIds;
+    if (targetIds.length === 0) return;
+
+    setIsApplyingTemplate(true);
+    try {
+      const results = await Promise.allSettled(
+        targetIds.map((tid) =>
+          NpdTicketServices.applyTaskTemplate(tid, {
+            ...payload,
+            skip_duplicates: true,
+          })
+        )
+      );
+      const succeeded = results.filter((r) => r.status === "fulfilled").length;
+      const failed = results.length - succeeded;
+
+      if (succeeded > 0) {
+        toast.success(
+          targetIds.length === 1
+            ? `Task template applied to Ticket #${targetIds[0]}!`
+            : `Task template applied to ${succeeded} ticket(s)${failed ? ` (${failed} failed)` : ""}!`
+        );
+      } else {
+        toast.error("Failed to apply task template to selected ticket(s)");
+      }
+
+      setApplyModalTicket(null);
+      setIsBulkApplyOpen(false);
+      if (!applyModalTicket) setSelectedTicketIds([]);
+      await refetch();
+      queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to apply task template");
+    } finally {
+      setIsApplyingTemplate(false);
+    }
+  };
+
   // Export filtered list to CSV
   const exportToCsv = () => {
     if (filteredTickets.length === 0) return;
@@ -527,6 +643,13 @@ export default function NpdTicketsPage() {
             >
               <RefreshCcw size={16} />
             </button>
+            <Link
+              href="/master-template/npd-tasks"
+              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 text-xs font-bold hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-all shadow-xs"
+              title="Create or manage reusable NPD Task Templates"
+            >
+              <Layers size={14} /> Task Templates
+            </Link>
             <button
               onClick={exportToCsv}
               className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-750 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-xs font-bold hover:bg-gray-100 dark:hover:bg-gray-750 transition-all cursor-pointer shadow-xs"
@@ -778,8 +901,27 @@ export default function NpdTicketsPage() {
                 )}
               </div>
 
-              {/* Active Filter Summary & Clear All Button */}
-              <div className="flex items-center gap-2">
+              {/* Active Filter Summary, Template Selection Bar & Clear All Button */}
+              <div className="flex items-center gap-2 flex-wrap">
+                {selectedTicketIds.length > 0 && (
+                  <div className="flex items-center gap-1.5 bg-purple-50 dark:bg-purple-950/50 border border-purple-200 dark:border-purple-800 px-3 py-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setIsBulkApplyOpen(true)}
+                      className="flex items-center gap-1.5 text-xs font-bold text-purple-700 dark:text-purple-300 hover:text-purple-900 cursor-pointer"
+                    >
+                      <Layers size={13} />
+                      Apply Task Template ({selectedTicketIds.length} selected)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTicketIds([])}
+                      className="text-[11px] font-semibold text-gray-500 hover:text-rose-600 ml-1 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
                 <span className="text-xs text-gray-500 dark:text-gray-400 font-semibold">
                   Showing <b>{filteredTickets.length}</b> of <b>{tickets.length}</b> tickets
                 </span>
@@ -802,6 +944,16 @@ export default function NpdTicketsPage() {
               <table className="w-full text-left border-collapse min-w-[1050px]">
                 <thead>
                   <tr className="bg-gray-50/90 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-[11px] uppercase font-black tracking-wider border-b border-gray-200 dark:border-gray-800">
+                    <th className="pl-4 pr-2 py-4 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allEligibleSelected}
+                        onChange={toggleSelectAllEligible}
+                        disabled={eligibleFilteredTicketIds.length === 0}
+                        title="Select all In-Progress / Pending Approval tickets in view to apply a Task Template"
+                        className="h-4 w-4 rounded border-purple-300 text-purple-600 focus:ring-purple-500 cursor-pointer disabled:opacity-40"
+                      />
+                    </th>
                     <th
                       onClick={() => setSortBy(sortBy === "id_desc" ? "id_asc" : "id_desc")}
                       className="px-5 py-4 w-20 text-center font-bold cursor-pointer hover:text-indigo-600 transition-colors"
@@ -831,6 +983,7 @@ export default function NpdTicketsPage() {
                     <th className="px-5 py-4 font-bold">Approval Info</th>
                     <th className="px-5 py-4 font-bold">Status</th>
                     <th className="px-5 py-4 font-bold">Created At</th>
+                    <th className="px-5 py-4 font-bold text-right">Task Template</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-gray-900 dark:text-gray-100 text-xs">
@@ -838,12 +991,36 @@ export default function NpdTicketsPage() {
                     filteredTickets.map((ticket: any, idx: number) => {
                       const deadlineInfo = getDeadlineInfo(ticket);
                       const isFirstRows = idx < 2;
+                      const canApplyTemplate = ["In-Progress", "Pending Approval"].includes(
+                        ticket.status
+                      );
+                      const appliedCount = Array.isArray(ticket.applied_template_ids)
+                        ? ticket.applied_template_ids.length
+                        : 0;
+                      const isRowChecked = selectedTicketIds.includes(Number(ticket.id));
                       return (
                         <tr
                           key={ticket.id}
                           onClick={() => router.push(`/project-house/npd-tickets/${ticket.id}`)}
                           className="hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 transition-colors group cursor-pointer"
                         >
+                          {/* Checkbox */}
+                          <td
+                            className="pl-4 pr-2 py-4 text-center"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {canApplyTemplate ? (
+                              <input
+                                type="checkbox"
+                                checked={isRowChecked}
+                                onChange={() => toggleSelectTicket(Number(ticket.id))}
+                                title={`Select Ticket #${ticket.id} to apply task template`}
+                                className="h-4 w-4 rounded border-purple-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
+                              />
+                            ) : (
+                              <span className="text-gray-300">—</span>
+                            )}
+                          </td>
                           {/* ID */}
                           <td className="px-5 py-4 text-center font-black text-gray-400 dark:text-gray-600 text-xs">
                             #{ticket.id}
@@ -1042,12 +1219,37 @@ export default function NpdTicketsPage() {
                               <span>{formatDateGlobal(ticket.created_at)}</span>
                             </div>
                           </td>
+
+                          {/* Direct Task Template Action */}
+                          <td
+                            className="px-5 py-4 text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {canApplyTemplate ? (
+                              <button
+                                type="button"
+                                onClick={() => setApplyModalTicket(ticket)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/60 text-xs font-bold transition-all shadow-2xs cursor-pointer whitespace-nowrap"
+                                title={`Directly apply a Task Template to Ticket #${ticket.id}`}
+                              >
+                                <Layers size={13} />
+                                <span>+ Add Template</span>
+                                {appliedCount > 0 && (
+                                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-purple-600 text-white">
+                                    {appliedCount}
+                                  </span>
+                                )}
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-gray-400 italic">—</span>
+                            )}
+                          </td>
                         </tr>
                       );
                     })
                   ) : (
                     <tr>
-                      <td colSpan={8} className="px-6 py-14 text-center text-gray-400 space-y-3">
+                      <td colSpan={10} className="px-6 py-14 text-center text-gray-400 space-y-3">
                         <div className="w-12 h-12 rounded-2xl bg-gray-100 dark:bg-gray-800 flex items-center justify-center mx-auto text-gray-400">
                           <Filter size={24} />
                         </div>
@@ -1072,6 +1274,27 @@ export default function NpdTicketsPage() {
             </div>
           </div>
         </div>
+
+        {/* ── DIRECT APPLY TASK TEMPLATE MODAL ── */}
+        <ApplyTaskTemplateModal
+          open={Boolean(applyModalTicket) || isBulkApplyOpen}
+          onOpenChange={(val) => {
+            if (!val) {
+              setApplyModalTicket(null);
+              setIsBulkApplyOpen(false);
+            }
+          }}
+          templates={taskTemplates}
+          channels={templateChannels}
+          appliedTemplateIds={
+            Array.isArray(applyModalTicket?.applied_template_ids)
+              ? applyModalTicket.applied_template_ids
+              : []
+          }
+          ticketDeadline={applyModalTicket?.deadline}
+          isSubmitting={isApplyingTemplate}
+          onApply={handleApplyTemplateToTickets}
+        />
 
       </div>
     </div>

@@ -129,6 +129,11 @@ export const masterTemplateNavLinks: NavLink[] = [
     url: "/master-template/margin-calculator",
     roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
+  {
+    name: "NPD-Task-Templates",
+    url: "/master-template/npd-tasks",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
 ];
 
 export const productNavLinks: NavLink[] = [

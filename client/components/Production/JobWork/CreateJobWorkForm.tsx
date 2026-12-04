@@ -356,6 +356,18 @@ const JobWorkRow = React.memo(function JobWorkRow({
           />
         </TableCell>
 
+        {/* Remarks Input */}
+        <TableCell className="min-w-[160px] pt-4">
+          <Input
+            type="text"
+            value={item.remarks || ""}
+            disabled={isSaving}
+            placeholder="Optional remarks..."
+            className="h-9 w-full rounded-lg bg-white border-slate-200 text-xs font-medium focus:ring-indigo-500"
+            onChange={(e) => onUpdate(item.sku_id, "remarks", e.target.value)}
+          />
+        </TableCell>
+
         {/* Remove Action */}
         <TableCell className="text-right pr-4 pt-4">
           <Button
@@ -374,7 +386,7 @@ const JobWorkRow = React.memo(function JobWorkRow({
       {/* BOM Selector Row — spans all columns */}
       {hasBom && (
         <TableRow className="border-0 hover:bg-transparent">
-          <TableCell colSpan={7} className="pb-3 pt-0 px-4">
+          <TableCell colSpan={8} className="pb-3 pt-0 px-4">
             <BomSelector
               item={item}
               onToggleComponent={onToggleBomComponent}
@@ -676,6 +688,7 @@ export default function CreateJobWorkForm({
             vendor_rate: 0,
             process_type: "Stitching",
             deadline: defaultDeadline,
+            remarks: "",
             min_batch: product.min_batch_qty || 1,
             bom_components: bom,
             selected_bom_ids: bom.map((c) => c.id), // default: all selected
@@ -787,6 +800,9 @@ export default function CreateJobWorkForm({
                 row.process_type || row.process || row.Process || "Stitching"
               ).trim();
               const rawDeadline = (row.deadline || row.Deadline || "").trim();
+              const rawRemarks = (
+                row.remarks || row.Remarks || row.remark || row.Remark || ""
+              ).trim();
 
               const product = productMap.get(skuCode);
 
@@ -822,6 +838,7 @@ export default function CreateJobWorkForm({
                       new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
                         .toISOString()
                         .split("T")[0],
+                    remarks: rawRemarks,
                     min_batch: product.min_batch_qty || 1,
                     bom_components: [],
                     selected_bom_ids: [],
@@ -895,6 +912,20 @@ export default function CreateJobWorkForm({
     }));
   };
 
+  // --- Helper: build JobWork remark combining automated info and custom item remarks ---
+  const buildItemRemark = (
+    cleanName: string,
+    vendorName: string,
+    vendorRate: number,
+    customRemark?: string
+  ) => {
+    const base = cleanName
+      ? `Plan - ${cleanName}, Vendor - ${vendorName}, Price - ${vendorRate}`
+      : `Vendor - ${vendorName}, Price - ${vendorRate}`;
+    const trimmed = (customRemark || "").trim();
+    return trimmed ? `${base}, Remarks - ${trimmed}` : base;
+  };
+
   // --- Auto-Generate PR / Save or Update Job Work Plan ---
   const handleSavePlan = async () => {
     if (!planName.trim()) {
@@ -930,6 +961,7 @@ export default function CreateJobWorkForm({
             vendor_rate: Number(item.vendor_rate) || 0,
             process_type: item.process_type || "Stitching",
             deadline: item.deadline,
+            remarks: item.remarks?.trim() || undefined,
             selected_bom: buildSelectedBom(item),
           })),
         };
@@ -964,9 +996,12 @@ export default function CreateJobWorkForm({
             opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
           const vendorRate = item.vendor_rate ?? 0;
           const cleanName = planName.trim();
-          const itemRemark = cleanName
-            ? `Plan - ${cleanName}, Vendor - ${vendorName}, Price - ${vendorRate}`
-            : `Vendor - ${vendorName}, Price - ${vendorRate}`;
+          const itemRemark = buildItemRemark(
+            cleanName,
+            vendorName,
+            vendorRate,
+            item.remarks
+          );
 
           await JobWorkService.postJobWork({
             id: 0,
@@ -1017,6 +1052,7 @@ export default function CreateJobWorkForm({
             vendor_rate: Number(item.vendor_rate) || 0,
             process_type: item.process_type || "Stitching",
             deadline: item.deadline,
+            remarks: item.remarks?.trim() || undefined,
             selected_bom: buildSelectedBom(item),
           })),
         };
@@ -1110,9 +1146,12 @@ export default function CreateJobWorkForm({
         const vendorName =
           opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
         const vendorRate = item.vendor_rate ?? 0;
-        const itemRemark = cleanPlanName
-          ? `Plan - ${cleanPlanName}, Vendor - ${vendorName}, Price - ${vendorRate}`
-          : `Vendor - ${vendorName}, Price - ${vendorRate}`;
+        const itemRemark = buildItemRemark(
+          cleanPlanName,
+          vendorName,
+          vendorRate,
+          item.remarks
+        );
 
         await JobWorkService.postJobWork({
           id: 0,
@@ -1143,6 +1182,7 @@ export default function CreateJobWorkForm({
           vendor_rate: Number(item.vendor_rate) || 0,
           process_type: item.process_type || "Stitching",
           deadline: item.deadline,
+          remarks: item.remarks?.trim() || undefined,
           selected_bom: buildSelectedBom(item),
         })),
       };
@@ -1435,13 +1475,16 @@ export default function CreateJobWorkForm({
                 <TableHead className="text-[10px] font-black uppercase text-slate-400 w-[140px]">
                   Deadline
                 </TableHead>
+                <TableHead className="text-[10px] font-black uppercase text-slate-400 min-w-[160px]">
+                  Remarks
+                </TableHead>
                 <TableHead className="w-[50px] pr-4"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="h-44 text-center">
+                  <TableCell colSpan={8} className="h-44 text-center">
                     <div className="flex flex-col items-center justify-center gap-2 text-slate-300">
                       <PackageOpen size={36} strokeWidth={1.2} />
                       <p className="text-[11px] font-black uppercase tracking-widest text-slate-400">
@@ -1478,7 +1521,7 @@ export default function CreateJobWorkForm({
         <span>
           CSV format: headers{" "}
           <code className="font-mono text-slate-600 bg-slate-100 px-1 py-0.5 rounded">
-            sku, qty, vendor, vendor_rate, process_type, deadline
+            sku, qty, vendor, vendor_rate, process_type, deadline, remarks
           </code>
         </span>
         {items.length > 0 && (

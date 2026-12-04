@@ -91,6 +91,9 @@ class JobWorkPlanItem(db.Model):
     # Deadline for vendor delivery
     deadline = db.Column(db.Date, nullable=True)
 
+    # Optional custom remarks per line item
+    remarks = db.Column(db.Text, nullable=True)
+
     # Completed Qty tracking
     completed_qty = db.Column(db.Float, nullable=True, default=0.0)
 
