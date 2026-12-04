@@ -24,6 +24,13 @@ def _get_env(*names, default=None):
             return val.strip()
     return default
 
+def _get_env(*names, default=None):
+    """Return the first non-empty environment variable value among names."""
+    for name in names:
+        val = os.getenv(name)
+        if val is not None and str(val).strip() != "":
+            return val.strip()
+    return default
 
 def _parse_conn_str_value(conn_str, key):
     if not conn_str:
@@ -251,22 +258,33 @@ def delete_blob(blob_name):
     if not blob_name:
         return False
 
+    settings = _get_blob_settings()
+    active_prefix = _get_active_prefix(settings)
+    extracted = _extract_blob_name(
+        blob_name, active_prefix, settings["account_name"], unquote_raw=False
+    )
+    if not extracted:
+        return False
+
     container_client = get_container_client()
-    blob_client = container_client.get_blob_client(blob_name)
+    blob_client = container_client.get_blob_client(extracted)
     try:
         blob_client.delete_blob()
         return True
     except Exception as e:
-        print(f"Failed to delete blob {blob_name}: {e}")
+        print(f"Failed to delete blob {extracted}: {e}")
         return False
 
 
 def delete_folder(prefix):
-    """Delete all blobs matching a prefix."""
+    """Delete all blobs matching a prefix and return the number of deleted blobs."""
     container_client = get_container_client()
     blobs_to_delete = container_client.list_blobs(name_starts_with=prefix)
+    deleted_count = 0
     for blob in blobs_to_delete:
         container_client.delete_blob(blob.name)
+        deleted_count += 1
+    return deleted_count
 
 
 def download_blob_bytes(blob_name):
@@ -276,7 +294,9 @@ def download_blob_bytes(blob_name):
 
     settings = _get_blob_settings()
     active_prefix = _get_active_prefix(settings)
-    extracted = _extract_blob_name(blob_name, active_prefix, settings["account_name"])
+    extracted = _extract_blob_name(
+        blob_name, active_prefix, settings["account_name"], unquote_raw=False
+    )
     name = extracted if extracted is not None else blob_name.strip()
 
     container_client = get_container_client()
