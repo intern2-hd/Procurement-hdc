@@ -228,7 +228,7 @@ def download_blob_bytes(blob_name):
 
     name = blob_name.strip()
     prod_prefix = "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/"
-    base_url = os.getenv("AZURE_BLOB_BASE_URL")
+    base_url = os.getenv("AZURE_BLOB_BASE_URL") or os.getenv("AZUREBLOBBASEURL")
     active_prefix = (
         (base_url if base_url.endswith("/") else base_url + "/")
         if base_url

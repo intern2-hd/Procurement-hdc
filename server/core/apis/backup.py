@@ -17,13 +17,25 @@ backup_resources = Blueprint("backup_resources", __name__)
 @api_key_required
 def run_backup_api():
     """
-    API endpoint to trigger a database backup and upload it to OneDrive.
+    API endpoint to trigger a database backup and upload it to Azure Blob Storage.
     """
     try:
-        backup_and_upload()
-        return APIResponse.respond(
-            {"message": "Database backup initiated successfully."}, 200
+        result = backup_and_upload()
+        if isinstance(result, dict) and result.get("status") == "success":
+            return APIResponse.respond(
+                {
+                    "message": result.get(
+                        "message", "Database backup completed successfully."
+                    )
+                },
+                200,
+            )
+        error_msg = (
+            result.get("message")
+            if isinstance(result, dict)
+            else "Database backup failed."
         )
+        return HDCoError.server_error(rollback_db=False, error=error_msg)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 

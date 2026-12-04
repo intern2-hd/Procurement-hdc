@@ -1,4 +1,4 @@
-﻿import io
+import io
 import os
 import secrets
 from datetime import timedelta, datetime
@@ -86,15 +86,15 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from sqlalchemy import update, func, or_
 from sqlalchemy.sql import text
 
-from core import task_queue
-
 
 def _enqueue_mr_mail(fn, *args, **kwargs):
-    """Enqueue MR/PO email job on RQ when Redis is available, else fall back to a thread."""
-    if task_queue is not None:
-        task_queue.enqueue(fn, *args, **kwargs)
-    else:
-        threading.Thread(target=fn, args=args, kwargs=kwargs).start()
+    """Run MR/PO email job in a background thread within the Flask process."""
+    mrid = kwargs.get("mrid") if "mrid" in kwargs else (args[0] if args else None)
+    logging.info(
+        f"[MR Mail] Dispatching {fn.__name__} in background thread (mrid={mrid})"
+    )
+    threading.Thread(target=fn, args=args, kwargs=kwargs).start()
+
 
 from .schemas import mr_schema, mrs_schema, mr_light_schema
 
@@ -306,53 +306,36 @@ def strict(val):
     return val.strip()
 
 
-def send_mr_email_in_background(**kwargs):
-    """Sends the MR creation email in a background thread."""
+def _run_mr_mail_task(label, sender_fn, mail_kwargs):
+    """Execute a mail helper inside app context with clear success/failure logs."""
     from core import app
 
+    mrid = mail_kwargs.get("mrid")
     with app.app_context():
         try:
-            logging.info(f"Starting to send MR email for mrid: {kwargs.get('mrid')}")
-            mrsendMail(**kwargs)
-            logging.info(f"Successfully sent MR email for mrid: {kwargs.get('mrid')}")
+            logging.info(f"[MR Mail] Sending {label} for mrid={mrid}...")
+            sender_fn(**mail_kwargs)
+            logging.info(f"[MR Mail] SUCCESS: Sent {label} for mrid={mrid}")
         except Exception as e:
             logging.error(
-                f"Failed to send MR email in background for mrid: {kwargs.get('mrid')}. Error: {e}"
+                f"[MR Mail] FAILED: Could not send {label} for mrid={mrid}. Error: {e}",
+                exc_info=True,
             )
+
+
+def send_mr_email_in_background(**kwargs):
+    """Sends the MR creation email in a background thread."""
+    _run_mr_mail_task("MR creation email", mrsendMail, kwargs)
 
 
 def send_po_approval_email_in_background(**kwargs):
     """Sends the PO approval email in a background thread."""
-    with app.app_context():
-        try:
-            logging.info(
-                f"Starting to send PO approval email for mrid: {kwargs.get('mrid')}"
-            )
-            po_approval_mail(**kwargs)
-            logging.info(
-                f"Successfully sent PO approval email for mrid: {kwargs.get('mrid')}"
-            )
-        except Exception as e:
-            logging.error(
-                f"Failed to send PO approval email for mrid: {kwargs.get('mrid')}. Error: {e}"
-            )
+    _run_mr_mail_task("PO approval email", po_approval_mail, kwargs)
 
 
 def send_po_release_email_in_background(**kwargs):
     """Handles OneDrive upload, DB update, notifications, and cleanup in the background."""
-    with app.app_context():
-        try:
-            logging.info(
-                f"Starting to send PO Release email for mrid: {kwargs.get('mrid')}"
-            )
-            po_release_mail(**kwargs)
-            logging.info(
-                f"Successfully sent PO approval email for mrid: {kwargs.get('mrid')}"
-            )
-        except Exception as e:
-            logging.error(
-                f"Failed to send PO approval email for mrid: {kwargs.get('mrid')}. Error: {e}"
-            )
+    _run_mr_mail_task("PO Release email", po_release_mail, kwargs)
 
 
 def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
@@ -479,10 +462,13 @@ def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
                 items=items,
                 portal_url=portal_url,
             )
-            logging.info(f"Successfully sent high-value PO review email for MR #{mrid}")
+            logging.info(
+                f"[MR Mail] SUCCESS: Sent high-value PO review email for mrid={mrid}"
+            )
         except Exception as e:
             logging.error(
-                f"Failed to send high-value PO review email for MR #{mrid}. Error: {e}"
+                f"[MR Mail] FAILED: Could not send high-value PO review email for mrid={mrid}. Error: {e}",
+                exc_info=True,
             )
 
 
@@ -517,11 +503,12 @@ def send_vendor_coordinator_email_in_background(mrid):
                 creator_email=creator_email,
             )
             logging.info(
-                f"[CoordinatorEmail] ✅ Successfully sent assignment email to {coord.email} for MR #{mrid}"
+                f"[MR Mail] SUCCESS: Sent vendor coordinator email to {coord.email} for mrid={mrid}"
             )
         except Exception as e:
             logging.error(
-                f"[CoordinatorEmail] ❌ Failed to send vendor coordinator assignment email for MR #{mrid}: {e}"
+                f"[MR Mail] FAILED: Could not send vendor coordinator email for mrid={mrid}. Error: {e}",
+                exc_info=True,
             )
 
 
@@ -1262,12 +1249,22 @@ def create(user_id, user_role):
             "prRemarks": email_pr_remarks,
         }
 
-        # Start the email sending in background queue
-        _enqueue_mr_mail(send_mr_email_in_background, **email_args)
+        # Start the email sending in a background thread
+        thread = threading.Thread(
+            target=send_mr_email_in_background,
+            # args=(current_app),  # Pass the app context
+            kwargs=email_args,
+        )
+        thread.start()
+        # task_queue.enqueue(send_mr_email_in_background, **email_args)
 
         # Notify assigned Vendor Coordinator
         if vendor_coordinator_id:
-            _enqueue_mr_mail(send_vendor_coordinator_email_in_background, mrid)
+            coord_thread = threading.Thread(
+                target=send_vendor_coordinator_email_in_background,
+                args=(mrid,),
+            )
+            coord_thread.start()
 
         logging.info(
             f"Successfully created MR with ID: {mrid}. Email sending initiated in background."
@@ -1598,7 +1595,10 @@ def edit(user_id, user_role):
             try:
                 new_coord_id = int(mr_update_dict["vendor_coordinator"])
                 if new_coord_id != old_coord and not mr.po_number:
-                    _enqueue_mr_mail(send_vendor_coordinator_email_in_background, mrid)
+                    threading.Thread(
+                        target=send_vendor_coordinator_email_in_background,
+                        args=(mrid,),
+                    ).start()
             except Exception as mail_err:
                 logging.warning(
                     f"Failed to dispatch vendor coordinator email on edit: {mail_err}"
@@ -2247,11 +2247,11 @@ def po_review(user_id, user_role, mrid):
             and mr_db.total_amount >= 100000
             and mr_db.po_approved_date is None
         ):
-            _enqueue_mr_mail(
-                send_po_review_high_value_email_in_background,
-                mrid=mrid,
-                reviewer_id=user_id,
+            thread = threading.Thread(
+                target=send_po_review_high_value_email_in_background,
+                kwargs={"mrid": mrid, "reviewer_id": user_id},
             )
+            thread.start()
 
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
@@ -2389,7 +2389,11 @@ def po_approve(user_id, user_role, mrid):
             "mremail": User.get_by_id(mr_db.owner).email,
             "vendor_code": User.get_by_id(mr_db.vendor_code).name,
         }
-        _enqueue_mr_mail(send_po_approval_email_in_background, **email_args)
+        thread = threading.Thread(
+            target=send_po_approval_email_in_background,
+            kwargs=email_args,
+        )
+        thread.start()
 
         db.session.commit()
 
@@ -2949,7 +2953,10 @@ def po_upload(user_id, user_role, mrid):
             "quality_terms_link": approval_link,
         }
 
-        _enqueue_mr_mail(send_po_release_email_in_background, **email_args)
+        threading.Thread(
+            target=send_po_release_email_in_background,
+            kwargs=email_args,
+        ).start()
 
         # 4. Send WhatsApp notification
         if q_terms and approval_link:

@@ -1,4 +1,5 @@
-﻿import logging
+
+import logging
 import os
 import sys
 import urllib
@@ -89,8 +90,8 @@ if db_variant == "mssql":
 
 elif db_variant == "postgres":
     # PostgreSQL config
-    pg_user = os.getenv("PGUSER")
-    pg_pass = os.getenv("PGPASSWORD")
+    pg_user = urllib.parse.quote_plus(os.getenv("PGUSER") or "")
+    pg_pass = urllib.parse.quote_plus(os.getenv("PGPASSWORD") or "")
     pg_host = os.getenv("PGHOST")
     pg_db = os.getenv("PGDATABASE")
     pg_port = os.getenv("PGPORT", "5432")
@@ -137,9 +138,9 @@ except Exception as e:
     redis = None
     logging.error(f"Redis connection failed: {e}")
 
-task_queue = Queue("default", connection=redis) if redis is not None else None
+# task_queue = Queue("default", connection=redis)
 
-task_queue = Queue("default", connection=redis) if redis is not None else None
+# task_queue = Queue("default", connection=redis)
 
 # redis = redis.Redis.from_url(os.getenv("REDISURL"))
 # redis = redis.Redis(host='localhost', port=6379, decode_responses=True)
