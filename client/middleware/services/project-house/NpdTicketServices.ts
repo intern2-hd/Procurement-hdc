@@ -194,6 +194,13 @@ export class NpdTicketServices {
       designated_manager_id?: number;
       stage_order?: number;
       reference_images?: any[];
+      channel?: string | null;
+      collection_part?: string | null;
+      template_id?: number | null;
+      sync_to_template_id?: number | null;
+      linked_skus?: Array<{ product_id?: number | null; sku: string; name?: string; type?: string | null }>;
+      also_link_to_ticket_ids?: number[];
+      sync_linked_status?: boolean;
     }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -220,6 +227,10 @@ export class NpdTicketServices {
       task_type?: string;
       stage_order?: number;
       reference_images?: any[];
+      channel?: string | null;
+      collection_part?: string | null;
+      linked_skus?: Array<{ product_id?: number | null; sku: string; name?: string; type?: string | null }>;
+      sync_linked_status?: boolean;
     }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -228,6 +239,113 @@ export class NpdTicketServices {
       body: data,
       errors: {
         404: "Task not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static applyTaskTemplate(
+    ticketId: number,
+    data: {
+      template_id: number;
+      selected_item_ids?: string[];
+      deadline_mode?: "offset_from_today" | "offset_before_ticket" | "use_excel_dates";
+      override_channel?: string | null;
+      skip_duplicates?: boolean;
+      send_notifications?: boolean;
+    }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${ticketId}/apply-template`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket or Template not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static bulkCreateTasks(
+    ticketId: number,
+    data: {
+      tasks: Array<{
+        task_details: string;
+        task_type?: string;
+        owner_id: number;
+        deadline?: string;
+        days_offset?: number;
+        channel?: string | null;
+        collection_part?: string | null;
+        stage_order?: number;
+      }>;
+      also_save_to_template_id?: number | null;
+      create_new_template_name?: string | null;
+      new_template_channel?: string | null;
+      new_template_collection?: string | null;
+    }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${ticketId}/bulk-create`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static addTaskToTemplate(
+    taskId: number,
+    data: { template_id: number; days_offset?: number }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${taskId}/add-to-template`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Task or Template not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static linkTasksFromTicket(
+    ticketId: number,
+    data: {
+      source_ticket_id: number;
+      source_task_ids: number[];
+      link_mode: "sync" | "copy";
+      skip_duplicates?: boolean;
+    }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${ticketId}/link-from-ticket`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket or tasks not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static linkTaskToTickets(
+    taskId: number,
+    data: { target_ticket_ids: number[]; sync_status: boolean }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${taskId}/link-to-tickets`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Task or target tickets not found",
         500: "Internal server error",
       },
     });
@@ -472,6 +590,52 @@ export class NpdTicketServices {
       errors: {
         400: "Invalid input",
         404: "Product or Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static getActiveProductionTickets(params?: {
+    search?: string;
+    all_active?: boolean;
+  }): CancelablePromise<any> {
+    const query: Record<string, string> = {};
+    if (params?.search) query.search = params.search;
+    if (params?.all_active) query.all_active = "1";
+    const qs = new URLSearchParams(query).toString();
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/active-production-tickets${qs ? `?${qs}` : ""}`,
+      errors: {
+        403: "Unauthorized",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static pushSkusToProductionTicket(
+    npdTicketId: number,
+    data: {
+      mode: "add_to_existing" | "create_new";
+      skus: Array<{ sku_id: number; qty: number; uom?: string }>;
+      target_ticket_id?: number;
+      qty_mode?: "increment" | "set";
+      project_name?: string;
+      ticket_type?: string;
+      assigned_department?: string;
+      owner_id?: number;
+      deadline_date?: string;
+      location?: string;
+      remarks?: string;
+    }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/${npdTicketId}/push-skus-to-ticket`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket or SKU not found",
         500: "Internal server error",
       },
     });

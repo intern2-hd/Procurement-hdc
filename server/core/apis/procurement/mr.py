@@ -1249,12 +1249,22 @@ def create(user_id, user_role):
             "prRemarks": email_pr_remarks,
         }
 
-        # Start the email sending in background queue
-        _enqueue_mr_mail(send_mr_email_in_background, **email_args)
+        # Start the email sending in a background thread
+        thread = threading.Thread(
+            target=send_mr_email_in_background,
+            # args=(current_app),  # Pass the app context
+            kwargs=email_args,
+        )
+        thread.start()
+        # task_queue.enqueue(send_mr_email_in_background, **email_args)
 
         # Notify assigned Vendor Coordinator
         if vendor_coordinator_id:
-            _enqueue_mr_mail(send_vendor_coordinator_email_in_background, mrid)
+            coord_thread = threading.Thread(
+                target=send_vendor_coordinator_email_in_background,
+                args=(mrid,),
+            )
+            coord_thread.start()
 
         logging.info(
             f"Successfully created MR with ID: {mrid}. Email sending initiated in background."
@@ -1585,7 +1595,10 @@ def edit(user_id, user_role):
             try:
                 new_coord_id = int(mr_update_dict["vendor_coordinator"])
                 if new_coord_id != old_coord and not mr.po_number:
-                    _enqueue_mr_mail(send_vendor_coordinator_email_in_background, mrid)
+                    threading.Thread(
+                        target=send_vendor_coordinator_email_in_background,
+                        args=(mrid,),
+                    ).start()
             except Exception as mail_err:
                 logging.warning(
                     f"Failed to dispatch vendor coordinator email on edit: {mail_err}"
@@ -2234,11 +2247,11 @@ def po_review(user_id, user_role, mrid):
             and mr_db.total_amount >= 100000
             and mr_db.po_approved_date is None
         ):
-            _enqueue_mr_mail(
-                send_po_review_high_value_email_in_background,
-                mrid=mrid,
-                reviewer_id=user_id,
+            thread = threading.Thread(
+                target=send_po_review_high_value_email_in_background,
+                kwargs={"mrid": mrid, "reviewer_id": user_id},
             )
+            thread.start()
 
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
@@ -2376,7 +2389,11 @@ def po_approve(user_id, user_role, mrid):
             "mremail": User.get_by_id(mr_db.owner).email,
             "vendor_code": User.get_by_id(mr_db.vendor_code).name,
         }
-        _enqueue_mr_mail(send_po_approval_email_in_background, **email_args)
+        thread = threading.Thread(
+            target=send_po_approval_email_in_background,
+            kwargs=email_args,
+        )
+        thread.start()
 
         db.session.commit()
 
@@ -2936,7 +2953,10 @@ def po_upload(user_id, user_role, mrid):
             "quality_terms_link": approval_link,
         }
 
-        _enqueue_mr_mail(send_po_release_email_in_background, **email_args)
+        threading.Thread(
+            target=send_po_release_email_in_background,
+            kwargs=email_args,
+        ).start()
 
         # 4. Send WhatsApp notification
         if q_terms and approval_link:

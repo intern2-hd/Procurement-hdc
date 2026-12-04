@@ -256,6 +256,27 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
         return False
 
 
+def send_access_request_email(subject, recipients, body=None, html=None, sender=None):
+    """Send access-request notification email only to the specified recipients (no MAILPERMANENTRECIPIENT)."""
+    try:
+        mail = setup_mail()
+        recipient_list = recipients if isinstance(recipients, list) else [recipients]
+        msg = Message(subject=subject, recipients=recipient_list, sender=sender or None)
+
+        if body:
+            msg.body = body
+        if html:
+            msg.html = html
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+    except Exception as e:
+        print(f"Access request email sending failed: {e}")
+        return False
+
+
 def send_warehouse_email(subject, recipients, html=None, body=None, attachments=None):
     """
     Direct email sender for Warehouse module.
@@ -311,6 +332,27 @@ def send_email_ticket(subject, recipients, body=None, html=None, sender=None):
         return True
     except Exception as e:
         print(f"Email sending failed: {e}")
+        return False
+
+
+def send_access_request_email(subject, recipients, body=None, html=None, sender=None):
+    """Send access-request notification email only to the specified recipients (no MAILPERMANENTRECIPIENT)."""
+    try:
+        mail = setup_mail()
+        recipient_list = recipients if isinstance(recipients, list) else [recipients]
+        msg = Message(subject=subject, recipients=recipient_list, sender=sender or None)
+
+        if body:
+            msg.body = body
+        if html:
+            msg.html = html
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+    except Exception as e:
+        print(f"Access request email sending failed: {e}")
         return False
 
 

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -41,6 +42,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import SendSkusToProductionTicketModal, {
+  ProductionPushSkuItem,
+} from "@/components/project/SendSkusToProductionTicketModal";
 
 export interface SkuSupplyChainItem {
   product_id: number | null;
@@ -150,16 +154,29 @@ export interface SkuSupplyChainItem {
   packaging_materials?: SkuSupplyChainItem[];
 }
 
+export interface TaskSkuSelection {
+  product_id?: number | null;
+  sku: string;
+  name: string;
+  type?: string | null;
+}
+
 interface NpdSkuSupplyChainTrackerProps {
   ticketId: number;
   ticketName?: string;
+  ticketDeadline?: string | null;
+  ticketOwnerId?: number | null;
   className?: string;
+  onCreateTaskForSkus?: (skus: TaskSkuSelection[]) => void;
 }
 
 export default function NpdSkuSupplyChainTracker({
   ticketId,
   ticketName,
+  ticketDeadline,
+  ticketOwnerId,
   className = "",
+  onCreateTaskForSkus,
 }: NpdSkuSupplyChainTrackerProps) {
   const queryClient = useQueryClient();
 
@@ -175,6 +192,64 @@ export default function NpdSkuSupplyChainTracker({
   const [selectedProductId, setSelectedProductId] = useState("");
   const [linkBomComponents, setLinkBomComponents] = useState(true);
   const [isSubmittingLink, setIsSubmittingLink] = useState(false);
+
+  // Multi-select SKUs to create NPD task or send to Production/Inventory ticket
+  const [selectedSkusForTask, setSelectedSkusForTask] = useState<TaskSkuSelection[]>([]);
+  const [prodPushSkus, setProdPushSkus] = useState<ProductionPushSkuItem[] | null>(null);
+  const [prodPushMode, setProdPushMode] = useState<"add_to_existing" | "create_new">("add_to_existing");
+
+  const openPushToProductionModal = (
+    items: Array<{ product_id?: number | null; sku: string; name?: string; uom?: string; bom_qty?: number }>,
+    mode: "add_to_existing" | "create_new" = "add_to_existing"
+  ) => {
+    const valid = items
+      .filter((i) => Number(i.product_id) > 0)
+      .map((i) => ({
+        product_id: Number(i.product_id),
+        sku: i.sku,
+        name: i.name || "",
+        uom: i.uom || "PCS",
+        qty: i.bom_qty && i.bom_qty >= 1 ? Math.ceil(i.bom_qty) : 1,
+      }));
+    if (valid.length === 0) {
+      toast.error("Only Product Master SKUs (with a linked Product ID) can be added to a Production/Inventory ticket.");
+      return;
+    }
+    setProdPushMode(mode);
+    setProdPushSkus(valid);
+  };
+
+  const isSkuSelectedForTask = (skuCode: string) =>
+    selectedSkusForTask.some((s) => s.sku === skuCode);
+
+  const toggleSelectSkuForTask = (item: {
+    product_id?: number | null;
+    sku: string;
+    name?: string;
+    type?: string | null;
+  }) => {
+    const code = String(item.sku || "").trim();
+    if (!code) return;
+    setSelectedSkusForTask((prev) => {
+      if (prev.some((s) => s.sku === code)) {
+        return prev.filter((s) => s.sku !== code);
+      }
+      return [
+        ...prev,
+        {
+          product_id: item.product_id ?? null,
+          sku: code,
+          name: item.name || "",
+          type: item.type || null,
+        },
+      ];
+    });
+  };
+
+  const handleTriggerCreateTaskForSelected = () => {
+    if (!onCreateTaskForSkus || selectedSkusForTask.length === 0) return;
+    onCreateTaskForSkus(selectedSkusForTask);
+  };
 
   // Fetch supply chain status for linked SKUs
   const {
@@ -512,6 +587,97 @@ export default function NpdSkuSupplyChainTracker({
     );
   };
 
+  // Shared Production / Inventory Tickets cell renderer with live status badges + quick add button
+  const renderProductionTicketsCell = (item: SkuSupplyChainItem, compact = false) => {
+    const tks = Array.isArray(item.production_tickets) ? item.production_tickets : [];
+    const preview = compact ? tks.slice(0, 1) : tks.slice(0, 2);
+
+    const getStatusClasses = (st: string) => {
+      const s = (st || "").toLowerCase();
+      if (s === "completed") {
+        return "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800";
+      }
+      if (s.includes("progress")) {
+        return "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800";
+      }
+      if (s.includes("overdue") || s.includes("delay") || s === "cancelled") {
+        return "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800";
+      }
+      return "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800";
+    };
+
+    return (
+      <div className="space-y-1.5">
+        {preview.length > 0 ? (
+          <>
+            {preview.map((tk) => (
+              <div key={tk.ticket_id} className="space-y-0.5">
+                <div className="flex items-center gap-1 flex-wrap">
+                  <Link
+                    href={`/project-house/Tickets/${tk.ticket_id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-black text-xs text-amber-900 dark:text-amber-300 hover:underline"
+                    title={`Open ${tk.project_name} (#${tk.ticket_id})`}
+                  >
+                    <Factory size={compact ? 11 : 13} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                    Ticket #{tk.ticket_id}
+                  </Link>
+                  <span className="text-[10px] font-bold text-gray-500">
+                    ({tk.allocated_qty || 0} {item.uom})
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 flex-wrap">
+                  <span
+                    className={`inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-md border ${getStatusClasses(
+                      tk.status
+                    )}`}
+                  >
+                    {tk.ticket_type || "Prod"} &bull; {tk.status}
+                  </span>
+                  {tk.completion_qty > 0 && (
+                    <span className="text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
+                      Done: {tk.completion_qty}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+            {tks.length > preview.length && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDetailItem(item);
+                  setActiveDetailTab("production");
+                }}
+                className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
+              >
+                +{tks.length - preview.length} more ticket(s)
+              </button>
+            )}
+          </>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-gray-400">
+            <span className="w-1.5 h-1.5 rounded-full bg-gray-300 dark:bg-gray-600" />
+            No Ticket
+          </span>
+        )}
+        {item.product_id && (
+          <div>
+            <button
+              type="button"
+              onClick={() => openPushToProductionModal([item], "add_to_existing")}
+              className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 dark:text-amber-300 hover:text-amber-900 bg-amber-50/80 dark:bg-amber-950/30 hover:bg-amber-100 border border-amber-200/80 dark:border-amber-800 px-1.5 py-0.5 rounded-md transition-colors cursor-pointer"
+              title={`Add ${item.sku} to active Production ticket or create new Inventory ticket`}
+            >
+              <Plus size={10} /> Prod / Inv
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const getPoStatusBadgeClass = (st?: string) => {
     const s = (st || "").toLowerCase();
     if (s.includes("complet") || s.includes("inward received")) {
@@ -824,10 +990,65 @@ export default function NpdSkuSupplyChainTracker({
             </button>
           )}
 
+          {selectedSkusForTask.length > 0 && (
+            <div className="flex items-center gap-1.5 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1 rounded-lg flex-wrap">
+              {onCreateTaskForSkus && (
+                <button
+                  type="button"
+                  onClick={handleTriggerCreateTaskForSelected}
+                  className="flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:text-emerald-800 cursor-pointer"
+                  title="Create a new NPD Task linked to the selected SKUs"
+                >
+                  <Plus size={13} />
+                  Task ({selectedSkusForTask.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openPushToProductionModal(selectedSkusForTask, "add_to_existing")}
+                className="flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300 hover:text-amber-900 bg-amber-100/70 dark:bg-amber-900/40 px-2 py-0.5 rounded-md cursor-pointer"
+                title="Add selected SKUs to an active Production ticket or create a Production-Inventory ticket"
+              >
+                <Factory size={12} />
+                Prod / Inv ({selectedSkusForTask.filter((s) => Number(s.product_id) > 0).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedSkusForTask([])}
+                className="text-[10px] font-semibold text-gray-500 hover:text-rose-600 px-1 cursor-pointer"
+                title="Clear SKU selection"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+
+          <Link
+            href={`/product-master/product-type?type_id=7&npd_ticket_id=${ticketId}&create=1`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 rounded-lg text-xs font-bold transition-all shadow-2xs shrink-0"
+            title="Open Create Sample SKU page (Product Type: Sample) linked to this NPD Ticket"
+          >
+            <Plus size={13} /> Sample SKU
+            <ExternalLink size={11} className="opacity-70" />
+          </Link>
+
+          <Link
+            href={`/product-master/product-type?type_id=3&npd_ticket_id=${ticketId}&create=1`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-800 dark:text-purple-300 border border-purple-200 dark:border-purple-800 rounded-lg text-xs font-bold transition-all shadow-2xs shrink-0"
+            title="Open Create Customisation SKU page (Product Type: Customisation) linked to this NPD Ticket"
+          >
+            <Plus size={13} /> Customisation SKU
+            <ExternalLink size={11} className="opacity-70" />
+          </Link>
+
           <button
             type="button"
             onClick={() => setIsLinkSkuOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer ml-auto sm:ml-2 shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-xs cursor-pointer shrink-0"
             title="Link an existing finished good SKU or BOM component to this NPD Ticket"
           >
             <Plus size={13} /> + Link SKU to Ticket
@@ -947,7 +1168,23 @@ export default function NpdSkuSupplyChainTracker({
 
                         {/* SKU Code & Details */}
                         <td className="px-4 py-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-start gap-2.5">
+                            {onCreateTaskForSkus && (
+                              <input
+                                type="checkbox"
+                                checked={isSkuSelectedForTask(parent.sku)}
+                                onChange={() =>
+                                  toggleSelectSkuForTask({
+                                    product_id: parent.product_id,
+                                    sku: parent.sku,
+                                    name: parent.name,
+                                    type: parent.type || "FG",
+                                  })
+                                }
+                                title={`Select ${parent.sku} to create an NPD Task`}
+                                className="mt-1 h-4 w-4 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                              />
+                            )}
                             <div>
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="font-black text-sm text-indigo-900 dark:text-indigo-300 tracking-tight">
@@ -1052,29 +1289,31 @@ export default function NpdSkuSupplyChainTracker({
 
                         {/* Production / Inventory Tickets */}
                         <td className="px-4 py-4">
-                          {parent.has_production_ticket && parent.production_tickets.length > 0 ? (
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-1.5">
-                                <Factory size={13} className="text-amber-600 dark:text-amber-400" />
-                                <span className="font-black text-xs text-amber-900 dark:text-amber-300">
-                                  Ticket #{parent.latest_production_ticket_id}
-                                </span>
-                              </div>
-                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300">
-                                {parent.latest_production_type || "Production"} &bull; {parent.latest_production_status}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-400">
-                              <span className="w-1.5 h-1.5 rounded-full bg-gray-300 dark:bg-gray-600" />
-                              No Ticket
-                            </span>
-                          )}
+                          {renderProductionTicketsCell(parent, false)}
                         </td>
 
                         {/* Action Details & Unlink */}
                         <td className="px-4 py-4 text-right pr-5">
                           <div className="flex items-center justify-end gap-1.5">
+                            {onCreateTaskForSkus && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onCreateTaskForSkus([
+                                    {
+                                      product_id: parent.product_id,
+                                      sku: parent.sku,
+                                      name: parent.name,
+                                      type: parent.type || "FG",
+                                    },
+                                  ])
+                                }
+                                className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 transition-all font-bold text-xs inline-flex items-center gap-1 shadow-2xs cursor-pointer"
+                                title={`Create Task for ${parent.sku}`}
+                              >
+                                <Plus size={13} /> Task
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -1128,7 +1367,23 @@ export default function NpdSkuSupplyChainTracker({
 
                                 {/* Component SKU & Type */}
                                 <td className="px-4 py-3.5 pl-6">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-start gap-2">
+                                    {onCreateTaskForSkus && (
+                                      <input
+                                        type="checkbox"
+                                        checked={isSkuSelectedForTask(comp.sku)}
+                                        onChange={() =>
+                                          toggleSelectSkuForTask({
+                                            product_id: comp.product_id,
+                                            sku: comp.sku,
+                                            name: comp.name,
+                                            type: comp.type || "component",
+                                          })
+                                        }
+                                        title={`Select ${comp.sku} to create an NPD Task`}
+                                        className="mt-0.5 h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                                      />
+                                    )}
                                     <div>
                                       <div className="flex items-center gap-1.5 flex-wrap">
                                         <span className="font-bold text-xs text-gray-900 dark:text-white">
@@ -1214,33 +1469,43 @@ export default function NpdSkuSupplyChainTracker({
 
                                 {/* Production / Inv Tickets */}
                                 <td className="px-4 py-3.5">
-                                  {comp.has_production_ticket && comp.production_tickets.length > 0 ? (
-                                    <div className="space-y-0.5">
-                                      <span className="font-bold text-xs text-amber-700 dark:text-amber-300 block">
-                                        #{comp.latest_production_ticket_id} ({comp.latest_production_type})
-                                      </span>
-                                      <span className="text-[10px] text-gray-500">
-                                        {comp.latest_production_status}
-                                      </span>
-                                    </div>
-                                  ) : (
-                                    <span className="text-[10px] text-gray-400">No Ticket</span>
-                                  )}
+                                  {renderProductionTicketsCell(comp, true)}
                                 </td>
 
                                 {/* Details Button */}
                                 <td className="px-4 py-3.5 text-right pr-5">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedDetailItem(comp);
-                                      setActiveDetailTab("procurement");
-                                    }}
-                                    className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-gray-200/60 dark:hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
-                                    title="View Component Breakdown"
-                                  >
-                                    <Eye size={13} />
-                                  </button>
+                                  <div className="flex items-center justify-end gap-1">
+                                    {onCreateTaskForSkus && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onCreateTaskForSkus([
+                                            {
+                                              product_id: comp.product_id,
+                                              sku: comp.sku,
+                                              name: comp.name,
+                                              type: comp.type || "component",
+                                            },
+                                          ])
+                                        }
+                                        className="px-2 py-1 text-[11px] font-bold rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition-colors cursor-pointer inline-flex items-center gap-0.5"
+                                        title={`Create Task for ${comp.sku}`}
+                                      >
+                                        <Plus size={11} /> Task
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedDetailItem(comp);
+                                        setActiveDetailTab("procurement");
+                                      }}
+                                      className="p-1.5 text-gray-500 hover:text-indigo-600 hover:bg-gray-200/60 dark:hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
+                                      title="View Component Breakdown"
+                                    >
+                                      <Eye size={13} />
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
 
@@ -1262,18 +1527,36 @@ export default function NpdSkuSupplyChainTracker({
 
                                     {/* Raw Material SKU & Name */}
                                     <td className="px-4 py-3 pl-10">
-                                      <div className="space-y-0.5">
-                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                          <span className="font-extrabold text-xs text-indigo-950 dark:text-indigo-200">
-                                            {sub.sku}
-                                          </span>
-                                          <span className="text-[8px] font-black px-1.5 py-0.2 rounded uppercase bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                                            RAW MATERIAL
-                                          </span>
+                                      <div className="flex items-start gap-2">
+                                        {onCreateTaskForSkus && (
+                                          <input
+                                            type="checkbox"
+                                            checked={isSkuSelectedForTask(sub.sku)}
+                                            onChange={() =>
+                                              toggleSelectSkuForTask({
+                                                product_id: sub.product_id,
+                                                sku: sub.sku,
+                                                name: sub.name,
+                                                type: sub.type || "raw_material",
+                                              })
+                                            }
+                                            title={`Select ${sub.sku} to create an NPD Task`}
+                                            className="mt-0.5 h-3.5 w-3.5 rounded border-emerald-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                                          />
+                                        )}
+                                        <div className="space-y-0.5">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="font-extrabold text-xs text-indigo-950 dark:text-indigo-200">
+                                              {sub.sku}
+                                            </span>
+                                            <span className="text-[8px] font-black px-1.5 py-0.2 rounded uppercase bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                              RAW MATERIAL
+                                            </span>
+                                          </div>
+                                          <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate max-w-sm">
+                                            {sub.name}
+                                          </p>
                                         </div>
-                                        <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate max-w-sm">
-                                          {sub.name}
-                                        </p>
                                       </div>
                                     </td>
 
@@ -1341,28 +1624,43 @@ export default function NpdSkuSupplyChainTracker({
 
                                     {/* Production Tickets */}
                                     <td className="px-4 py-3">
-                                      {sub.has_production_ticket && sub.production_tickets.length > 0 ? (
-                                        <span className="text-xs font-bold text-amber-600">
-                                          #{sub.latest_production_ticket_id}
-                                        </span>
-                                      ) : (
-                                        <span className="text-[10px] text-gray-400">No Ticket</span>
-                                      )}
+                                      {renderProductionTicketsCell(sub, true)}
                                     </td>
 
                                     {/* Details Button */}
                                     <td className="px-4 py-3 text-right pr-5">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSelectedDetailItem(sub);
-                                          setActiveDetailTab("procurement");
-                                        }}
-                                        className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-white dark:hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
-                                        title="View Raw Material Breakdown"
-                                      >
-                                        <Eye size={13} />
-                                      </button>
+                                      <div className="flex items-center justify-end gap-1">
+                                        {onCreateTaskForSkus && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              onCreateTaskForSkus([
+                                                {
+                                                  product_id: sub.product_id,
+                                                  sku: sub.sku,
+                                                  name: sub.name,
+                                                  type: sub.type || "raw_material",
+                                                },
+                                              ])
+                                            }
+                                            className="px-1.5 py-1 text-[10px] font-bold rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition-colors cursor-pointer inline-flex items-center gap-0.5"
+                                            title={`Create Task for ${sub.sku}`}
+                                          >
+                                            <Plus size={10} /> Task
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedDetailItem(sub);
+                                            setActiveDetailTab("procurement");
+                                          }}
+                                          className="p-1.5 text-gray-400 hover:text-indigo-600 hover:bg-white dark:hover:bg-gray-800 rounded-lg transition-colors cursor-pointer"
+                                          title="View Raw Material Breakdown"
+                                        >
+                                          <Eye size={13} />
+                                        </button>
+                                      </div>
                                     </td>
                                   </tr>
                                 ))}
@@ -1422,22 +1720,42 @@ export default function NpdSkuSupplyChainTracker({
                     >
                       {/* SKU & Name */}
                       <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-black text-xs text-amber-950 dark:text-amber-200">
-                            {pk.sku}
-                          </span>
-                          <span className="text-[9px] font-black px-1.5 py-0.2 rounded uppercase bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                            {pk.is_costing_only ? "COSTING PKG" : "PACKAGING"}
-                          </span>
-                          {pk.channel && (
-                            <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
-                              {pk.channel}
-                            </span>
+                        <div className="flex items-start gap-2">
+                          {onCreateTaskForSkus && (
+                            <input
+                              type="checkbox"
+                              checked={isSkuSelectedForTask(pk.sku)}
+                              onChange={() =>
+                                toggleSelectSkuForTask({
+                                  product_id: pk.product_id,
+                                  sku: pk.sku,
+                                  name: pk.name,
+                                  type: pk.type || "packaging",
+                                })
+                              }
+                              title={`Select ${pk.sku} to create an NPD Task`}
+                              className="mt-0.5 h-3.5 w-3.5 rounded border-amber-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                            />
                           )}
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-black text-xs text-amber-950 dark:text-amber-200">
+                                {pk.sku}
+                              </span>
+                              <span className="text-[9px] font-black px-1.5 py-0.2 rounded uppercase bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                {pk.is_costing_only ? "COSTING PKG" : "PACKAGING"}
+                              </span>
+                              {pk.channel && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                                  {pk.channel}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] font-medium text-gray-600 dark:text-gray-300 mt-0.5">
+                              {pk.name}
+                            </p>
+                          </div>
                         </div>
-                        <p className="text-[11px] font-medium text-gray-600 dark:text-gray-300 mt-0.5">
-                          {pk.name}
-                        </p>
                       </td>
 
                       {/* Linked Parent / Source */}
@@ -1524,21 +1842,31 @@ export default function NpdSkuSupplyChainTracker({
 
                       {/* Production / Inv Tickets */}
                       <td className="px-4 py-3.5">
-                        {pk.has_production_ticket && pk.production_tickets.length > 0 ? (
-                          <div className="space-y-0.5">
-                            <span className="font-bold text-xs text-amber-700 dark:text-amber-300 block">
-                              #{pk.latest_production_ticket_id} ({pk.latest_production_type})
-                            </span>
-                            <span className="text-[10px] text-gray-500">{pk.latest_production_status}</span>
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-gray-400">No Ticket</span>
-                        )}
+                        {renderProductionTicketsCell(pk, true)}
                       </td>
 
                       {/* Actions */}
                       <td className="px-4 py-3.5 text-right pr-5">
                         <div className="flex items-center justify-end gap-1">
+                          {onCreateTaskForSkus && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onCreateTaskForSkus([
+                                  {
+                                    product_id: pk.product_id,
+                                    sku: pk.sku,
+                                    name: pk.name,
+                                    type: pk.type || "packaging",
+                                  },
+                                ])
+                              }
+                              className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 transition-all font-bold text-xs inline-flex items-center gap-1 cursor-pointer"
+                              title={`Create Task for ${pk.sku}`}
+                            >
+                              <Plus size={12} /> Task
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -1980,10 +2308,21 @@ export default function NpdSkuSupplyChainTracker({
                 )}
 
                 {activeDetailTab === "production" && (
-                  <div>
-                    <h4 className="text-xs font-black uppercase text-gray-500 tracking-wider mb-2 flex items-center gap-1.5">
-                      <Factory size={13} className="text-amber-600" /> Production &amp; Inventory Tickets
-                    </h4>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-black uppercase text-gray-500 tracking-wider flex items-center gap-1.5">
+                        <Factory size={13} className="text-amber-600" /> Production &amp; Inventory Tickets
+                      </h4>
+                      {selectedDetailItem.product_id && (
+                        <button
+                          type="button"
+                          onClick={() => openPushToProductionModal([selectedDetailItem], "add_to_existing")}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <Plus size={12} /> Add to Active / Create Ticket
+                        </button>
+                      )}
+                    </div>
                     {selectedDetailItem.production_tickets.length > 0 ? (
                       <div className="space-y-2">
                         {selectedDetailItem.production_tickets.map((tk) => (
@@ -1991,18 +2330,25 @@ export default function NpdSkuSupplyChainTracker({
                             key={tk.ticket_id}
                             className="p-3 bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700/60 rounded-xl space-y-1.5"
                           >
-                            <div className="flex items-center justify-between">
-                              <span className="font-black text-xs text-amber-900 dark:text-amber-300">
+                            <div className="flex items-center justify-between gap-2">
+                              <Link
+                                href={`/project-house/Tickets/${tk.ticket_id}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-black text-xs text-amber-900 dark:text-amber-300 hover:underline inline-flex items-center gap-1"
+                              >
                                 Ticket #{tk.ticket_id} &bull; {tk.project_name}
-                              </span>
+                                <ExternalLink size={11} className="opacity-70" />
+                              </Link>
                               <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 {tk.status}
                               </span>
                             </div>
-                            <div className="flex items-center gap-3 text-[11px] text-gray-500">
+                            <div className="flex items-center gap-3 text-[11px] text-gray-500 flex-wrap">
                               <span>Type: <strong className="text-gray-700 dark:text-gray-300">{tk.ticket_type}</strong></span>
                               <span>Dept: <strong className="text-gray-700 dark:text-gray-300">{tk.assigned_department}</strong></span>
-                              <span>Target Qty: <strong>{tk.allocated_qty}</strong></span>
+                              <span>Target Qty: <strong>{tk.allocated_qty} {selectedDetailItem.uom}</strong></span>
+                              <span>Completed: <strong>{tk.completion_qty || 0} {selectedDetailItem.uom}</strong></span>
                               <span>Deadline: <strong>{tk.deadline_date || "N/A"}</strong></span>
                             </div>
                           </div>
@@ -2052,6 +2398,26 @@ export default function NpdSkuSupplyChainTracker({
           )}
         </DialogContent>
       </Dialog>
+
+      {/* ── SEND LINKED SKU(S) TO PRODUCTION / INVENTORY TICKET MODAL ── */}
+      <SendSkusToProductionTicketModal
+        open={Boolean(prodPushSkus && prodPushSkus.length > 0)}
+        onOpenChange={(val) => {
+          if (!val) setProdPushSkus(null);
+        }}
+        npdTicketId={ticketId}
+        npdTicketName={ticketName}
+        defaultDeadline={ticketDeadline}
+        defaultOwnerId={ticketOwnerId}
+        initialSkus={prodPushSkus || []}
+        initialMode={prodPushMode}
+        onCompleted={() => {
+          setProdPushSkus(null);
+          setSelectedSkusForTask([]);
+          refetch();
+          queryClient.invalidateQueries({ queryKey: ["npd-active-production-tickets"] });
+        }}
+      />
     </div>
   );
 }

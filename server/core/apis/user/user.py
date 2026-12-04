@@ -1,4 +1,4 @@
-﻿import logging
+import logging
 import hmac
 import json
 import os
@@ -17,7 +17,7 @@ from core.libs.entra_auth import (
 from core import app, db, redis, cache
 from core.apis.user import role
 from core.libs.exceptions import HDCoError
-from core.libs.helpers import generate_otp, send_email
+from core.libs.helpers import generate_otp, send_access_request_email, send_email
 from core.libs import helpers
 from core.libs.jwt import check_jwt, create_jwt
 from core.libs.response import APIResponse
@@ -295,7 +295,7 @@ def microsoft_callback():
                             new_access_request.display_name or "Unknown user"
                         )
                         requester_email = escape(new_access_request.email)
-                        sent = send_email(
+                        sent = send_access_request_email(
                             subject="New Procure access request",
                             recipients=admin_emails,
                             html=(

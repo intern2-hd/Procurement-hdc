@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { AmazonFbaServices } from "@/middleware/services/project-house/AmazonServices";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import AmazonPrintLabelDialog from "@/components/ui/amazonPrintLabel";
 import { toast } from "sonner";
 import {
@@ -16,6 +20,9 @@ import {
   FileSpreadsheet,
   AlertCircle,
   Calendar,
+  MapPin,
+  Save,
+  RotateCcw,
 } from "lucide-react";
 import AmazonFbaCheckList from "./AmazonFbaCheckList";
 
@@ -36,8 +43,19 @@ export default function AmazonFBASection({
   const [uploadingBoxPdf, setUploadingBoxPdf] = useState(false);
   const [uploadingLabelPdf, setUploadingLabelPdf] = useState(false);
   const [generatingExcel, setGeneratingExcel] = useState(false);
+  const [deletingExcel, setDeletingExcel] = useState(false);
   const [deletingPo, setDeletingPo] = useState(false);
   const [excelError, setExcelError] = useState<string | null>(null);
+
+  // Self-shipment & editable shipping details state
+  const [isSelfShipment, setIsSelfShipment] = useState(false);
+  const [showShippingEditor, setShowShippingEditor] = useState(false);
+  const [shipAddress, setShipAddress] = useState("");
+  const [shipCity, setShipCity] = useState("");
+  const [shipState, setShipState] = useState("");
+  const [shipPincode, setShipPincode] = useState("");
+  const [gstNo, setGstNo] = useState("");
+  const [savingShipping, setSavingShipping] = useState(false);
 
   // -------------------------------------------------------------
   // Load All Amazon FBA files for this ticket
@@ -72,6 +90,30 @@ export default function AmazonFBASection({
   }, [ticketId]);
 
   const activeFile = files.find((f: any) => f.file_id === selectedFileId) || files[0] || null;
+
+  useEffect(() => {
+    if (!activeFile) return;
+    setShipAddress(activeFile.ship_address || "");
+    setShipCity(activeFile.ship_city || "");
+    setShipState(activeFile.ship_state || "");
+    setShipPincode(activeFile.ship_pincode || "");
+    setGstNo(activeFile.gst_no || "");
+    const selfShipDefault =
+      !activeFile.uploaded_pdf_url &&
+      Boolean(activeFile.has_item_shipping || activeFile.generated_excel_url);
+    setIsSelfShipment(selfShipDefault);
+    setShowShippingEditor(selfShipDefault);
+  }, [
+    activeFile?.file_id,
+    activeFile?.ship_address,
+    activeFile?.ship_city,
+    activeFile?.ship_state,
+    activeFile?.ship_pincode,
+    activeFile?.gst_no,
+    activeFile?.uploaded_pdf_url,
+    activeFile?.has_item_shipping,
+    activeFile?.generated_excel_url,
+  ]);
 
   // -------------------------------------------------------------
   // Upload Amazon Excel (Initial or New PO)
@@ -180,6 +222,64 @@ export default function AmazonFBASection({
   };
 
   // -------------------------------------------------------------
+  // Save Shipping Address / Pincode Details
+  // -------------------------------------------------------------
+  const handleSaveShippingDetails = async () => {
+    if (!activeFile?.file_id) return;
+    const trimmedPin = shipPincode.trim();
+    if (trimmedPin && !/^\d{6}$/.test(trimmedPin)) {
+      toast.error("Ship Pincode must be a valid 6-digit number.");
+      return;
+    }
+
+    setSavingShipping(true);
+    try {
+      await AmazonFbaServices.updateShippingDetails(String(activeFile.file_id), {
+        ship_address: shipAddress.trim(),
+        ship_city: shipCity.trim(),
+        ship_state: shipState.trim(),
+        ship_pincode: trimmedPin,
+        gst_no: gstNo.trim(),
+      });
+      toast.success("Shipping details updated successfully");
+      setExcelError(null);
+      await loadAmazonFiles(activeFile.file_id);
+    } catch (error: any) {
+      console.error("Failed to update shipping details:", error);
+      toast.error(error?.body?.message || error?.message || "Failed to update shipping details");
+    } finally {
+      setSavingShipping(false);
+    }
+  };
+
+  // -------------------------------------------------------------
+  // Delete Generated Amazon Excel (Reset for Regeneration)
+  // -------------------------------------------------------------
+  const handleDeleteGeneratedExcel = async () => {
+    if (!activeFile?.file_id) return;
+    if (
+      !window.confirm(
+        "Delete the generated Amazon Excel so you can regenerate it with updated details?"
+      )
+    ) {
+      return;
+    }
+
+    setDeletingExcel(true);
+    try {
+      await AmazonFbaServices.deleteGeneratedExcel(String(activeFile.file_id));
+      toast.success("Generated Excel cleared. You can now regenerate it.");
+      setExcelError(null);
+      await loadAmazonFiles(activeFile.file_id);
+    } catch (error: any) {
+      console.error("Delete generated Excel error:", error);
+      toast.error(error?.body?.message || error?.message || "Failed to delete generated Excel");
+    } finally {
+      setDeletingExcel(false);
+    }
+  };
+
+  // -------------------------------------------------------------
   // Generate Amazon Excel
   // -------------------------------------------------------------
   const handleGenerateAmazonExcel = async () => {
@@ -188,7 +288,10 @@ export default function AmazonFBASection({
     setGeneratingExcel(true);
     setExcelError(null);
     try {
-      await AmazonFbaServices.generateAmazonExcel(String(activeFile.file_id));
+      await AmazonFbaServices.generateAmazonExcel(
+        String(activeFile.file_id),
+        isSelfShipment
+      );
       toast.success("Amazon Excel Generated successfully");
       await loadAmazonFiles(activeFile.file_id);
     } catch (error: any) {
@@ -499,17 +602,140 @@ export default function AmazonFBASection({
                 />
               </div>
 
+              {/* SELF-SHIPMENT & SHIPPING DETAILS EDITOR */}
+              <div className="p-4 border bg-white dark:bg-gray-800 rounded-xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id={`self-shipment-${activeFile.file_id}`}
+                        checked={isSelfShipment}
+                        disabled={activeFile.ticket_status === "Closed"}
+                        onCheckedChange={(checked) => {
+                          const val = Boolean(checked);
+                          setIsSelfShipment(val);
+                          if (val) setShowShippingEditor(true);
+                        }}
+                      />
+                      <Label
+                        htmlFor={`self-shipment-${activeFile.file_id}`}
+                        className="text-xs font-semibold cursor-pointer"
+                      >
+                        Self Shipment (No Delivery Challan)
+                      </Label>
+                    </div>
+                    {activeFile.ship_pincode && (
+                      <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
+                        {activeFile.ship_city || "City?"} • {activeFile.ship_state || "State?"} •{" "}
+                        {activeFile.ship_pincode}
+                      </span>
+                    )}
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowShippingEditor((prev) => !prev)}
+                    className="text-xs"
+                  >
+                    <MapPin className="w-3.5 h-3.5 mr-1.5" />
+                    {showShippingEditor ? "Hide Shipping Details" : "Edit Shipping / Pincode"}
+                  </Button>
+                </div>
+
+                {showShippingEditor && (
+                  <div className="pt-3 border-t dark:border-gray-700 space-y-3">
+                    <p className="text-[11px] text-gray-500">
+                      Address, City, and State are pre-filled from the ticket when available. Update or add Pincode / GST here and save before generating Excel.
+                    </p>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-medium">Ship Address</Label>
+                      <Textarea
+                        value={shipAddress}
+                        onChange={(e) => setShipAddress(e.target.value)}
+                        disabled={activeFile.ticket_status === "Closed" || savingShipping}
+                        placeholder="e.g. Amazon Seller Services Private Limited, Royal Warehousing..."
+                        rows={2}
+                        className="text-xs"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">Ship City</Label>
+                        <Input
+                          value={shipCity}
+                          onChange={(e) => setShipCity(e.target.value)}
+                          disabled={activeFile.ticket_status === "Closed" || savingShipping}
+                          placeholder="e.g. Bhiwandi"
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">Ship State</Label>
+                        <Input
+                          value={shipState}
+                          onChange={(e) => setShipState(e.target.value)}
+                          disabled={activeFile.ticket_status === "Closed" || savingShipping}
+                          placeholder="e.g. MAHARASHTRA"
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">Ship Pincode</Label>
+                        <Input
+                          value={shipPincode}
+                          onChange={(e) => setShipPincode(e.target.value)}
+                          disabled={activeFile.ticket_status === "Closed" || savingShipping}
+                          placeholder="6-digit pincode"
+                          maxLength={6}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">GST No (Optional)</Label>
+                        <Input
+                          value={gstNo}
+                          onChange={(e) => setGstNo(e.target.value)}
+                          disabled={activeFile.ticket_status === "Closed" || savingShipping}
+                          placeholder="e.g. 27AAGCH4798B1ZE"
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                    </div>
+                    {activeFile.ticket_status !== "Closed" && (
+                      <div className="flex justify-end">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={handleSaveShippingDetails}
+                          disabled={savingShipping}
+                          className="bg-slate-900 hover:bg-slate-800 text-white text-xs"
+                        >
+                          {savingShipping ? (
+                            <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                          ) : (
+                            <Save className="w-3.5 h-3.5 mr-1.5" />
+                          )}
+                          Save Shipping Details
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* GENERATE / DOWNLOAD AMAZON EXCEL */}
-              {activeFile.uploaded_pdf_url && (
+              {(activeFile.uploaded_pdf_url || isSelfShipment || activeFile.generated_excel_url) && (
                 <div className="p-4 border bg-white dark:bg-gray-800 rounded-xl space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <h4 className="font-semibold text-sm">Vinculum Amazon Processed Excel</h4>
                       <p className="text-xs text-gray-500">
-                        Generate the formatted export Excel with Challan metadata and order details.
+                        Generate the formatted export Excel with Challan or Self-Shipment metadata and order details.
                       </p>
                     </div>
-                    <div>
+                    <div className="flex items-center gap-2">
                       {!activeFile.generated_excel_url ? (
                         <Button
                           onClick={handleGenerateAmazonExcel}
@@ -523,11 +749,31 @@ export default function AmazonFBASection({
                           Generate Amazon Excel
                         </Button>
                       ) : (
-                        <Button asChild variant="outline" size="sm" className="border-orange-500 text-orange-600">
-                          <a href={activeFile.generated_excel_url} target="_blank" rel="noreferrer">
-                            Download Amazon Excel
-                          </a>
-                        </Button>
+                        <>
+                          <Button asChild variant="outline" size="sm" className="border-orange-500 text-orange-600">
+                            <a href={activeFile.generated_excel_url} target="_blank" rel="noreferrer">
+                              Download Amazon Excel
+                            </a>
+                          </Button>
+                          {activeFile.ticket_status !== "Closed" && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={handleDeleteGeneratedExcel}
+                              disabled={deletingExcel}
+                              className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40"
+                              title="Delete generated Excel so you can regenerate it"
+                            >
+                              {deletingExcel ? (
+                                <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
+                              ) : (
+                                <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                              )}
+                              Delete &amp; Regenerate
+                            </Button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>

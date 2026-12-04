@@ -456,6 +456,17 @@ def _batch_serialize_plans(plans: list) -> list:
     return results
 
 
+def _build_job_work_remark(plan_name: str, vendor_name: str, rate, custom_remarks: str = None) -> str:
+    """Build automated PR JobWork remark, appending any custom line-item remark."""
+    base = (
+        f"Plan - {plan_name}, Vendor - {vendor_name}, Price - {rate}"
+        if plan_name
+        else f"Vendor - {vendor_name}, Price - {rate}"
+    )
+    clean_custom = (custom_remarks or "").strip()
+    return f"{base}, Remarks - {clean_custom}" if clean_custom else base
+
+
 def _serialize_plan(plan: JobWorkPlan) -> dict:
     """Serialize a single JobWorkPlan and its items to a dict."""
     serialized = _batch_serialize_plans([plan])
@@ -497,6 +508,7 @@ def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None, img_cache: di
         "vendor_rate": item.vendor_rate,
         "process_type": item.process_type,
         "deadline": item.deadline.isoformat() if item.deadline else None,
+        "remarks": getattr(item, "remarks", None),
         "completed_qty": item.completed_qty or 0.0,
         "settled_shortage_qty": getattr(item, "settled_shortage_qty", 0.0) or 0.0,
         "settlement_note": getattr(item, "settlement_note", None),
@@ -566,6 +578,8 @@ def create_job_work_plan(user_id, user_role):
                 except ValueError:
                     deadline_val = None
 
+            custom_remarks = (item_data.get("remarks") or "").strip() or None
+
             item = JobWorkPlanItem(
                 plan_id=plan.id,
                 sku_id=int(item_data["sku_id"]),
@@ -574,6 +588,7 @@ def create_job_work_plan(user_id, user_role):
                 vendor_rate=float(item_data.get("vendor_rate", 0)),
                 process_type=item_data.get("process_type"),
                 deadline=deadline_val,
+                remarks=custom_remarks,
                 completed_qty=0.0,
                 status="Pending",
             )
@@ -624,7 +639,9 @@ def create_job_work_plan(user_id, user_role):
                         u = UserModel.query.get(v_id)
                         if u and u.name:
                             v_name = u.name
-                    item_rem = f"Plan - {plan_name}, Vendor - {v_name}, Price - {v_rate}" if plan_name else f"Vendor - {v_name}, Price - {v_rate}"
+                    item_rem = _build_job_work_remark(
+                        plan_name, v_name, v_rate, item_data.get("remarks")
+                    )
                     jw_row = JobWork.query.filter_by(prid=plan.pr_id, skuid=s_id).first()
                     if jw_row:
                         jw_row.remarks = item_rem
@@ -932,6 +949,8 @@ def edit_job_work_plan(user_id, user_role, plan_id):
                     except ValueError:
                         deadline_val = None
 
+                custom_remarks = (item_data.get("remarks") or "").strip() or None
+
                 item = JobWorkPlanItem(
                     plan_id=plan.id,
                     sku_id=int(item_data["sku_id"]),
@@ -940,6 +959,7 @@ def edit_job_work_plan(user_id, user_role, plan_id):
                     vendor_rate=float(item_data.get("vendor_rate", 0)),
                     process_type=item_data.get("process_type"),
                     deadline=deadline_val,
+                    remarks=custom_remarks,
                     completed_qty=0.0,
                     status="Pending",
                 )
@@ -971,7 +991,9 @@ def edit_job_work_plan(user_id, user_role, plan_id):
                             if u_rec and u_rec.name:
                                 vendor_name = u_rec.name
 
-                        jw_remark = f"Plan - {plan_name}, Vendor - {vendor_name}, Price - {rate}" if plan_name else f"Vendor - {vendor_name}, Price - {rate}"
+                        jw_remark = _build_job_work_remark(
+                            plan_name, vendor_name, rate, item_data.get("remarks")
+                        )
 
                         # Use only the BOM components the user selected in the form.
                         # The client sends `selected_bom` as a list of

@@ -16,6 +16,7 @@ export interface JobWorkPlanItemPayload {
   vendor_rate: number;
   process_type?: string;
   deadline?: string; // ISO date "YYYY-MM-DD"
+  remarks?: string;
   /** BOM components the user explicitly selected for this SKU (sent to PR) */
   selected_bom?: BomComponentPayload[];
 }
@@ -39,6 +40,7 @@ export interface JobWorkPlanItemResponse {
   vendor_rate: number;
   process_type: string | null;
   deadline: string | null;
+  remarks?: string | null;
   completed_qty: number;
   settled_shortage_qty?: number;
   settlement_note?: string | null;

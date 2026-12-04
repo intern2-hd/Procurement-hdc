@@ -97,6 +97,7 @@ from core.apis.planner.hero_planner import hero_planner_bp
 from core.apis.project.Swiggy_file_processing import Swiggy_file_processing_resources
 from core.apis.project.NPD_ticket import npd_ticket_resources
 from core.apis.project.Master_template import master_template_resources
+from core.apis.project.NPD_task_template import npd_task_template_resources
 from core.apis.project.NPD_project import npd_project_resources
 from core.apis.project.deadline_dashboard import deadline_dashboard_bp
 from core.apis.project.transfer_module import project_transfer_bp
@@ -187,6 +188,7 @@ ALL_API_ROUTES = [
     (Swiggy_file_processing_resources, "/project/swiggy"),
     (npd_ticket_resources, "/project/npd-ticket"),
     (master_template_resources, "/project/master-template"),
+    (npd_task_template_resources, "/project/npd-task-templates"),
     (npd_project_resources, "/project/npd-project"),
     (deadline_dashboard_bp, "/project/ticket"),
     (project_transfer_bp, "/project/transfer"),

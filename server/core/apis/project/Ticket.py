@@ -845,12 +845,19 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                     },
                     400,
                 )
-        # 2. Get current SKUs
+        # 2. Get current SKUs (handle any existing duplicate rows cleanly)
         current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
-        current_sku_map = {ts.sku_id: ts for ts in current_skus}
+        current_sku_map = {}
+        duplicate_skus_to_delete = []
+        for ts in current_skus:
+            if ts.sku_id in current_sku_map:
+                duplicate_skus_to_delete.append(ts)
+            else:
+                current_sku_map[ts.sku_id] = ts
         updated_skus_list = []
 
-        # 3. Merge logic (update/insert)
+        # 3. Merge logic (update/insert), deduplicating incoming sku_ids
+        seen_sku_ids = set()
         for s in skus_data:
             sku_id = s.get("sku_id")
             qty = s.get("qty")
@@ -858,6 +865,10 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
             if not sku_id or qty is None:
                 continue
+
+            if sku_id in seen_sku_ids:
+                continue
+            seen_sku_ids.add(sku_id)
 
             if sku_id in current_sku_map:
                 existing_sku = current_sku_map[sku_id]
@@ -880,8 +891,10 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                 db.session.add(new_sku)
                 updated_skus_list.append(new_sku)
 
-        # 4. Delete removed SKUs
+        # 4. Delete removed SKUs and any pre-existing duplicate rows
         for ts in current_sku_map.values():
+            db.session.delete(ts)
+        for ts in duplicate_skus_to_delete:
             db.session.delete(ts)
 
         # 5. audit fields
@@ -3178,6 +3191,65 @@ def set_start_date(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(error=e)
+
+
+@ticket_resources.route(
+    "/update-details/<int:ticket_id>", methods=["PUT"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def update_ticket_details(user_id, user_role, ticket_id):
+    """
+    Update editable ticket details such as project_name and remarks.
+    """
+    try:
+        data = request.get_json() or {}
+        if "project_name" not in data and "remarks" not in data:
+            return HDCoError.bad_request(
+                "Provide at least 'project_name' or 'remarks' to update"
+            )
+
+        ticket = db.session.get(Ticket, ticket_id)
+        if not ticket:
+            return HDCoError.not_found("Ticket not found")
+
+        changes = []
+
+        if "project_name" in data:
+            new_project_name = (data.get("project_name") or "").strip()
+            if not new_project_name:
+                return HDCoError.bad_request("Project name cannot be empty")
+            if new_project_name != (ticket.project_name or ""):
+                changes.append(
+                    f"Project name updated: '{ticket.project_name or ''}' → '{new_project_name}'"
+                )
+                ticket.project_name = new_project_name
+
+        if "remarks" in data:
+            new_remarks = (data.get("remarks") or "").strip()
+            if new_remarks != (ticket.remarks or ""):
+                changes.append("Remarks updated")
+                ticket.remarks = new_remarks
+
+        if changes:
+            ticket.updated_by = user_id
+            ticket.updated_at = helpers.get_ist_now_datetime()
+            updater_email = get_user_email_by_id(user_id)
+            ticket.add_log("; ".join(changes), updater_email)
+            db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Ticket details updated successfully",
+                "ticket_id": ticket_id,
+                "project_name": ticket.project_name,
+                "remarks": ticket.remarks,
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @ticket_resources.route("/sku-global-capacity", methods=["GET"], strict_slashes=False)
