@@ -130,7 +130,8 @@ export class AmazonFbaServices{
 
 
          public static generateAmazonExcel(
-    file_id: string
+    file_id: string,
+    self_shipment?: boolean
 ): CancelablePromise<{
     message: string;
     excel_url: string;
@@ -138,6 +139,8 @@ export class AmazonFbaServices{
     return __request(OpenAPI, {
         method: "POST",
         url: `/project/amazon/generate-excel/${file_id}`,
+        body: self_shipment !== undefined ? { self_shipment } : undefined,
+        mediaType: self_shipment !== undefined ? "application/json" : undefined,
         errors: {
             500: "Internal Server Error",
             404: "File ID not found",
@@ -145,6 +148,42 @@ export class AmazonFbaServices{
         },
     });
 }
+
+    public static updateShippingDetails(
+        file_id: string,
+        payload: {
+            ship_address?: string;
+            ship_city?: string;
+            ship_state?: string;
+            ship_pincode?: string;
+            gst_no?: string;
+        }
+    ): CancelablePromise<{ message: string }> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/amazon/update-shipping-details/${file_id}`,
+            body: payload,
+            mediaType: "application/json",
+            errors: {
+                500: "Internal Server Error",
+                404: "File ID not found",
+                400: "Invalid shipping details",
+            },
+        });
+    }
+
+    public static deleteGeneratedExcel(
+        file_id: string
+    ): CancelablePromise<{ message: string }> {
+        return __request(OpenAPI, {
+            method: "DELETE",
+            url: `/project/amazon/delete-generated-excel/${file_id}`,
+            errors: {
+                500: "Internal Server Error",
+                404: "File ID not found",
+            },
+        });
+    }
 
 public static getGeneratedAmazonExcel(
     file_id: string
