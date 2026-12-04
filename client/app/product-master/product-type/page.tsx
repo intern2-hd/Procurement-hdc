@@ -204,9 +204,13 @@ function TypeCardsView({
 function TypeProductsView({
   mainType,
   onBack,
+  initialNpdTicketId,
+  autoOpenCreate = false,
 }: {
   mainType: any;
   onBack: () => void;
+  initialNpdTicketId?: number | null;
+  autoOpenCreate?: boolean;
 }) {
   const router = useRouter();
   const validationToken = useStore((s) => s.validationToken);
@@ -554,6 +558,12 @@ function TypeProductsView({
   });
 
   useEffect(() => {
+    if (autoOpenCreate) {
+      setCreateOpen(true);
+    }
+  }, [autoOpenCreate]);
+
+  useEffect(() => {
     if (createOpen) {
       setFormState({
         ...initialFormState,
@@ -565,6 +575,7 @@ function TypeProductsView({
         max_stock: 10,
         available_stock: 0,
         status: "active",
+        npd_ticket_id: initialNpdTicketId || undefined,
         classification:
           classification.find((c) => c.name?.toLowerCase() === "normal")?.id ||
           null,
@@ -606,13 +617,15 @@ function TypeProductsView({
       NpdTicketServices.getAllNpdTickets()
         .then((res: any) => {
           const list = res?.data || res || [];
-          const approved = Array.isArray(list)
+          const eligible = Array.isArray(list)
             ? list.filter(
                 (t: any) =>
-                  t.status !== "Pending Approval" && t.status !== "Rejected"
+                  t.status === "In-Progress" ||
+                  t.status === "Pending Approval" ||
+                  (initialNpdTicketId && Number(t.id) === Number(initialNpdTicketId))
               )
             : [];
-          setNpdTickets(approved);
+          setNpdTickets(eligible);
         })
         .catch((err: any) => {
           console.error("Failed to load NPD tickets:", err);
@@ -1688,6 +1701,8 @@ export default function ProductTypePage() {
   const [types, setTypes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedType, setSelectedType] = useState<any | null>(null);
+  const [urlNpdTicketId, setUrlNpdTicketId] = useState<number | null>(null);
+  const [urlAutoCreate, setUrlAutoCreate] = useState(false);
 
   // Dialog state
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -1702,7 +1717,7 @@ export default function ProductTypePage() {
     }
     try {
       const res: any = await MainProductTypeService.getAll();
-      setTypes([
+      const loadedTypes = [
         ...res,
         {
           id: -1,
@@ -1710,7 +1725,38 @@ export default function ProductTypePage() {
           prefix_code: "N/A",
           description: "Products with no assigned main type",
         },
-      ]);
+      ];
+      setTypes(loadedTypes);
+
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        const typeIdParam = params.get("type_id");
+        const typeNameParam = params.get("type");
+        const npdTicketParam = params.get("npd_ticket_id");
+        const createParam = params.get("create");
+
+        if (npdTicketParam && !Number.isNaN(Number(npdTicketParam))) {
+          setUrlNpdTicketId(Number(npdTicketParam));
+        }
+        if (createParam === "1" || createParam === "true") {
+          setUrlAutoCreate(true);
+        }
+        if (typeIdParam || typeNameParam) {
+          const matched = loadedTypes.find((t: any) => {
+            if (typeIdParam && Number(t.id) === Number(typeIdParam)) return true;
+            if (
+              typeNameParam &&
+              String(t.name || "").toLowerCase().includes(typeNameParam.toLowerCase())
+            ) {
+              return true;
+            }
+            return false;
+          });
+          if (matched) {
+            setSelectedType(matched);
+          }
+        }
+      }
     } catch {
       toast.error("Failed to fetch product types");
     } finally {
@@ -1739,6 +1785,8 @@ export default function ProductTypePage() {
           <TypeProductsView
             mainType={selectedType}
             onBack={() => setSelectedType(null)}
+            initialNpdTicketId={urlNpdTicketId}
+            autoOpenCreate={urlAutoCreate}
           />
         ) : (
           <TypeCardsView

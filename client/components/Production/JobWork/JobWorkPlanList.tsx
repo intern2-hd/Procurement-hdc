@@ -554,6 +554,9 @@ export default function JobWorkPlanList({
                             <TableHead className="text-[10px] font-black uppercase text-slate-400">
                               Deadline
                             </TableHead>
+                            <TableHead className="text-[10px] font-black uppercase text-slate-400">
+                              Remarks
+                            </TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -592,6 +595,13 @@ export default function JobWorkPlanList({
                                     <Clock className="w-3.5 h-3.5 text-slate-400" />
                                     {item.deadline}
                                   </span>
+                                ) : (
+                                  <span className="text-slate-400 italic">—</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-xs text-slate-600 max-w-[200px]">
+                                {item.remarks ? (
+                                  <span className="break-words">{item.remarks}</span>
                                 ) : (
                                   <span className="text-slate-400 italic">—</span>
                                 )}
@@ -645,6 +655,7 @@ export default function JobWorkPlanList({
                     vendor_rate: item.vendor_rate,
                     process_type: item.process_type || "Stitching",
                     deadline: item.deadline || undefined,
+                    remarks: item.remarks || "",
                     bom_components: [],
                     selected_bom_ids: [],
                     bom_expanded: false,

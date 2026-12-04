@@ -177,6 +177,27 @@ def serialize_amazon_file(file_record, ticket=None):
         ticket = Ticket.query.get(file_record.ticket_id)
 
     items = AmazonFBAFileItem.query.filter_by(file_id=file_record.id).all()
+    first_item = items[0] if items else None
+
+    ticket_state_name = None
+    if ticket and ticket.shipped_to_state_id:
+        from core.models.Project.States import State
+        st = State.query.get(ticket.shipped_to_state_id)
+        if st and st.state_name:
+            ticket_state_name = st.state_name
+
+    resolved_address = (
+        (first_item.ship_address if first_item and first_item.ship_address else None)
+        or (ticket.customer_address if ticket and ticket.customer_address else None)
+    )
+    resolved_city = (
+        (first_item.ship_city if first_item and first_item.ship_city else None)
+        or (ticket.shipped_to_city if ticket and ticket.shipped_to_city else None)
+    )
+    resolved_state = (
+        (first_item.ship_state if first_item and first_item.ship_state else None)
+        or ticket_state_name
+    )
 
     return {
         "file_id": file_record.id,
@@ -208,6 +229,14 @@ def serialize_amazon_file(file_record, ticket=None):
             ticket.deadline_date.isoformat()
             if ticket and ticket.deadline_date
             else None
+        ),
+        "ship_address": resolved_address,
+        "ship_city": resolved_city,
+        "ship_state": resolved_state,
+        "ship_pincode": first_item.ship_pincode if first_item else None,
+        "gst_no": first_item.gst_no if first_item else None,
+        "has_item_shipping": bool(
+            first_item and (first_item.ship_address or first_item.ship_pincode)
         ),
         "items": [
             {
@@ -564,10 +593,22 @@ def generate_amazon_excel(user_id, user_role, file_id):
         # 3. Comprehensive Validation of Required Fields
         # If any mandatory field is empty/invalid, DO NOT generate Excel
         # =========================================================================
+        req_data = request.get_json(silent=True) or {}
+        is_self_shipment = bool(req_data.get("self_shipment", False))
+        has_complete_shipping = bool(
+            resolved_addr1
+            and resolved_ship_city
+            and resolved_ship_state
+            and resolved_ship_pincode
+            and len(resolved_ship_pincode) == 6
+        )
+
         errors = []
 
-        if not file.uploaded_pdf_url:
-            errors.append("Delivery Challan PDF is not uploaded (Please upload Delivery Challan PDF first).")
+        if not file.uploaded_pdf_url and not is_self_shipment and not has_complete_shipping:
+            errors.append(
+                "Delivery Challan PDF is not uploaded (upload Delivery Challan PDF, or enable Self Shipment and save Shipping Details)."
+            )
 
         if not order_no:
             errors.append("External Order Number / Shipment ID is required and empty.")
@@ -802,6 +843,78 @@ def generate_amazon_excel(user_id, user_role, file_id):
     except Exception as e:
         return HDCoError.server_error(
             rollback_db=True, error=e, message="Failed to generate Amazon Excel"
+        )
+
+
+@Amazon_file_processing_resources.route(
+    "/update-shipping-details/<int:file_id>", methods=["POST"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def update_amazon_shipping_details(user_id, user_role, file_id):
+    """Update shipping address, city, state, pincode, and GST on all items of an Amazon FBA file."""
+    try:
+        file = AmazonFBAFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        data = request.get_json(silent=True) or {}
+        ship_address = (data.get("ship_address") or "").strip() or None
+        ship_city = (data.get("ship_city") or "").strip() or None
+        ship_state = (data.get("ship_state") or "").strip() or None
+        ship_pincode = (data.get("ship_pincode") or "").strip() or None
+        gst_no = (data.get("gst_no") or "").strip() or None
+
+        if ship_pincode and (not ship_pincode.isdigit() or len(ship_pincode) != 6):
+            return APIResponse.respond(
+                {"message": "Ship Pincode must be a valid 6-digit postal code."}, 400
+            )
+
+        items = AmazonFBAFileItem.query.filter_by(file_id=file_id).all()
+        if not items:
+            return APIResponse.respond({"message": "No items found for this file"}, 400)
+
+        for item in items:
+            item.ship_address = ship_address
+            item.ship_city = ship_city
+            item.ship_state = ship_state
+            item.ship_pincode = ship_pincode
+            item.gst_no = gst_no
+
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": "Shipping details updated successfully"}, 200
+        )
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True, error=e, message="Failed to update shipping details"
+        )
+
+
+@Amazon_file_processing_resources.route(
+    "/delete-generated-excel/<int:file_id>", methods=["DELETE"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def delete_generated_amazon_excel(user_id, user_role, file_id):
+    """Clear generated Amazon Excel metadata so the user can regenerate the Excel."""
+    try:
+        file = AmazonFBAFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        file.generated_excel_url = None
+        file.generated_excel_filename = None
+        file.generated_excel_onedrive_id = None
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Generated Amazon Excel deleted successfully. You can now regenerate it."},
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True, error=e, message="Failed to delete generated Amazon Excel"
         )
 
 

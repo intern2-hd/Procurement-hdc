@@ -262,6 +262,23 @@ export class TicketServices {
     });
   }
 
+  public static updateTicketDetails(
+    ticket_id: number,
+    body: { project_name?: string; remarks?: string },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/update-details/${ticket_id}`,
+      body: body,
+      errors: {
+        400: `Invalid input.`,
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
   public static GlobalTicketSkus(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
