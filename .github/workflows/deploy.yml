@@ -3,10 +3,6 @@ name: Build and Deploy Production
 on:
   push:
     branches: [main]
-    paths:
-      - "client/**"
-      - "server/**"
-      - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
 permissions:

@@ -3,8 +3,8 @@ name: PR Validation & Claude Code Review
 on:
   pull_request:
     branches:
+      - dev
       - staging
-      - main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -75,10 +75,10 @@ jobs:
           python -c "
           import re, subprocess, sys
           from pathlib import Path
-          
+
           proc = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=AM', 'origin/${{ github.base_ref }}...HEAD'], capture_output=True, text=True)
           changed_files = [f.strip() for f in proc.stdout.splitlines() if f.strip()]
-          
+
           # Regex patterns for common secret leaks
           secret_patterns = [
               (re.compile(r'sk-ant-api03-[A-Za-z0-9_-]{40,}'), 'Anthropic API Key'),
@@ -86,7 +86,7 @@ jobs:
               (re.compile(r'-----BEGIN (?:RSA |EC )?PRIVATE KEY-----'), 'Private Key Block'),
               (re.compile(r'ghp_[A-Za-z0-9]{36}'), 'GitHub Personal Access Token'),
           ]
-          
+
           found_secrets = []
           for fpath in changed_files:
               p = Path(fpath)
@@ -100,7 +100,7 @@ jobs:
                           found_secrets.append(f'{fpath}: Leaked {desc}')
               except Exception:
                   pass
-          
+
           if found_secrets:
               print('::error::Found hardcoded secrets in changed files:')
               for s in found_secrets:
@@ -415,19 +415,19 @@ jobs:
           python -c '
           import json, sys
           from pathlib import Path
-          
+
           p = Path("review/review_result.json")
           if not p.exists():
               print("No review/review_result.json found to enforce.")
               sys.exit(0)
-          
+
           data = json.loads(p.read_text(encoding="utf-8"))
           findings = data.get("findings", [])
           blocking = [f for f in findings if str(f.get("severity", "")).lower() in ("critical", "high")]
-          
+
           print(f"Total findings validated: {len(findings)}")
           print(f"Blocking findings (CRITICAL or HIGH): {len(blocking)}")
-          
+
           if blocking:
               print("::error::PR Review Gate FAILED: Found CRITICAL or HIGH severity issues that block merge:")
               for b in blocking:
@@ -438,7 +438,7 @@ jobs:
                   title = b.get("title", "Untitled finding")
                   print(f"  ::error file={fpath},line={line}::[{sev}] [{rid}] {title}")
               sys.exit(1)
-          
+
           print("PR Review Gate PASSED: 0 blocking issues. PR meets Resolute standards.")
           '
 
