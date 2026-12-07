@@ -189,10 +189,33 @@ export default function GateEntryList({
   const currentUser = useStore((state) => state.user);
   const isDev = Number(currentUser?.role) === 7;
 
+  const getVisiblePendingApprovalIds = () =>
+    Array.from(
+      new Set(
+        filteredEntries
+          .filter((e) =>
+            [
+              "qc_receipient_pending",
+              "pending_receipt_approval",
+              "qc_pending",
+            ].includes(String(e.status || "")),
+          )
+          .map((e) => Number(e.id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    );
+
   const handleBulkClearPendingApprovals = async () => {
+    const targetIds = getVisiblePendingApprovalIds();
+
+    if (targetIds.length === 0) {
+      toast.info("No pending approval entries in the current view to clear.");
+      return;
+    }
+
     if (
       !confirm(
-        `One-shot clear ALL pending QC recipient & GRN owner approvals${location && location !== "All" ? ` for ${location}` : ""} and move them directly to Purchase Booking / Invoice Pending?`,
+        `One-shot clear ${targetIds.length} pending QC/GRN entry(ies) in the current view${location && location !== "All" ? ` for ${location}` : ""} and move them directly to Purchase Booking / Invoice Pending?`,
       )
     ) {
       return;
@@ -200,6 +223,7 @@ export default function GateEntryList({
     try {
       setIsBulkClearing(true);
       const res = await GateEntryPointService.bulkClearPendingApprovals({
+        gate_entry_ids: targetIds,
         location: location || "All",
       });
       toast.success(
@@ -219,9 +243,16 @@ export default function GateEntryList({
   };
 
   const handleBulkResendApprovals = async () => {
+    const targetIds = getVisiblePendingApprovalIds().slice(0, 50);
+
+    if (targetIds.length === 0) {
+      toast.info("No pending approval entries in the current view to resend.");
+      return;
+    }
+
     if (
       !confirm(
-        `Resend pending QC batch and GRN receipt approval emails${location && location !== "All" ? ` for ${location}` : ""}?`,
+        `Resend pending QC batch and GRN receipt approval emails for ${targetIds.length} entry(ies) in the current view${location && location !== "All" ? ` (${location})` : ""}?`,
       )
     ) {
       return;
@@ -229,11 +260,12 @@ export default function GateEntryList({
     try {
       setIsBulkResending(true);
       const res = await GateEntryPointService.bulkResendApprovalEmails({
+        gate_entry_ids: targetIds,
         location: location || "All",
       });
       toast.success(
         res?.message ||
-          `Resent ${res?.total_sent ?? 0} pending approval email(s).`,
+          `Queued approval email resend for ${res?.queued_entries ?? targetIds.length} entry(ies).`,
       );
     } catch (err: any) {
       toast.error(

@@ -506,34 +506,36 @@ export class GateEntryPointService {
   }
 
   /**
-   * Bulk resends pending QC batch & GRN receipt approval emails.
+   * Bulk resends pending QC batch & GRN receipt approval emails for explicit gate entry IDs.
    */
-  public static bulkResendApprovalEmails(data?: {
+  public static bulkResendApprovalEmails(data: {
+    gate_entry_ids: number[];
     location?: string;
-    gate_entry_ids?: number[];
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/procurement/gate-entry/qc/bulk-resend-approval",
-      body: data || {},
+      body: data,
       errors: {
+        400: "Bad Request",
         500: "Internal Server Error",
       },
     });
   }
 
   /**
-   * One-shot Dev action to approve all pending QC/GRN entries and move them to PB or Invoice Pending.
+   * One-shot Dev action to approve explicit pending QC/GRN entries and move them to PB or Invoice Pending.
    */
-  public static bulkClearPendingApprovals(data?: {
+  public static bulkClearPendingApprovals(data: {
+    gate_entry_ids: number[];
     location?: string;
-    gate_entry_ids?: number[];
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/procurement/gate-entry/qc/bulk-clear-pending-approvals",
-      body: data || {},
+      body: data,
       errors: {
+        400: "Bad Request",
         403: "Unauthorized",
         500: "Internal Server Error",
       },

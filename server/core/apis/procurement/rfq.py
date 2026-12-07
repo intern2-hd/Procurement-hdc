@@ -161,7 +161,7 @@ def create(user_id, user_role):
             rate = row["rate"]
             qty = row["qty"]
             delivery = row.get("delivery_date")
-            payment = row["payment_terms"]
+            payment = row.get("payment_terms") or ""
 
             # Insert into SkuRFQBifurcation
             sku_bif = SkuRFQBifurcation(

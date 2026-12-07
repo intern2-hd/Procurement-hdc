@@ -46,6 +46,7 @@ interface SkuBifurcationRowProps {
       sku: string;
       qty: number;
       delivery_date: string | null;
+      remarks?: string | null;
     }>;
   }>;
   prOptions: Array<{ label: string; value: string; disabled: boolean }>;
@@ -103,7 +104,18 @@ const SkuBifurcationRowComponent = ({
   // Watch necessary fields for this row
   const currentPrId = form.watch(`sku_bifurcation.${index}.prid`);
   const currentSkuCode = form.watch(`sku_bifurcation.${index}.sku`);
+  const currentLineItemId = form.watch(
+    `sku_bifurcation.${index}.pr_line_item_id`,
+  );
   const formFields = form.watch("sku_bifurcation"); // Dependency for cross-row usage check
+
+  const selectedPrItem = useMemo(() => {
+    if (!currentPrId || !currentLineItemId) return undefined;
+    const selectedPr = pendingPRs.find((pr) => pr.prid === currentPrId);
+    return selectedPr?.skus.find((s) => s.id === currentLineItemId);
+  }, [currentPrId, currentLineItemId, pendingPRs]);
+
+  const prRemarks = selectedPrItem?.remarks?.trim();
 
   // Find the currently selected PR line item details (SKU code, Qty, etc.)
   //   const selectedPr = pendingPRs.find(pr => pr.prid === currentPrId);
@@ -408,9 +420,13 @@ const SkuBifurcationRowComponent = ({
           name={`sku_bifurcation.${index}.payment_terms`}
           render={({ field }) => (
             <FormItem>
-              <FormLabel className="required">Payment Terms</FormLabel>
+              <FormLabel>Payment Terms</FormLabel>
               <FormControl>
-                <Input placeholder="Enter Payment Terms" {...field} />
+                <Input
+                  placeholder="Enter Payment Terms"
+                  {...field}
+                  value={field.value ?? ""}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -442,6 +458,18 @@ const SkuBifurcationRowComponent = ({
           </Button>
         )}
       </div>
+
+      {/* PR Remarks Reference (Read-only, not saved) */}
+      {selectedPrItem && (
+        <div className="col-span-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-200">
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">
+            PR Remarks (Reference)
+          </div>
+          <p className="whitespace-pre-wrap text-xs leading-relaxed">
+            {prRemarks || "No remarks in PR"}
+          </p>
+        </div>
+      )}
 
       {/* Inventory and Image Info (Restructured for better layout) */}
       {currentSkuCode && (
