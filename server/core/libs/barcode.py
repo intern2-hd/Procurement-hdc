@@ -543,17 +543,6 @@ def draw_myntaSjit_label(
 
     expiry_year = pmy_year + 2
 
-    category_upper = str(category or "").strip().upper()
-    sku_upper = str(sku or "").strip().upper()
-    size_upper = str(size or "").strip().upper()
-
-    if is_set is None:
-        is_set = (
-            "SET" in category_upper
-            or sku_upper.startswith("SET")
-            or size_upper in ["PACK", "SET"]
-        )
-
     for _ in range(int(copies)):
 
         # =====================================================
@@ -666,12 +655,11 @@ def draw_myntaSjit_label(
         c.drawRightString(right_x, y_line, f"PMY: {month} {pmy_year} | ORIGIN: INDIA")
 
         # =====================================================
-        # EXPIRY (Below PMY - Only for SET SKUs)
+        # EXPIRY (Below PMY)
         # =====================================================
-        if is_set:
-            y_line -= 7.5
-            c.setFont("Helvetica-Bold", 6.5)
-            c.drawRightString(right_x, y_line, f"Expiry - {month} {expiry_year}")
+        y_line -= 7.5
+        c.setFont("Helvetica-Bold", 6.5)
+        c.drawRightString(right_x, y_line, f"Expiry - {month} {expiry_year}")
 
         # =====================================================
         # PAGE END

@@ -9,7 +9,8 @@ def safe_image_url(url):
     return get_sas_url(url, is_image=True) if url else None
 
 
-from flask import Blueprint, request
+from flask import Blueprint, current_app, has_request_context, request
+import threading
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -2437,7 +2438,7 @@ def mark_received(id):
         return f"<h1>Error</h1><p>{str(e)}</p>", 500
 
 
-def _send_gate_entry_receipt_approval_email(entry) -> bool:
+def _send_gate_entry_receipt_approval_email(entry, request_host_url=None) -> bool:
     """Send the 'Mark as Received' approval email for a GRN'd Gate Entry bypassing QC."""
     if not entry or not entry.material_type:
         return False
@@ -2497,8 +2498,11 @@ def _send_gate_entry_receipt_approval_email(entry) -> bool:
     elif prefix == "5":
         greeting = "<p>Hi Nagji,</p>"
 
+    host_url = request_host_url if request_host_url is not None else (
+        request.host_url if has_request_context() else None
+    )
     subject = f"Gate Entry Approval Required: PO {entry.po_number or 'N/A'}"
-    approval_link = f"{helpers.get_api_base_url(request.host_url)}/procurement/gate-entry/mark-received/{entry.id}"
+    approval_link = f"{helpers.get_api_base_url(host_url)}/procurement/gate-entry/mark-received/{entry.id}"
     html = f"""
     {greeting}
     <h3>Gate Entry Approval Required</h3>
@@ -2510,7 +2514,7 @@ def _send_gate_entry_receipt_approval_email(entry) -> bool:
     """
     return bool(
         send_warehouse_email(
-            subject=subject, recipients=owner_emails, html=html
+            subject=subject, recipients=owner_emails, html=html, timeout=15
         )
     )
 
@@ -3823,7 +3827,7 @@ def _is_job_work_sfg(material_type) -> bool:
     return mat.startswith("4") or "job work sfg" in mat
 
 
-def _send_qc_batch_approval_email(batch, entry, items) -> bool:
+def _send_qc_batch_approval_email(batch, entry, items, request_host_url=None) -> bool:
     """Send the 'Approve QC Batch' email to the designated warehouse/material owner."""
     if not entry or not entry.material_type:
         return False
@@ -3858,7 +3862,10 @@ def _send_qc_batch_approval_email(batch, entry, items) -> bool:
     batch_passed = sum(int(item.get("passed") or 0) for item in items)
     batch_failed = sum(int(item.get("failed") or 0) for item in items)
 
-    approve_url = f"{helpers.get_api_base_url(request.host_url)}/procurement/gate-entry/qc/batch-mark-received/{batch.id}"
+    host_url = request_host_url if request_host_url is not None else (
+        request.host_url if has_request_context() else None
+    )
+    approve_url = f"{helpers.get_api_base_url(host_url)}/procurement/gate-entry/qc/batch-mark-received/{batch.id}"
 
     sku_ids = [
         int(item.get("sku_id") or 0)
@@ -3925,6 +3932,7 @@ def _send_qc_batch_approval_email(batch, entry, items) -> bool:
             subject=f"Action Required: QC Batch {batch.batch_no} Completed for Gate Entry {entry.gate_entry_no}",
             recipients=owner_emails,
             html=html_content,
+            timeout=15,
         )
     )
 
@@ -4444,92 +4452,171 @@ def resend_qc_batch_approval(user_id, user_role, batch_id):
         return APIResponse.respond({"message": str(e)}, 500)
 
 
+MAX_BULK_RESEND_IDS = 50
+BULK_RESEND_CHUNK_SIZE = 10
+
+
+def _validate_gate_entry_ids(gate_entry_ids, max_count=None):
+    """Validate and deduplicate a non-empty list of positive integer GateEntry IDs."""
+    if not isinstance(gate_entry_ids, list) or len(gate_entry_ids) == 0:
+        return None, "Explicit non-empty 'gate_entry_ids' list is required."
+
+    normalized_ids = []
+    seen_ids = set()
+    for raw_id in gate_entry_ids:
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
+            return None, "All 'gate_entry_ids' must be positive integers."
+        if raw_id not in seen_ids:
+            seen_ids.add(raw_id)
+            normalized_ids.append(raw_id)
+
+    if max_count is not None and len(normalized_ids) > max_count:
+        return None, f"At most {max_count} 'gate_entry_ids' may be processed per request."
+
+    return normalized_ids, None
+
+
+def _pending_approval_filter():
+    """Return the SQLAlchemy filter matching GateEntries awaiting QC batch or GRN receipt approval."""
+    return or_(
+        GateEntry.status.in_(["qc_receipient_pending", "pending_receipt_approval"]),
+        and_(
+            GateEntry.status == "qc_pending",
+            GateEntry.qc_batches.any(
+                and_(
+                    QCBatch.status == "completed",
+                    or_(
+                        QCBatch.is_received_by_owner == False,
+                        QCBatch.is_received_by_owner.is_(None),
+                    ),
+                )
+            ),
+        ),
+    )
+
+
+def _process_bulk_resend_chunks(app_obj, entry_ids, host_url):
+    """Send pending QC batch and GRN approval emails in bounded chunks inside a background thread."""
+    with app_obj.app_context():
+        qc_batch_emails_sent = 0
+        grn_emails_sent = 0
+        failed_count = 0
+        try:
+            for start in range(0, len(entry_ids), BULK_RESEND_CHUNK_SIZE):
+                chunk_ids = entry_ids[start : start + BULK_RESEND_CHUNK_SIZE]
+                chunk_entries = (
+                    GateEntry.query.options(
+                        joinedload(GateEntry.qc_batches).joinedload(QCBatch.items)
+                    )
+                    .filter(GateEntry.id.in_(chunk_ids), _pending_approval_filter())
+                    .all()
+                )
+                for entry in chunk_entries:
+                    if entry.status == "pending_receipt_approval":
+                        try:
+                            if _send_gate_entry_receipt_approval_email(
+                                entry, request_host_url=host_url
+                            ):
+                                grn_emails_sent += 1
+                            else:
+                                failed_count += 1
+                        except Exception as ex:
+                            print(f"Bulk resend GRN approval failed for GE {entry.id}: {ex}")
+                            failed_count += 1
+                    else:
+                        for batch in entry.qc_batches or []:
+                            if batch.status == "completed" and not batch.is_received_by_owner:
+                                items_payload = [
+                                    {
+                                        "sku_id": item.sku_id,
+                                        "qc_qty": item.received_qty,
+                                        "passed": item.passed_qty,
+                                        "failed": item.failed_qty,
+                                    }
+                                    for item in (batch.items or [])
+                                ]
+                                try:
+                                    if _send_qc_batch_approval_email(
+                                        batch,
+                                        entry,
+                                        items_payload,
+                                        request_host_url=host_url,
+                                    ):
+                                        qc_batch_emails_sent += 1
+                                    else:
+                                        failed_count += 1
+                                except Exception as ex:
+                                    print(
+                                        f"Bulk resend QC batch failed for batch {batch.id}: {ex}"
+                                    )
+                                    failed_count += 1
+        except Exception as e:
+            print(f"Background bulk resend failed: {e}")
+        finally:
+            db.session.remove()
+            print(
+                f"[EMAIL] Background bulk resend finished: "
+                f"qc_sent={qc_batch_emails_sent}, grn_sent={grn_emails_sent}, failed={failed_count}"
+            )
+
+
 @gate_entry_resource.route("/qc/bulk-resend-approval", methods=["POST"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def bulk_resend_pending_approvals(user_id, user_role):
-    """Bulk resend pending QC batch & GRN receipt approval emails."""
+    """Bulk resend pending QC batch & GRN receipt approval emails in a bounded background job."""
     try:
         data = request.get_json(silent=True) or {}
         location = (data.get("location") or "").strip()
-        gate_entry_ids = data.get("gate_entry_ids")
+        normalized_ids, err_msg = _validate_gate_entry_ids(
+            data.get("gate_entry_ids"), max_count=MAX_BULK_RESEND_IDS
+        )
+        if err_msg:
+            return APIResponse.respond({"message": err_msg}, 400)
 
-        query = GateEntry.query.options(
-            joinedload(GateEntry.qc_batches).joinedload(QCBatch.items)
-        ).filter(
-            or_(
-                GateEntry.status.in_(["qc_receipient_pending", "pending_receipt_approval"]),
-                and_(
-                    GateEntry.status == "qc_pending",
-                    GateEntry.qc_batches.any(
-                        and_(
-                            QCBatch.status == "completed",
-                            or_(
-                                QCBatch.is_received_by_owner == False,
-                                QCBatch.is_received_by_owner.is_(None),
-                            ),
-                        )
-                    ),
-                ),
-            )
+        query = GateEntry.query.with_entities(GateEntry.id).filter(
+            GateEntry.id.in_(normalized_ids),
+            _pending_approval_filter(),
         )
 
         if location and location.lower() != "all":
             query = query.filter(GateEntry.location == location)
 
-        if gate_entry_ids and isinstance(gate_entry_ids, list):
-            query = query.filter(GateEntry.id.in_(gate_entry_ids))
+        matched_ids = [row[0] for row in query.limit(MAX_BULK_RESEND_IDS).all()]
+        if not matched_ids:
+            return APIResponse.respond(
+                {
+                    "message": "No pending approval entries matched the selected IDs.",
+                    "queued": False,
+                    "queued_entries": 0,
+                    "qc_batch_emails_sent": 0,
+                    "grn_emails_sent": 0,
+                    "total_sent": 0,
+                    "failed_count": 0,
+                },
+                200,
+            )
 
-        entries = query.all()
+        app_obj = current_app._get_current_object()
+        host_url = request.host_url
+        thread = threading.Thread(
+            target=_process_bulk_resend_chunks,
+            args=(app_obj, matched_ids, host_url),
+            daemon=True,
+        )
+        thread.start()
 
-        qc_batch_emails_sent = 0
-        grn_emails_sent = 0
-        failed_count = 0
-
-        for entry in entries:
-            if entry.status == "pending_receipt_approval":
-                try:
-                    if _send_gate_entry_receipt_approval_email(entry):
-                        grn_emails_sent += 1
-                    else:
-                        failed_count += 1
-                except Exception as ex:
-                    print(f"Bulk resend GRN approval failed for GE {entry.id}: {ex}")
-                    failed_count += 1
-            else:
-                for batch in entry.qc_batches or []:
-                    if batch.status == "completed" and not batch.is_received_by_owner:
-                        items_payload = [
-                            {
-                                "sku_id": item.sku_id,
-                                "qc_qty": item.received_qty,
-                                "passed": item.passed_qty,
-                                "failed": item.failed_qty,
-                            }
-                            for item in (batch.items or [])
-                        ]
-                        try:
-                            if _send_qc_batch_approval_email(batch, entry, items_payload):
-                                qc_batch_emails_sent += 1
-                            else:
-                                failed_count += 1
-                        except Exception as ex:
-                            print(f"Bulk resend QC batch failed for batch {batch.id}: {ex}")
-                            failed_count += 1
-
-        total_sent = qc_batch_emails_sent + grn_emails_sent
         return APIResponse.respond(
             {
                 "message": (
-                    f"Resent {qc_batch_emails_sent} QC batch email(s) and "
-                    f"{grn_emails_sent} GRN receipt approval email(s)."
+                    f"Queued approval email resend for {len(matched_ids)} pending "
+                    f"entry(ies) in the background."
                 ),
-                "qc_batch_emails_sent": qc_batch_emails_sent,
-                "grn_emails_sent": grn_emails_sent,
-                "total_sent": total_sent,
-                "failed_count": failed_count,
+                "queued": True,
+                "queued_entries": len(matched_ids),
+                "chunk_size": BULK_RESEND_CHUNK_SIZE,
             },
-            200,
+            202,
         )
     except Exception as e:
         return APIResponse.respond({"message": str(e)}, 500)
@@ -4539,65 +4626,96 @@ def bulk_resend_pending_approvals(user_id, user_role):
 @check_jwt
 @role_required([7])
 def bulk_clear_pending_approvals(user_id, user_role):
-    """One-shot Dev action to approve pending QC/GRN entries and route them to PB or Invoice Pending."""
+    """One-shot Dev action to approve explicit pending QC/GRN entries and route them to PB or Invoice Pending."""
     try:
+        from core.models.procurement.po_delivery_monitoring import AuditLog
+
         data = request.get_json(silent=True) or {}
         location = (data.get("location") or "").strip()
-        gate_entry_ids = data.get("gate_entry_ids")
+        normalized_ids, err_msg = _validate_gate_entry_ids(data.get("gate_entry_ids"))
+        if err_msg:
+            return APIResponse.respond({"message": err_msg}, 400)
 
         query = GateEntry.query.options(
-            joinedload(GateEntry.qc_batches).joinedload(QCBatch.items)
+            joinedload(GateEntry.qc_batches)
         ).filter(
-            or_(
-                GateEntry.status.in_(["qc_receipient_pending", "pending_receipt_approval"]),
-                and_(
-                    GateEntry.status == "qc_pending",
-                    GateEntry.qc_batches.any(
-                        and_(
-                            QCBatch.status == "completed",
-                            or_(
-                                QCBatch.is_received_by_owner == False,
-                                QCBatch.is_received_by_owner.is_(None),
-                            ),
-                        )
-                    ),
-                ),
-            )
+            GateEntry.id.in_(normalized_ids),
+            _pending_approval_filter(),
         )
 
         if location and location.lower() != "all":
             query = query.filter(GateEntry.location == location)
 
-        if gate_entry_ids and isinstance(gate_entry_ids, list):
-            query = query.filter(GateEntry.id.in_(gate_entry_ids))
-
         entries = query.all()
-        now_val = helpers.get_ist_now()
+        now_dt = helpers.get_ist_now_datetime()
+        now_iso = now_dt.isoformat()
+
+        actor = User.query.get(user_id)
+        actor_label = (
+            f"{actor.name} (id={user_id}, role={user_role})"
+            if actor and getattr(actor, "name", None)
+            else f"user_id={user_id}, role={user_role}"
+        )
 
         cleared_count = 0
         moved_to_pb = 0
         moved_to_invoice_pending = 0
 
         for entry in entries:
+            prev_status = entry.status
+            prev_qc_completed = entry.qc_completed
+            prev_received_by_owner = entry.is_received_by_owner
+            prev_received_by_owner_at = (
+                entry.is_received_by_owner_at.isoformat()
+                if entry.is_received_by_owner_at
+                else None
+            )
+            changed_batch_ids = []
+
             if entry.status in ["qc_receipient_pending", "qc_pending"]:
-                mat_type_str = str(entry.material_type or "").strip()
-                is_job_work_fg = (
-                    mat_type_str.startswith("3") or "Job Work FG" in mat_type_str
-                )
                 for batch in entry.qc_batches or []:
                     if batch.status == "completed" and not batch.is_received_by_owner:
+                        prev_batch_received = batch.is_received_by_owner
+                        prev_batch_received_at = (
+                            batch.is_received_by_owner_at.isoformat()
+                            if batch.is_received_by_owner_at
+                            else None
+                        )
                         batch.is_received_by_owner = True
-                        batch.is_received_by_owner_at = now_val
-                        if is_job_work_fg and batch.items:
-                            for b_item in batch.items:
-                                if not b_item.is_vinculum_updated:
-                                    b_item.is_vinculum_updated = True
-                                    b_item.vinculum_updated_at = now_val
-                                    b_item.vinculum_qty_added = b_item.passed_qty
+                        batch.is_received_by_owner_at = now_dt
+                        changed_batch_ids.append(batch.id)
+
+                        db.session.add(
+                            AuditLog(
+                                entity_name="qc_batch",
+                                entity_id=str(batch.id),
+                                action="BULK_CLEAR_APPROVAL",
+                                old_value={
+                                    "gate_entry_id": entry.id,
+                                    "gate_entry_no": entry.gate_entry_no,
+                                    "batch_no": batch.batch_no,
+                                    "is_received_by_owner": prev_batch_received,
+                                    "is_received_by_owner_at": prev_batch_received_at,
+                                },
+                                new_value={
+                                    "gate_entry_id": entry.id,
+                                    "gate_entry_no": entry.gate_entry_no,
+                                    "batch_no": batch.batch_no,
+                                    "is_received_by_owner": True,
+                                    "is_received_by_owner_at": now_iso,
+                                    "vinculum_updated": False,
+                                    "outcome": "batch_marked_received_without_vinculum_write",
+                                    "actor_id": user_id,
+                                    "actor_role": user_role,
+                                },
+                                user_id=actor_label,
+                                timestamp=now_dt,
+                            )
+                        )
                 entry.qc_completed = True
 
             entry.is_received_by_owner = True
-            entry.is_received_by_owner_at = now_val
+            entry.is_received_by_owner_at = now_dt
             entry.updated_by = user_id
 
             has_challan, has_invoice = get_invoice_flags(entry.id)
@@ -4610,6 +4728,36 @@ def bulk_clear_pending_approvals(user_id, user_role):
             else:
                 entry.status = "pending_pb"
                 moved_to_pb += 1
+
+            db.session.add(
+                AuditLog(
+                    entity_name="gate_entry",
+                    entity_id=str(entry.id),
+                    action="BULK_CLEAR_APPROVAL",
+                    old_value={
+                        "gate_entry_no": entry.gate_entry_no,
+                        "location": entry.location,
+                        "status": prev_status,
+                        "qc_completed": prev_qc_completed,
+                        "is_received_by_owner": prev_received_by_owner,
+                        "is_received_by_owner_at": prev_received_by_owner_at,
+                    },
+                    new_value={
+                        "gate_entry_no": entry.gate_entry_no,
+                        "location": entry.location,
+                        "status": entry.status,
+                        "qc_completed": entry.qc_completed,
+                        "is_received_by_owner": True,
+                        "is_received_by_owner_at": now_iso,
+                        "changed_batch_ids": changed_batch_ids,
+                        "outcome": f"cleared_and_routed_to_{entry.status}",
+                        "actor_id": user_id,
+                        "actor_role": user_role,
+                    },
+                    user_id=actor_label,
+                    timestamp=now_dt,
+                )
+            )
 
             cleared_count += 1
 
