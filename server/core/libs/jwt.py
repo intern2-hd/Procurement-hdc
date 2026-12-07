@@ -7,10 +7,11 @@ from functools import wraps
 from typing import Any, Callable
 
 import jwt
-from core import app
+from core import app, db
 from core.libs.response import APIResponse
 from core.models.user.user import User
 from flask import request
+from sqlalchemy.exc import OperationalError
 
 # --------------------------------------------------------------------------- #
 #                           Module‑wide Logger Setup                          #
@@ -97,7 +98,13 @@ def check_jwt(f: Callable) -> Callable:
         logger.debug("JWT payload decoded for user_role=%s", role)
 
         # User token branch
-        user = User.get_by_id(_id=user_id)
+        try:
+            user = User.get_by_id(_id=user_id)
+        except OperationalError:
+            # Recover transparently if a pooled DB connection dropped mid-request
+            logger.warning("DB connection dropped during JWT check; resetting session and retrying")
+            db.session.remove()
+            user = User.get_by_id(_id=user_id)
         if not user:
             _audit("jwt_user_not_found", user_id=user_id)
             return APIResponse.respond({"message": "User not found"}, 404)
