@@ -16,6 +16,7 @@ os.environ.setdefault("REDISURL", "redis://127.0.0.1:6379/0")
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy.orm import configure_mappers
+from unittest.mock import MagicMock, patch
 
 
 SERVER_ROOT = Path(__file__).resolve().parent.parent
@@ -73,7 +74,9 @@ def test_flask_app_models_and_routes_register():
         "/user/microsoft/exchange",
     }
     missing_routes = expected_routes - routes
-    assert not missing_routes, f"Missing expected Flask routes: {sorted(missing_routes)}"
+    assert (
+        not missing_routes
+    ), f"Missing expected Flask routes: {sorted(missing_routes)}"
 
 
 def test_marshmallow_schemas_instantiate():
@@ -127,3 +130,112 @@ def test_alembic_migration_graph_integrity():
 
     revisions = list(script.walk_revisions())
     assert len(revisions) > 0, "Alembic migration graph has no revisions"
+
+
+def test_delete_blob_rejects_other_container_url():
+    """Verify delete_blob refuses URLs pointing to a different container."""
+    from core.libs import azure_blob
+
+    uat_env = {
+        "AZURESTORAGECONNECTIONSTRING": "DefaultEndpointsProtocol=https;AccountName=hairdramastorageaccount;AccountKey=dGVzdGtleQ==;EndpointSuffix=core.windows.net",
+        "AZURE_STORAGE_CONNECTION_STRING": "",
+        "AZURESTORAGECONTAINERNAME": "hairdrama-uat",
+        "AZURE_STORAGE_CONTAINER_NAME": "",
+        "AZURESTORAGEACCOUNTNAME": "hairdramastorageaccount",
+        "AZURE_STORAGE_ACCOUNT_NAME": "",
+        "AZUREBLOBBASEURL": "",
+        "AZURE_BLOB_BASE_URL": "",
+    }
+    mock_container = MagicMock()
+    with patch.dict(os.environ, uat_env, clear=False), patch.object(
+        azure_blob, "get_container_client", return_value=mock_container
+    ) as mock_get_client:
+        # Must reject unrelated container URLs AND legacy prod container URLs
+        assert (
+            azure_blob.delete_blob(
+                "https://hairdramastorageaccount.blob.core.windows.net/other-container/a.webp"
+            )
+            is False
+        )
+        assert (
+            azure_blob.delete_blob(
+                "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/a.webp"
+            )
+            is False
+        )
+        mock_get_client.assert_not_called()
+
+        # Must allow URL matching the configured UAT container
+        assert (
+            azure_blob.delete_blob(
+                "https://hairdramastorageaccount.blob.core.windows.net/hairdrama-uat/product-images/a.webp?sv=123"
+            )
+            is True
+        )
+        mock_container.get_blob_client.assert_called_once_with("product-images/a.webp")
+        mock_container.get_blob_client.return_value.delete_blob.assert_called_once_with()
+
+
+def test_get_sas_url_and_download_container_isolation():
+    """Verify external/other-container URL handling, legacy prod rewrite, and raw %20 preservation."""
+    from core.libs import azure_blob
+
+    # External URLs must pass through without requiring AccountKey
+    no_key_env = {
+        "AZURESTORAGECONNECTIONSTRING": "",
+        "AZURE_STORAGE_CONNECTION_STRING": "",
+        "AZURESTORAGECONTAINERNAME": "hairdrama-uat",
+        "AZURE_STORAGE_CONTAINER_NAME": "",
+        "AZURESTORAGEACCOUNTNAME": "",
+        "AZURE_STORAGE_ACCOUNT_NAME": "",
+        "AZUREBLOBBASEURL": "",
+        "AZURE_BLOB_BASE_URL": "",
+    }
+    with patch.dict(os.environ, no_key_env, clear=False):
+        external_url = "https://example.com/images/sample.png"
+        assert azure_blob.get_sas_url(external_url) == external_url
+
+        other_container_url = "https://hairdramastorageaccount.blob.core.windows.net/other-container/a.webp"
+        assert azure_blob.get_sas_url(other_container_url) == other_container_url
+
+    uat_env = {
+        "AZURESTORAGECONNECTIONSTRING": "DefaultEndpointsProtocol=https;AccountName=hairdramastorageaccount;AccountKey=dGVzdGtleQ==;EndpointSuffix=core.windows.net",
+        "AZURE_STORAGE_CONNECTION_STRING": "",
+        "AZURESTORAGECONTAINERNAME": "hairdrama-uat",
+        "AZURE_STORAGE_CONTAINER_NAME": "",
+        "AZURESTORAGEACCOUNTNAME": "hairdramastorageaccount",
+        "AZURE_STORAGE_ACCOUNT_NAME": "",
+        "AZUREBLOBBASEURL": "",
+        "AZURE_BLOB_BASE_URL": "",
+    }
+    with patch.dict(os.environ, uat_env, clear=False):
+        with patch.object(
+            azure_blob, "generate_blob_sas", return_value="sig=fake"
+        ) as mock_sas:
+            # Legacy prod URL still resolves into the configured UAT container for reads
+            legacy_prod_url = "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/product-images/a.webp"
+            res = azure_blob.get_sas_url(legacy_prod_url, is_image=True)
+            assert (
+                res
+                == "https://hairdramastorageaccount.blob.core.windows.net/hairdrama-uat/product-images/a.webp?sig=fake"
+            )
+            assert mock_sas.call_args.kwargs["blob_name"] == "product-images/a.webp"
+
+            # Raw blob names containing %20 stay literal (not percent-decoded)
+            mock_sas.reset_mock()
+            azure_blob.get_sas_url("product-images/SKU/a%20b.webp", is_image=True)
+            assert (
+                mock_sas.call_args.kwargs["blob_name"]
+                == "product-images/SKU/a%20b.webp"
+            )
+
+        # download_blob_bytes rejects unrelated containers before calling storage SDK
+        with patch.object(azure_blob, "get_container_client") as mock_get_client:
+            try:
+                azure_blob.download_blob_bytes(
+                    "https://hairdramastorageaccount.blob.core.windows.net/other-container/a.webp"
+                )
+                raise AssertionError("Expected ValueError for unrelated container URL")
+            except ValueError:
+                pass
+            mock_get_client.assert_not_called()
