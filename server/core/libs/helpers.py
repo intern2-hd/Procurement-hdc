@@ -277,7 +277,7 @@ def send_access_request_email(subject, recipients, body=None, html=None, sender=
         return False
 
 
-def send_warehouse_email(subject, recipients, html=None, body=None, attachments=None):
+def send_warehouse_email(subject, recipients, html=None, body=None, attachments=None, timeout=15):
     """
     Direct email sender for Warehouse module.
     Bypasses permanent recipients and sends ONLY to the provided list.
@@ -302,14 +302,68 @@ def send_warehouse_email(subject, recipients, html=None, body=None, attachments=
                 msg.attach(att["filename"], att["content_type"], att["data"])
 
         print(f"[EMAIL] Sending warehouse-only email to: {recipients}")
-        with mail.connect() as conn:
-            conn.send(msg)
+        _send_message_with_timeout(mail, msg, timeout=timeout)
 
         print("[EMAIL] Warehouse email sent successfully")
         return True
     except Exception as e:
         print(f"[EMAIL] Warehouse email failed: {e}")
         return False
+
+
+def _send_message_with_timeout(mail, msg, timeout=15):
+    """Send a Flask-Mail Message with an explicit SMTP socket timeout."""
+    if current_app.config.get("MAIL_SUPPRESS_SEND") or current_app.testing:
+        with mail.connect() as conn:
+            conn.send(msg)
+        return
+
+    import smtplib
+    import time
+    from flask_mail import BadHeaderError, sanitize_address, sanitize_addresses
+
+    if not msg.send_to:
+        raise AssertionError("No recipients have been added")
+    if not msg.sender:
+        raise AssertionError("The message does not specify a sender")
+    if msg.has_bad_headers():
+        raise BadHeaderError
+
+    if msg.date is None:
+        msg.date = time.time()
+
+    smtp_timeout = float(
+        timeout if timeout is not None else (current_app.config.get("MAIL_TIMEOUT") or 15)
+    )
+    server = current_app.config.get("MAIL_SERVER") or "smtp.gmail.com"
+    port = int(current_app.config.get("MAIL_PORT") or 465)
+    use_ssl = bool(current_app.config.get("MAIL_USE_SSL"))
+    use_tls = bool(current_app.config.get("MAIL_USE_TLS"))
+    username = current_app.config.get("MAIL_USERNAME")
+    password = current_app.config.get("MAIL_PASSWORD")
+
+    if use_ssl:
+        host = smtplib.SMTP_SSL(server, port, timeout=smtp_timeout)
+    else:
+        host = smtplib.SMTP(server, port, timeout=smtp_timeout)
+
+    try:
+        if use_tls:
+            host.starttls()
+        if username and password:
+            host.login(username, password)
+        host.sendmail(
+            sanitize_address(msg.sender),
+            list(sanitize_addresses(msg.send_to)),
+            msg.as_bytes(),
+            msg.mail_options,
+            msg.rcpt_options,
+        )
+    finally:
+        try:
+            host.quit()
+        except Exception:
+            host.close()
 
 
 def send_email_ticket(subject, recipients, body=None, html=None, sender=None):

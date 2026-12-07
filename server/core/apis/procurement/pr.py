@@ -590,6 +590,7 @@ def get_prs_pending_skus(user_id, user_role):
                 Product.sku.label("sku"),
                 SkuPRBifurcation.qty,
                 SkuPRBifurcation.delivery_date,
+                SkuPRBifurcation.remarks,
             )
             .join(SkuPRBifurcation, PR.id == SkuPRBifurcation.prid)
             .join(Product, Product.id == SkuPRBifurcation.skuid)
@@ -617,6 +618,7 @@ def get_prs_pending_skus(user_id, user_role):
                     "delivery_date": (
                         row.delivery_date.isoformat() if row.delivery_date else None
                     ),
+                    "remarks": row.remarks,
                 }
             )
 

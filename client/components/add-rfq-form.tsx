@@ -73,7 +73,7 @@ const rfqFormSchema = z.object({
             invalid_type_error: "Please select a valid date",
           })
           .optional(),
-        payment_terms: z.string().min(1, "Payment Terms is required"),
+        payment_terms: z.string().optional().default(""),
       }),
     )
     .min(1, "At least one row is required"),
@@ -91,6 +91,7 @@ interface AddRFQProps {
       sku: string;
       qty: number;
       delivery_date: string | null;
+      remarks?: string | null;
     }>;
   }>;
 }
@@ -157,6 +158,7 @@ export default function AddRFQForm({
         delivery_date: sku.delivery_date
           ? convertDBDateFormat(sku.delivery_date)
           : undefined,
+        payment_terms: sku.payment_terms ?? "",
       })),
     };
     console.log(dataToSend);
